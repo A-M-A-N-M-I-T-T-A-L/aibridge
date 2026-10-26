@@ -153,6 +153,17 @@ export class DeepSeekStreamParser {
         }
         break;
       }
+      case "fragments": {
+        // p:"fragments" with {"o":"APPEND","v":fragment} form (observed in dumps)
+        if (d.o === "APPEND" && Array.isArray(d.v)) {
+          d.v.forEach((f) => appendFragment(f as never));
+        } else if (d.o === "APPEND" && d.v && typeof d.v === "object") {
+          appendFragment(d.v as never);
+        } else if (typeof d.v === "string") {
+          lastAppend(d.v);
+        }
+        break;
+      }
       case "response/finish_reason": {
         this.finished = true;
         break;

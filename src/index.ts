@@ -46,7 +46,8 @@ export async function* chatStream(
   if (!target) throw new UnknownProviderError(model);
   const pid = target.provider.id;
   let auth = await loadSession(pid);
-  if (!auth && opts.autoLogin !== false) auth = await interactiveLogin(target.provider);
+  if (!auth && target.provider.captureNoBrowser) auth = await target.provider.captureNoBrowser();
+  if (!auth && opts.autoLogin === true) auth = await interactiveLogin(target.provider);
   if (!auth) throw new NotLoggedInError(pid);
   for await (const chunk of target.provider.chat(auth, messages, opts)) yield chunk;
 }
@@ -75,9 +76,13 @@ export async function ensureSession(model: string, opts: { headless?: boolean } 
       // fall through to re-login
     }
   }
-  auth = await interactiveLogin(target.provider, { headless: opts.headless });
-  await saveSession(auth);
-  return auth;
+  if (target.provider.captureNoBrowser) {
+    auth = await target.provider.captureNoBrowser();
+  } else {
+    auth = await interactiveLogin(target.provider, { headless: opts.headless });
+  }
+  await saveSession(auth!);
+  return auth!;
 }
 
 export type { AuthData, ProviderDefinition } from "./core/types.js";

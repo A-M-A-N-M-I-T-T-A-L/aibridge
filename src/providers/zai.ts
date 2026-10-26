@@ -103,8 +103,13 @@ export interface ZaiFrame {
 export class ZaiStreamParser {
   raw = "";
   done = false;
-  private lastContentLen = 0;
-  private lastReasoningLen = 0;
+  private contentEmitted = 0;
+  private reasoningEmitted = 0;
+  private hold: number;
+
+  constructor(holdbackRunes = 24) {
+    this.hold = holdbackRunes;
+  }
 
   feed(frame: ZaiFrame): ChatChunk[] {
     const out: ChatChunk[] = [];
@@ -119,23 +124,47 @@ export class ZaiStreamParser {
     } else if (typeof frame?.content === "string") {
       this.raw += frame.content;
     }
-    if (frame?.phase === "done") this.done = true;
-
-    const { content, reasoning } = splitThinking(this.raw);
-    // Rewrites can shorten text; emit only grow-ahead tails, resync counters.
-    if (content.length !== this.lastContentLen) {
-      if (content.length >= this.lastContentLen) {
-        const piece = content.slice(this.lastContentLen);
-        if (piece) out.push({ content: piece });
-      }
-      this.lastContentLen = content.length;
+    if (frame?.phase === "done") {
+      this.done = true;
+      out.push(...this.flush());
+      return out;
     }
-    if (reasoning.length !== this.lastReasoningLen) {
-      if (reasoning.length >= this.lastReasoningLen) {
-        const piece = reasoning.slice(this.lastReasoningLen);
-        if (piece) out.push({ reasoning: piece });
-      }
-      this.lastReasoningLen = reasoning.length;
+    out.push(...this.emitSafe());
+    return out;
+  }
+
+  /** Emit only the stable prefix (hold the last N runes back for rewrites). */
+  private emitSafe(): ChatChunk[] {
+    const out: ChatChunk[] = [];
+    const { content, reasoning } = splitThinking(this.raw);
+    const deferral = this.done ? 0 : this.hold;
+    const contentLimit = Math.max(0, content.length - deferral);
+    const reasoningLimit = Math.max(0, reasoning.length - deferral);
+
+    if (content.length < this.contentEmitted) this.contentEmitted = content.length;
+    if (contentLimit > this.contentEmitted) {
+      out.push({ content: content.slice(this.contentEmitted, contentLimit) });
+      this.contentEmitted = contentLimit;
+    }
+    if (reasoning.length < this.reasoningEmitted) this.reasoningEmitted = reasoning.length;
+    if (reasoningLimit > this.reasoningEmitted) {
+      out.push({ reasoning: reasoning.slice(this.reasoningEmitted, reasoningLimit) });
+      this.reasoningEmitted = reasoningLimit;
+    }
+    return out;
+  }
+
+  /** Final flush after `phase: done` — emits any held-back tail. */
+  flush(): ChatChunk[] {
+    const out: ChatChunk[] = [];
+    const { content, reasoning } = splitThinking(this.raw);
+    if (content.length > this.contentEmitted) {
+      out.push({ content: content.slice(this.contentEmitted) });
+      this.contentEmitted = content.length;
+    }
+    if (reasoning.length > this.reasoningEmitted) {
+      out.push({ reasoning: reasoning.slice(this.reasoningEmitted) });
+      this.reasoningEmitted = reasoning.length;
     }
     return out;
   }
@@ -310,5 +339,7 @@ export const zaiProvider: ProviderDefinition = {
       for (const c of chunks) yield c;
       if (parser.done) break;
     }
+    // Stream ended without an explicit done frame — flush any held-back tail.
+    for (const c of parser.flush()) yield c;
   },
 };

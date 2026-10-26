@@ -76,7 +76,29 @@ program
       const rows = Object.values(providers).map((pr) => ({ value: pr.id, label: `${pr.id} — ${pr.name}${pr.beta ? "  (beta)" : ""}` }));
       return rows;
     };
+    const anonymousLogin = async (id: string) => {
+      const provider = getProvider(id);
+      if (!provider?.captureNoBrowser) throw new Error(`provider ${id} has no anonymous capture`);
+      const s = p.spinner();
+      s.start(`capturing anonymous session for ${id}…`);
+      const auth = await provider.captureNoBrowser();
+      await saveSession(auth);
+      try {
+        await provider.validate(auth);
+        s.stop(`✓ ${id}: session captured (no login required)`);
+      } catch (err) {
+        s.stop(`✓ ${id}: session captured, but probe failed: ${(err as Error).message}`);
+      }
+      p.outro(`Try: websession call ${id}`);
+    };
     try {
+      if (providerId) {
+        const provider = getProvider(providerId);
+        if (provider?.anonymous && provider.captureNoBrowser) {
+          await anonymousLogin(providerId);
+          return;
+        }
+      }
       if (opts.all) {
         for (const id of ["qwen", "zai", "deepseek"]) {
           if (getProvider(id)?.beta) continue;

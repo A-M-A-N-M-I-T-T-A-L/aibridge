@@ -86,6 +86,12 @@ export interface ProviderDefinition<A extends AuthData = AuthData> {
   notes?: string;
   /** Providers still under development in `websession` */
   beta?: boolean;
+  /**
+   * True when a usable session can be captured WITHOUT a browser
+   * (device-token / anonymous endpoints). `websession login` will skip the
+   * browser and call {@link captureNoBrowser} directly.
+   */
+  anonymous?: boolean;
 
   /**
    * Poll-based check performed while the user logs in through the browser.
@@ -94,6 +100,8 @@ export interface ProviderDefinition<A extends AuthData = AuthData> {
   isLoggedIn(page: BrowserPage, auth: A | null): Promise<boolean>;
   /** Extract {@link AuthData} from a logged-in browser context. */
   capture(page: BrowserPage, auth: A | null): Promise<A>;
+  /** Capture without a browser (anonymous providers only). */
+  captureNoBrowser?(): Promise<A>;
   /** Cheap authenticated request; throws {@link AuthExpiredError} when the session is dead. */
   validate(auth: A): Promise<void>;
   /** Stream a chat completion as chunks (content and/or reasoning deltas). */

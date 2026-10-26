@@ -82,11 +82,11 @@ export function resolveTarget(model: string): ModelTarget | null {
 }
 
 /** Featurized model list for GET /v1/models. */
-export function listModels(): { provider: string; id: string; name: string; beta?: boolean }[] {
-  const out: { provider: string; id: string; name: string; beta?: boolean }[] = [];
+export function listModels(): { provider: string; model: string; id: string; name: string; beta?: boolean }[] {
+  const out: { provider: string; model: string; id: string; name: string; beta?: boolean }[] = [];
   for (const p of Object.values(providers)) {
     for (const m of p.models) {
-      out.push({ provider: p.id, id: `${p.id}/${m}`, name: p.name, beta: p.beta });
+      out.push({ provider: p.id, model: m, id: `${p.id}/${m}`, name: p.name, beta: p.beta });
     }
   }
   return out;

@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { DeepSeekStreamParser, foldHistory } from "../src/providers/deepseek.js";
+
+/**
+ * Raw block reproduced from research/providers/deepseek.md §3 — exact frame
+ * shapes the verified parser reads (values illustrative there).
+ */
+const frames: unknown[] = [
+  { p: "response/metadata", v: { response: { message_id: 171, content: "Reply" } } },
+  { p: "response/fragments", v: [{ type: "THINK", content: "Thinking about" }] },
+  { p: "response/fragments", v: "the problem..." },
+  { p: "fragments", o: "APPEND", v: { type: "REASONING", content: "more thought" } },
+  { p: "response/fragments/-1/content", v: " more text" },
+  { p: "response/fragments", v: { type: "RESPONSE", content: "Answer" } },
+  { p: "response/content", v: " tail text" },
+  { p: "response/fragments", v: { type: "SEARCH", content: "searching…" } },
+  { p: "response/finish_reason", v: "stop" },
+  { p: "response/status", v: "FINISHED" },
+  { p: "response/done" },
+];
+
+describe("deepseek stream parser", () => {
+  it("classifies fragments THINK/REASONING as reasoning, RESPONSE/SEARCH as content", () => {
+    const parser = new DeepSeekStreamParser();
+    let content = "";
+    let reasoning = "";
+    let messageId: number | null = null;
+    for (const f of frames as never[]) {
+      for (const chunk of parser.feed(f as never)) {
+        if (chunk.content) content += chunk.content;
+        if (chunk.reasoning) reasoning += chunk.reasoning;
+      }
+      if (parser.messageId != null) messageId = parser.messageId;
+    }
+    expect(messageId).toBe(171);
+    expect(parser.finished).toBe(true);
+    // fragments carry the answer once present (RESPONSE then SEARCH)
+    expect(content).toContain("Answer");
+    expect(content).toContain("searching");
+    expect(reasoning).toContain("Thinking about");
+    expect(reasoning).toContain("the problem...");
+    expect(reasoning).toContain("more thought");
+    expect(reasoning).toContain(" more text");
+  });
+
+  it("uses the content channel when no fragments arrive", () => {
+    const parser = new DeepSeekStreamParser();
+    let content = "";
+    for (const chunk of parser.feed({ p: "response/content", v: "standalone text" })) {
+      content += chunk.content ?? "";
+    }
+    expect(content).toBe("standalone text");
+  });
+
+  it("surfaces error frames as failures", () => {
+    const parser = new DeepSeekStreamParser();
+    expect(() => parser.feed({ type: "error", content: "boom" } as never)).toThrow(/boom/);
+  });
+});
+
+describe("deepseek history folding", () => {
+  it("passes single user messages through", () => {
+    expect(foldHistory([{ role: "user", content: "q" }])).toBe("q");
+  });
+  it("labels non-user roles", () => {
+    const out = foldHistory([
+      { role: "system", content: "sys" },
+      { role: "user", content: "u" },
+      { role: "assistant", content: "a" },
+      { role: "user", content: "u2" },
+    ]);
+    expect(out).toBe("[SYSTEM]: sys\n\nu\n\n[ASSISTANT]: a\n\nu2");
+  });
+});
