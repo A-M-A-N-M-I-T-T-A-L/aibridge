@@ -1,0 +1,85 @@
+---
+import CopyButton from './CopyButton.astro';
+
+// Code samples live in frontmatter strings because they contain literal `{}`.
+const curlCode = `$ <span class="t-amber">websession serve --port 8787</span>
+
+$ curl -s <span class="t-amber">http://127.0.0.1:8787/v1/chat/completions</span> \\
+    -H "authorization: bearer websession" \\
+    -H "content-type: application/json" \\
+    -d '{"model": "zai/glm-4.7",
+         "messages": [{"role": "user", "content": "ping"}],
+         "stream": true}'
+
+<span class="t-dim">data: </span>{"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
+       "model":"zai/glm-4.7",
+       "choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":null}]}
+<span class="t-dim">data: </span>[DONE]`;
+
+const pythonCode = `<span class="t-dim"># pip install openai — then point it at your own session</span>
+<span class="t-amber">from</span> openai <span class="t-amber">import</span> OpenAI
+
+client = OpenAI(
+    base_url=<span class="t-amber">"http://127.0.0.1:8787/v1"</span>,
+    api_key=<span class="t-amber">"websession"</span>,   <span class="t-dim"># any string; the gateway is local</span>
+)
+
+stream = client.chat.completions.create(
+    model=<span class="t-amber">"deepseek/deepseek-chat"</span>,  <span class="t-dim"># provider/model, as listed</span>
+    messages=[{"role": "user", "content": "ping"}],
+    stream=True,
+)
+<span class="t-amber">for</span> chunk <span class="t-amber">in</span> stream:
+    <span class="t-amber">print</span>(chunk.choices[0].delta.content <span class="t-amber">or</span> "", end=<span class="t-amber">""</span>)`;
+---
+
+<div class="code" data-codetabs>
+  <div class="code-head tabbar" role="tablist" aria-label="Example clients">
+    <button type="button" class="tab" role="tab" id="tab-curl" data-panel="panel-curl"
+      aria-selected="true" aria-controls="panel-curl">curl</button>
+    <button type="button" class="tab" role="tab" id="tab-python" data-panel="panel-python"
+      aria-selected="false" aria-controls="panel-python" tabindex="-1">openai python</button>
+    <CopyButton class="code-copy" />
+  </div>
+
+  <div class="code-panel" role="tabpanel" id="panel-curl" aria-labelledby="tab-curl">
+    <pre><code><Fragment set:html={curlCode} /></code></pre>
+  </div>
+
+  <div class="code-panel" role="tabpanel" id="panel-python" aria-labelledby="tab-python">
+    <pre><code><Fragment set:html={pythonCode} /></code></pre>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll('[data-codetabs]').forEach((root) => {
+    if (!(root instanceof HTMLElement)) return;
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+    if (tabs.length < 2 || panels.length !== tabs.length) return;
+
+    const select = (tab: HTMLButtonElement, focus = false) => {
+      tabs.forEach((t) => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.setAttribute('tabindex', on ? '0' : '-1');
+        const panel = document.getElementById(t.dataset.panel ?? '');
+        if (panel) panel.hidden = !on;
+      });
+      if (focus) tab.focus();
+    };
+
+    // With JS active, only the selected panel shows.
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('keydown', (e) => {
+        const i = tabs.indexOf(tab);
+        if (e.key === 'ArrowRight') select(tabs[(i + 1) % tabs.length], true);
+        if (e.key === 'ArrowLeft') {
+          select(tabs[(i - 1 + tabs.length) % tabs.length], true);
+        }
+      });
+    });
+    select(tabs[0]);
+  });
+</script>

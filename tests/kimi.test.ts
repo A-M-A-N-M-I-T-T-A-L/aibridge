@@ -1,0 +1,243 @@
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { setupServer } from "msw/node";
+import { http, HttpResponse } from "msw";
+import {
+  kimiProvider,
+  detectTokenType,
+  normalizeRefreshToken,
+  generateCookie,
+  messagesPrepare,
+  wrapUrlsToTags,
+  connectPrepare,
+  encodeConnectFrame,
+  kimiJwtPayload,
+  clearKimiTokenCache,
+  KIMI_LEGACY_ORIGIN,
+  KIMI_CONNECT_URL,
+} from "../src/providers/kimi.js";
+import type { AuthData, ChatChunk, ChatMessage } from "../src/core/types.js";
+
+const REFRESH = ["eyJhbGciOiJub25lIn0", Buffer.from(JSON.stringify({ app_id: "kimi", typ: "refresh" })).toString("base64url"), "r"].join(".");
+const ACCESS = "access-token-1";
+const CONV = "c0123456789abcdefghij"; // 20 chars
+let deletes = 0;
+
+const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const KIMI_JWT = `eyJhbGciOiJIUzI1NiJ9.${b64url({ app_id: "kimi", typ: "access", sub: "u1", device_id: "d1", ssid: "s1" })}.sig`;
+
+const server = setupServer();
+
+beforeAll(() => {
+  server.listen({ onUnhandledRequest: "error" });
+  server.use(
+    // --- legacy REST ---
+    http.get(`${KIMI_LEGACY_ORIGIN}/api/auth/token/refresh`, ({ request }) => {
+      if (request.headers.get("authorization") !== `Bearer ${REFRESH}`) {
+        return HttpResponse.json({ error_type: "auth.token.invalid", message: "bad token" }, { status: 401 });
+      }
+      return HttpResponse.json({ access_token: ACCESS, refresh_token: REFRESH });
+    }),
+    http.get(`${KIMI_LEGACY_ORIGIN}/api/user`, ({ request }) => {
+      if (request.headers.get("authorization") !== `Bearer ${ACCESS}`) {
+        return HttpResponse.json({ error_type: "auth.token.invalid" }, { status: 401 });
+      }
+      return HttpResponse.json({ id: "uid42" });
+    }),
+    http.post(`${KIMI_LEGACY_ORIGIN}/api/chat`, async () => HttpResponse.json({ id: CONV })),
+    http.post(`${KIMI_LEGACY_ORIGIN}/api/chat/:conv/completion/stream`, async ({ request }) => {
+      if (request.headers.get("authorization") !== `Bearer ${ACCESS}`) {
+        return HttpResponse.json({ error_type: "auth.token.invalid" }, { status: 401 });
+      }
+      if (request.headers.get("x-traffic-id") !== "uid42") return new HttpResponse("traffic", { status: 400 });
+      const cookie = request.headers.get("cookie") ?? "";
+      if (!cookie.startsWith("Hm_lvt_")) return new HttpResponse("cookie", { status: 400 });
+      const body = (await request.json()) as {
+        kimiplus_id?: string;
+        messages?: { role: string; content: string }[];
+        refs?: unknown[];
+        use_math?: boolean;
+        use_research?: boolean;
+        use_search?: boolean;
+        extend?: { sidebar?: boolean };
+      };
+      expect(body.kimiplus_id).toBe("kimi");
+      expect(body.refs).toEqual([]);
+      expect(body.extend?.sidebar).toBe(true);
+      expect(body.messages).toHaveLength(1);
+      expect(body.messages?.[0].role).toBe("user");
+      expect(body.messages?.[0].content).toContain("user:hi\n");
+      expect(body.messages?.[0].content).toContain("system:关注用户最新的消息\n");
+      const sse =
+        `data: {"event":"req","id":"cmpl-abc123x"}\n\n` +
+        `data: {"event":"cmpl","text":"你好"}\n\n` +
+        `data: {"event":"search_plus","msg":{"type":"get_res","title":"Example","url":"https://example.com/a"}}\n\n` +
+        `data: {"event":"cmpl","text":"！"}` +
+        `\n\n` +
+        `data: {"event":"all_done"}\n\n`;
+      return new HttpResponse(sse, { headers: { "content-type": "text/event-stream" } });
+    }),
+    http.delete(`${KIMI_LEGACY_ORIGIN}/api/chat/:conv`, () => {
+      deletes += 1;
+      return HttpResponse.json({});
+    }),
+    // --- camouflage catch-alls (verified sponsor-style calls) ---
+    http.post(/\/api\/(suggestion|user\/usage|kimiplus\/history|kimiplus\/search|chat\/list|chat\/[^/]+\/pre-n2s|chat\/[^/]+\/token_size)$/, () => HttpResponse.json({})),
+    http.get(/\/api\/(user|chat_1m\/user\/status|kimi_mv\/user\/status)$/, () => HttpResponse.json({})),
+    // --- Connect RPC ---
+    http.post(KIMI_CONNECT_URL, async ({ request }) => {
+      const authz = request.headers.get("authorization");
+      if (authz !== `Bearer ${KIMI_JWT}`) return new HttpResponse("bad auth", { status: 401 });
+      if (request.headers.get("content-type") !== "application/connect+json") {
+        return new HttpResponse("bad ct", { status: 400 });
+      }
+      if (request.headers.get("connect-protocol-version") !== "1") return new HttpResponse("proto", { status: 400 });
+      if (request.headers.get("x-traffic-id") !== "u1") return new HttpResponse("traffic", { status: 400 });
+      if (request.headers.get("x-msh-device-id") !== "d1") return new HttpResponse("device", { status: 400 });
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      const len = bytes[1] << 24 | bytes[2] << 16 | bytes[3] << 8 | bytes[4];
+      const reqFrame = JSON.parse(new TextDecoder().decode(bytes.slice(5, 5 + len))) as {
+        scenario?: string;
+        options?: { thinking?: boolean };
+        message?: { blocks?: { text?: { content?: string } }[] };
+      };
+      expect(reqFrame.scenario).toBe("SCENARIO_K2");
+      expect(reqFrame.options?.thinking).toBe(false);
+      expect(reqFrame.message?.blocks?.[0]?.text?.content).toBe("hi");
+      const frames = [
+        { op: "set", chat: { id: "c1", name: "Hi" }, message: { id: "m0", role: "assistant", status: "in-progress" } },
+        { op: "append", block: { id: "b1", text: { content: "hello" } } },
+        { op: "append", block: { id: "b1", text: { content: " world" } } },
+        { done: {} },
+      ];
+      const out = Buffer.concat(frames.map((f) => Buffer.from(encodeConnectFrame(f))));
+      return new HttpResponse(out, { headers: { "content-type": "application/connect+json" } });
+    }),
+  );
+});
+afterAll(() => server.close());
+
+const legacyAuth = (): AuthData => ({ provider: "kimi", origin: KIMI_LEGACY_ORIGIN, cookies: {}, token: REFRESH, capturedAt: "" });
+const jwtAuth = (): AuthData => ({
+  provider: "kimi",
+  origin: "https://www.kimi.com",
+  cookies: {},
+  token: KIMI_JWT,
+  capturedAt: "",
+});
+
+async function collect(gen: AsyncGenerator<ChatChunk>): Promise<ChatChunk[]> {
+  const out: ChatChunk[] = [];
+  for await (const c of gen) out.push(c);
+  return out;
+}
+
+describe("kimi token handling", () => {
+  it("routes tokens by payload type (verified discriminator)", () => {
+    expect(detectTokenType(REFRESH)).toBe("refresh");
+    expect(detectTokenType(KIMI_JWT)).toBe("jwt");
+    expect(detectTokenType(`x.${b64url({ app_id: "kimi", typ: "refresh" })}.y`)).toBe("refresh");
+    expect(kimiJwtPayload(KIMI_JWT)).toMatchObject({ app_id: "kimi", typ: "access", sub: "u1" });
+  });
+
+  it("joins array-shaped refresh tokens with '.'", () => {
+    expect(normalizeRefreshToken('["a","b","c"]')).toBe("a.b.c");
+    expect(normalizeRefreshToken("plain.jwt.value")).toBe("plain.jwt.value");
+  });
+
+  it("builds analytics junk cookies and 19-digit msh ids", () => {
+    const c = generateCookie();
+    expect(c.startsWith("Hm_lvt_358cae4815e85d48f7e8ab7f3680a74b=")).toBe(true);
+    expect(c).toContain("_ga=GA1.1.");
+    expect(c).toMatch(/_ga_YXD8W70SZP=GS1\.1\.\d+\.1\.1\.\d+\.0\.0\.0/);
+    expect(c.split("; ")).toHaveLength(4);
+  });
+});
+
+describe("kimi message preparation (verified shapes)", () => {
+  it("passes single rounds through transparently", () => {
+    const out = messagesPrepare([{ role: "user", content: "hi" }]);
+    expect(out).toEqual([{ role: "user", content: "hi\n" }]);
+  });
+
+  it("merges rounds with role prefixes + injected attention message before the last", () => {
+    const messages: ChatMessage[] = [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "hey" },
+      { role: "user", content: "more" },
+    ];
+    const out = messagesPrepare(messages);
+    expect(out[0].role).toBe("user");
+    expect(out[0].content).toBe("user:hi\nassistant:hey\nsystem:关注用户最新的消息\nuser:more\n");
+  });
+
+  it("wraps user URLs like the web client", () => {
+    expect(wrapUrlsToTags("see https://example.com/x now")).toBe(
+      'see <url id="" type="url" status="" title="" wc="">https://example.com/x</url> now',
+    );
+  });
+
+  it("connect prepare keeps multi-round context in one message", () => {
+    expect(connectPrepare([{ role: "user", content: "q" }])).toBe("q");
+    expect(connectPrepare([{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }])).toBe(
+      "user:a\n\nassistant:b\n\nsystem:关注用户最新的消息\n\nuser:c",
+    );
+  });
+});
+
+describe("kimi legacy REST path (msw)", () => {
+  it("exchanges refresh → access, streams cmpl events, cites search, fabricates usage, deletes conv", async () => {
+    clearKimiTokenCache();
+    deletes = 0;
+    const chunks = await collect(kimiProvider.chat(legacyAuth(), [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "hey" },
+      { role: "user", content: "more" },
+    ], {}));
+    expect(chunks.map((c) => c.content ?? "").join("")).toBe("你好【检索 1】 [Example](https://example.com/a)\n\n！");
+    // fabricated char-based usage (prompt = merged transcript, completion = emitted text)
+    const merged = "user:hi\nassistant:hey\nsystem:关注用户最新的消息\nuser:more\n";
+    const emitted = "你好【检索 1】 [Example](https://example.com/a)\n\n！";
+    expect(chunks.at(-1)?.usage).toEqual({
+      prompt_tokens: merged.length,
+      completion_tokens: emitted.length,
+      total_tokens: merged.length + emitted.length,
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(deletes).toBe(1); // throwaway conversation hidden
+  });
+
+  it("flags dead refresh tokens as AuthExpiredError", async () => {
+    clearKimiTokenCache();
+    await expect(kimiProvider.validate({ ...legacyAuth(), token: "eyJx.${b64url({typ:'refresh'})}.x" })).rejects.toMatchObject({
+      name: "AuthExpiredError",
+    });
+  });
+});
+
+describe("kimi Connect RPC path (msw)", () => {
+  it("parses binary frames into deltas + fabricated usage", async () => {
+    clearKimiTokenCache();
+    const chunks = await collect(kimiProvider.chat(jwtAuth(), [{ role: "user", content: "hi" }], {}));
+    expect(chunks.map((c) => c.content ?? "").join("")).toBe("hello world");
+    expect(chunks.at(-1)?.usage).toEqual({ prompt_tokens: 2, completion_tokens: 11, total_tokens: 13 });
+  });
+
+  it("maps route words to scenarios and thinking", async () => {
+    clearKimiTokenCache();
+    let seen = "";
+    server.use(
+      http.post(KIMI_CONNECT_URL, async ({ request }) => {
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        const len = bytes[1] << 24 | bytes[2] << 16 | bytes[3] << 8 | bytes[4];
+        seen = new TextDecoder().decode(bytes.slice(5, 5 + len));
+        return new HttpResponse(Buffer.from(encodeConnectFrame({ done: {} })), {
+          headers: { "content-type": "application/connect+json" },
+        });
+      }),
+    );
+    await collect(kimiProvider.chat(jwtAuth(), [{ role: "user", content: "q" }], { model: "kimi-k2-thinking" }));
+    const frame = JSON.parse(seen) as { scenario?: string; options?: { thinking?: boolean } };
+    expect(frame.scenario).toBe("SCENARIO_K2"); // 'k2' not in scenario map keys
+    expect(frame.options?.thinking).toBe(true);
+  });
+});

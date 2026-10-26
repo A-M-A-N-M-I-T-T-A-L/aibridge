@@ -1,0 +1,70 @@
+---
+// The signature element: a session log that types itself once on load (~2s),
+// then leaves a blinking amber cursor. With prefers-reduced-motion (or without
+// JS) the final state is already in the markup and stays static.
+---
+
+<div class="session-card">
+  <div class="sc-head">
+    <span class="sc-title">websession — session log</span>
+    <span class="sc-port">port 8787</span>
+  </div>
+  <div class="sc-body" data-sc-body>
+    <div class="sc-line">$ websession login qwen</div>
+    <div class="sc-line is-dim">→ opening browser…</div>
+    <div class="sc-line">← session captured · jwt :: 60d valid · cookie jar x4<span
+        class="sc-cursor"
+        aria-hidden="true"></span></div>
+  </div>
+  <p class="sc-status" data-sc-status>◉&nbsp; session live — serving on 127.0.0.1:8787</p>
+</div>
+<p class="sc-caption">fig. 01 — capture and serve, as written to the session log.</p>
+
+<script>
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const body = document.querySelector('[data-sc-body]');
+
+  if (body instanceof HTMLElement && !reduce) {
+    const status = document.querySelector('[data-sc-status]');
+    if (status instanceof HTMLElement) status.style.visibility = 'hidden';
+
+    const lines = Array.from(body.querySelectorAll('.sc-line'));
+    const full = lines.map((l) => l.textContent ?? '');
+
+    const cursor = document.createElement('span');
+    cursor.className = 'sc-cursor';
+    cursor.setAttribute('aria-hidden', 'true');
+
+    // Clear, then retype across all three lines in ~2s total.
+    lines.forEach((l) => {
+      l.textContent = '';
+    });
+
+    const total = full.reduce((n, s) => n + s.length, 0);
+    const charDelay = Math.max(8, Math.floor(1800 / Math.max(total, 1)));
+    let li = 0;
+    let ci = 0;
+
+    const tick = () => {
+      if (li >= lines.length) {
+        const last = lines[lines.length - 1];
+        if (last) last.appendChild(cursor);
+        if (status instanceof HTMLElement) status.style.visibility = '';
+        return;
+      }
+      ci += 1;
+      const line = lines[li];
+      line.textContent = full[li].slice(0, ci);
+      line.appendChild(cursor);
+      if (ci >= full[li].length) {
+        li += 1;
+        ci = 0;
+        window.setTimeout(tick, charDelay + 90);
+      } else {
+        window.setTimeout(tick, charDelay);
+      }
+    };
+
+    window.setTimeout(tick, 350);
+  }
+</script>

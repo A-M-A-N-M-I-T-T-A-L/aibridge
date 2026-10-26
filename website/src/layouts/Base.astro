@@ -1,0 +1,94 @@
+---
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource/spline-sans-mono/400.css';
+import '@fontsource/spline-sans-mono/500.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '../styles/global.css';
+import { b } from '../lib/base.js';
+
+const REPO = 'https://github.com/websession/websession';
+
+interface Props {
+  title?: string;
+  description?: string;
+  active?: '' | 'providers' | 'docs';
+}
+
+const {
+  title = 'websession — log in once, serve your chat accounts as an OpenAI API',
+  description = 'websession captures the session of the AI chat sites you already use — Qwen, Z.ai, DeepSeek — and serves them from a local, OpenAI-compatible gateway on 127.0.0.1:8787.',
+  active = '' as Props['active'],
+} = Astro.props;
+
+const docs = b('/docs');
+const providers = b('/providers');
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#101014" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23101014'/%3E%3Ctext x='32' y='45' font-family='Menlo,Consolas,monospace' font-size='32' font-weight='600' fill='%23f4c03e' text-anchor='middle'%3Ews%3C/text%3E%3C/svg%3E"
+    />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="websession" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="topbar">
+      <div class="wrap topbar-row">
+        <a class="wordmark" href={b('/')}>
+          websession<span class="cursor" aria-hidden="true"></span>
+        </a>
+        <nav class="topnav" aria-label="Site">
+          <a href={providers} class:list={[active === 'providers' && 'is-active']}>Providers</a>
+          <a href={`${docs}#quickstart`} class="nav-quick">Quickstart</a>
+          <a href={docs} class:list={[active === 'docs' && 'is-active']}>Docs</a>
+          <a href={REPO}>GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <slot />
+    </main>
+
+    <footer class="site-foot">
+      <div class="wrap foot-grid">
+        <div>
+          <p class="foot-mark">websession</p>
+          <p>MIT license · Node ≥ 20 · sessions stay on your machine.</p>
+          <p>Not affiliated with, or endorsed by, any provider listed here.</p>
+        </div>
+        <div>
+          <p class="foot-label">Project</p>
+          <ul>
+            <li><a href={REPO}>github.com/websession/websession</a></li>
+            <li><a href={docs}>Documentation</a></li>
+            <li><a href={providers}>Provider matrix</a></li>
+          </ul>
+        </div>
+        <div class="foot-note">
+          <p class="foot-label">Research first</p>
+          <p>
+            Every provider ships from written field notes — capture behavior, WAF
+            quirks, session shape — before it ships as code. The live set is whatever
+            <code>websession models</code> prints today.
+          </p>
+          <p><a href={docs}>Read the docs →</a></p>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

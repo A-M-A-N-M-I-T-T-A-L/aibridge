@@ -1,0 +1,99 @@
+---
+interface Props {
+  compact?: boolean;
+}
+
+const { compact = false } = Astro.props;
+
+const live = [
+  {
+    name: 'qwen',
+    site: 'chat.qwen.ai',
+    url: 'https://chat.qwen.ai',
+    auth: 'browser login',
+    models: 'qwen-max · qwen-plus · qwen3-*',
+  },
+  {
+    name: 'zai',
+    site: 'chat.z.ai',
+    url: 'https://chat.z.ai',
+    auth: 'guest ok · login for more',
+    models: 'glm-4.7 free · GLM-5.x on login',
+  },
+  {
+    name: 'deepseek',
+    site: 'chat.deepseek.com',
+    url: 'https://chat.deepseek.com',
+    auth: 'browser login · wasm PoW',
+    models: 'chat · reasoner',
+  },
+];
+
+const roadmap = [
+  'chatgpt',
+  'copilot',
+  'gemini',
+  'grok',
+  'kimi',
+  'lmarena',
+  'longcat',
+  'meta',
+  'mimo',
+  'tencent',
+  'vibes',
+];
+---
+
+<div class="table-scroll">
+  <table class:list={['providers', compact && 'is-compact']}>
+    <caption>
+      Providers supported by websession: live means a session connects today; roadmap
+      means active research, not yet connecting.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">provider</th>
+        <th scope="col">site</th>
+        <th scope="col">auth</th>
+        <th scope="col">models</th>
+        <th scope="col">status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        live.map((p) => (
+          <tr>
+            <td class="p-name">{p.name}</td>
+            <td>
+              <a class="site-link" href={p.url}>
+                {p.site}
+              </a>
+            </td>
+            <td>{p.auth}</td>
+            <td>{p.models}</td>
+            <td>
+              <span class="pill is-live">
+                <span class="dot" aria-hidden="true" /> live
+              </span>
+            </td>
+          </tr>
+        ))
+      }
+      {
+        roadmap.map((name) => (
+          <tr>
+            <td class="p-name is-dim">{name}</td>
+            <td class="is-dim">—</td>
+            <td class="is-dim">—</td>
+            <td class="is-dim">—</td>
+            <td>
+              <span class="pill">
+                <span class="dot" aria-hidden="true" /> roadmap
+              </span>
+            </td>
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</div>

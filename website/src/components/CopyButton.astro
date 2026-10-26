@@ -1,0 +1,54 @@
+---
+interface Props {
+  label?: string;
+  /** Exact clipboard payload. When omitted, copies the nearest <pre>. */
+  text?: string;
+  class?: string;
+}
+
+const { label = 'copy', text, class: className = '' } = Astro.props;
+---
+
+<button
+  type="button"
+  class:list={['copy-btn', className]}
+  data-copy={text}
+  aria-label={`Copy ${label} to clipboard`}
+>
+  <span class="copy-label">{label}</span>
+  <span class="sr-only" role="status"></span>
+</button>
+
+<script>
+  document.addEventListener('click', (e) => {
+    if (!(e.target instanceof Element)) return;
+    const btn = e.target.closest('.copy-btn');
+    if (!(btn instanceof HTMLButtonElement) || btn.classList.contains('is-copied')) return;
+
+    const host = btn.closest('.install, .code');
+    const pre =
+      host?.querySelector('.code-panel:not([hidden]) pre') ?? host?.querySelector('pre');
+    const payload = btn.dataset.copy ?? pre?.textContent ?? null;
+    if (payload == null) return;
+
+    const labelEl = btn.querySelector('.copy-label');
+    const statusEl = btn.querySelector('[role="status"]');
+    const prev = labelEl?.textContent ?? 'copy';
+
+    navigator.clipboard
+      .writeText(payload)
+      .then(() => {
+        btn.classList.add('is-copied');
+        if (labelEl) labelEl.textContent = 'copied';
+        if (statusEl) statusEl.textContent = 'copied to clipboard';
+        window.setTimeout(() => {
+          btn.classList.remove('is-copied');
+          if (labelEl) labelEl.textContent = prev;
+          if (statusEl) statusEl.textContent = '';
+        }, 1400);
+      })
+      .catch(() => {
+        if (statusEl) statusEl.textContent = 'copy failed';
+      });
+  });
+</script>

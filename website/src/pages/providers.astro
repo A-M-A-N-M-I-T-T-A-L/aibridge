@@ -1,0 +1,108 @@
+---
+import Base from '../layouts/Base.astro';
+import ProviderTable from '../components/ProviderTable.astro';
+import { b } from '../lib/base.js';
+
+const REPO = 'https://github.com/websession/websession';
+const research = 'https://github.com/websession/websession/tree/main/research/providers';
+---
+
+<Base
+  title="Providers — websession"
+  description="Provider matrix for websession: the three live captures (Qwen, Z.ai, DeepSeek) and the eleven providers tracked as research."
+  active="providers"
+>
+  <section class="page-head">
+    <div class="wrap">
+      <p class="eyebrow">Provider matrix</p>
+      <h1>What's on the wire, and what's still in the jar</h1>
+      <p class="lede">
+        Status is honest by column: a row is live when a session connects today, and
+        roadmap when it only exists as written capture research. After each release,
+        <code>websession models</code> tells you the truth about your own accounts.
+      </p>
+    </div>
+  </section>
+
+  <section class="section" style="border-top: 0">
+    <div class="wrap">
+      <ProviderTable />
+      <p class="p-foot">
+        Capture notes per provider ship in the repo — <a href={research}>research/providers/*.md</a>. Roadmap
+        rows are deliberately not linked: they're research, not docs.
+      </p>
+    </div>
+  </section>
+
+  <!-- live provider notes -->
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Live captures · field notes</p>
+        <h2>The three that hold a session</h2>
+      </div>
+      <ol class="steps">
+        <li>
+          <span class="num" aria-hidden="true">qwen</span>
+          <div>
+            <h3>chat.qwen.ai — login with the account you have</h3>
+            <p>
+              A straight session capture: cookies and JWTs from your existing login.
+              The client tracks qwen's SPA version header so captures survive routine
+              site updates; when the page changes under you, a relogin re-syncs and
+              the session returns.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="num" aria-hidden="true">zai</span>
+          <div>
+            <h3>chat.z.ai — the friendliest entry point</h3>
+            <p>
+              Guest mode serves <strong>glm-4.7</strong> with no account at all;
+              signing in unlocks the <strong>GLM-5.x</strong> family. One quirk to
+              expect: the site sits behind Aliyun WAF, so if a captcha shows up in
+              the login window, solve it once and the capture carries on.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="num" aria-hidden="true">deepseek</span>
+          <div>
+            <h3>chat.deepseek.com — full web session, PoW and all</h3>
+            <p>
+              The deepest capture of the set, including the proof-of-work step solved
+              in a wasm worker off the critical path. Web-issued tokens here are
+              shorter-lived — roughly a day — so count on the login window inviting
+              you back a little more often.
+            </p>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- roadmap -->
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Roadmap</p>
+        <h2>Names in the jar, not connected</h2>
+        <div class="doc-prose">
+          <p>
+            ChatGPT, Copilot, Gemini, Grok, Kimi, LMArena, LongCat, Meta, MiMo,
+            Tencent, Vibes — eleven providers tracked upstream. Each one starts as
+            written research: capture strategy, WAF behavior, session shape, expiry
+            cadence. It lands in the CLI only when it holds a live session, and not
+            before. Nothing in this list connects today.
+          </p>
+        </div>
+      </div>
+      <p class="p-foot">
+        Follow along or open notes of your own in
+        <a href={research}>research/providers/</a> · general docs in
+        <a href={b('/docs')}>/docs</a> · source at <a href={REPO}>GitHub</a>.
+      </p>
+    </div>
+  </section>
+</Base>
