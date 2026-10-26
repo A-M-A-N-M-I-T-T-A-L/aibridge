@@ -1,0 +1,73 @@
+{
+  "name": "websession",
+  "version": "0.1.0",
+  "description": "Use popular AI chat websites (Qwen, Z.ai GLM, DeepSeek, Meta AI, Kimi, ...) as an OpenAI-compatible local API. Handles browser login, session capture and automatic re-authentication.",
+  "type": "module",
+  "license": "MIT",
+  "author": "websession contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/websession/websession.git"
+  },
+  "keywords": [
+    "openai",
+    "api",
+    "reverse",
+    "qwen",
+    "glm",
+    "deepseek",
+    "meta-ai",
+    "kimi",
+    "grok",
+    "gemini",
+    "llm",
+    "chat",
+    "free-api"
+  ],
+  "engines": {
+    "node": ">=20.10"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./gateway": {
+      "types": "./dist/gateway/index.d.ts",
+      "import": "./dist/gateway/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "websession": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "cli": "node dist/cli.js",
+    "postbuild": "node -e \"import('./dist/index.js').then(m => console.log('index ok:', Object.keys(m).join(', ')))\""
+  },
+  "dependencies": {
+    "@clack/prompts": "^0.11.0",
+    "commander": "^14.0.0",
+    "fastify": "^5.2.1",
+    "playwright": "^1.49.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "msw": "^2.7.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# builds
+dist/
+out/
+coverage/
+
+# session store (contains login tokens/cookies — never commit)
+.websession/
+*.state.json
+
+# env
+.env
+.env.*
+
+# logs
+*.log
+npm-debug.log*
+
+# os
+.DS_Store
+Thumbs.db
+
+# website build
+website/node_modules/
+website/.astro/
+website/dist/

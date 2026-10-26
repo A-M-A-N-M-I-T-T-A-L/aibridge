@@ -1,0 +1,83 @@
+/**
+ * websession — public API.
+ *
+ * ```ts
+ * import { listModels, chatOnce, createGateway } from "websession";
+ * // 1. capture a login once:
+ * //    $ websession login qwen
+ * // 2. use it:
+ * const text = await chatOnce("zai/glm-4.7", [{ role: "user", content: "hi" }]);
+ * ```
+ */
+
+export * from "./core/types.js";
+export * from "./core/errors.js";
+export * from "./core/registry.js";export {
+  loadSession,
+  saveSession,
+  removeSession,
+  listSessions,
+  sessionOverview,
+} from "./core/session-store.js";
+export { interactiveLogin, type LoginFlowOptions } from "./core/login.js";
+export { createGateway, type GatewayHandle, type GatewayOptions } from "./gateway/server.js";
+export { parseCookieString, serializeCookies, mergeCookies } from "./core/cookies.js";
+export { http, assertOk, DEFAULT_UA, type HttpOptions } from "./core/http.js";
+export { sseEvents, lineEvents, readText } from "./core/sse.js";
+export { sleep, sessionHome, sessionsFile } from "./core/config.js";
+
+import { UnknownProviderError } from "./core/errors.js";
+import { getProvider, resolveTarget } from "./core/registry.js";
+import { loadSession, saveSession } from "./core/session-store.js";
+import { AuthExpiredError, NotLoggedInError } from "./core/errors.js";
+import type { ChatMessage, ChatOptions, ChatChunk } from "./core/types.js";
+import { interactiveLogin } from "./core/login.js";
+
+/**
+ * Stream a chat against any provider, launching the interactive browser login
+ * when no session is stored yet (requires a display or headful environment).
+ */
+export async function* chatStream(
+  model: string,
+  messages: ChatMessage[],
+  opts: ChatOptions & { autoLogin?: boolean } = {},
+): AsyncGenerator<ChatChunk> {
+  const target = resolveTarget(model);
+  if (!target) throw new UnknownProviderError(model);
+  const pid = target.provider.id;
+  let auth = await loadSession(pid);
+  if (!auth && opts.autoLogin !== false) auth = await interactiveLogin(target.provider);
+  if (!auth) throw new NotLoggedInError(pid);
+  for await (const chunk of target.provider.chat(auth, messages, opts)) yield chunk;
+}
+
+/** Non-streaming helper. Returns accumulated text. */
+export async function chatOnce(
+  model: string,
+  messages: ChatMessage[],
+  opts: ChatOptions & { autoLogin?: boolean } = {},
+): Promise<string> {
+  let text = "";
+  for await (const chunk of chatStream(model, messages, opts)) text += chunk.content ?? "";
+  return text;
+}
+
+/** Ensure a session exists; returns updated AuthData (re-login when expired or missing). */
+export async function ensureSession(model: string, opts: { headless?: boolean } = {}): Promise<NonNullable<ReturnType<typeof loadSession>>> {
+  const target = resolveTarget(model);
+  if (!target) throw new UnknownProviderError(model);
+  let auth = await loadSession(target.provider.id);
+  if (auth) {
+    try {
+      await target.provider.validate(auth);
+      return auth;
+    } catch {
+      // fall through to re-login
+    }
+  }
+  auth = await interactiveLogin(target.provider, { headless: opts.headless });
+  await saveSession(auth);
+  return auth;
+}
+
+export type { AuthData, ProviderDefinition } from "./core/types.js";
