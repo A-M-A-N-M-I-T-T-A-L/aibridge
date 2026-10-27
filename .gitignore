@@ -26,3 +26,6 @@ Thumbs.db
 website/node_modules/
 website/.astro/
 website/dist/
+
+# browser QA artifacts
+.playwright-mcp/
