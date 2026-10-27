@@ -22,6 +22,10 @@ export interface GatewayOptions {
   /** When a call fails with an expired session, re-open the browser for login and retry once. */
   autoReauth?: boolean;
   logger?: boolean;
+  /** Opt-in one-line request log (metadata only — never message content). */
+  logRequests?: boolean;
+  /** Where log lines go when `logRequests` is on (default: console.log). */
+  onLog?: (line: string) => void;
 }
 
 export interface GatewayHandle {
@@ -31,8 +35,29 @@ export interface GatewayHandle {
   close(): Promise<void>;
 }
 
-function openaiError(reply: (payload: unknown) => void, status: number, message: string, code: string): void {
-  reply({ error: { message, type: "websession_" + code, code } } as never);
+/** Minimal structural slice of FastifyReply we need (avoids importing types). */
+interface ErrorReply {
+  status(code: number): ErrorReply;
+  send(payload?: unknown): unknown;
+}
+
+/**
+ * OpenAI-shaped error with the CORRECT http status. (The old signature treated
+ * `reply` as a callable, which crashed every error path into a generic 500 —
+ * caught by tests/gateway.test.ts on 2026-10-27.)
+ */
+function openaiError(reply: ErrorReply, status: number, message: string, code: string): void {
+  reply.status(status).send({ error: { message, type: "websession_" + code, code } });
+}
+
+/**
+ * Count total request message characters for the log line — metadata only,
+ * never the content itself.
+ */
+function msgStats(messages: ChatMessage[] | undefined): { msgs: number; chars: number } {
+  const msgs = Array.isArray(messages) ? messages.length : 0;
+  const chars = (Array.isArray(messages) ? messages : []).reduce((n, m) => n + (m.content?.length ?? 0), 0);
+  return { msgs, chars };
 }
 
 export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
@@ -40,6 +65,14 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
   const host = opts.host ?? "127.0.0.1";
   const fastify = Fastify({ logger: opts.logger ?? false });
   const url = `http://${host}:${port}`;
+
+  /** Request log line sink (opt-in, injectable for tests). */
+  const logReq = (line: string, ms: number): void => {
+    if (!opts.logRequests) return;
+    const line2 = `${line} in ${ms}ms`;
+    if (opts.onLog) opts.onLog(line2);
+    else console.log(line2);
+  };
 
   fastify.get("/", async () => ({
     name: "websession gateway",
@@ -66,21 +99,26 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
   });
 
   fastify.post("/v1/chat/completions", async (request, reply) => {
+    const started = Date.now();
     const body = request.body as {
       model?: string;
       messages?: ChatMessage[];
       stream?: boolean;
     } | null;
+    const { msgs, chars } = msgStats(body?.messages);
+    const summary = `model=${body?.model ?? "?"} stream=${body?.stream === true} msgs=${msgs} chars=${chars}`;
     if (!body?.model || !Array.isArray(body.messages) || body.messages.length === 0) {
-      openaiError(reply as never, 400, "model and messages[] are required", "bad_request");
+      logReq(`${summary} -> 400 bad_request`, Date.now() - started);
+      openaiError(reply, 400, "model and messages[] are required", "bad_request");
       return reply;
     }
 
     const { resolveTarget } = await import("../core/registry.js");
     const target = resolveTarget(body.model);
     if (!target) {
+      logReq(`${summary} -> 404 unknown_model`, Date.now() - started);
       openaiError(
-        reply as never,
+        reply,
         404,
         `Unknown model '${body.model}'. Run "websession models" to see available.`,
         "unknown_model",
@@ -103,8 +141,9 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
     const streaming = body.stream === true;
     let auth = await loadSession(target.provider.id);
     if (!auth) {
+      logReq(`${summary} -> 401 login_required provider=${target.provider.id}`, Date.now() - started);
       openaiError(
-        reply as never,
+        reply,
         401,
         `No session for '${target.provider.id}'. Run: websession login ${target.provider.id}`,
         "login_required",
@@ -116,6 +155,7 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
       if (!streaming) {
         const chunks = await attempt(auth);
         const { text, reasoning } = accumulate(chunks);
+        logReq(`${summary} -> 200 ok provider=${target.provider.id} out=${text.length}c`, Date.now() - started);
         const id = `chatcmpl-${crypto.randomUUID()}`;
         await reply.send(completePayload(id, body.model, text, reasoning));
         return reply;
@@ -129,12 +169,15 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
       });
       const id = `chatcmpl-${crypto.randomUUID()}`;
       const write = (obj: unknown) => reply.raw.write(`data: ${JSON.stringify(obj)}\n\n`);
+      let streamed = 0;
+      let streamErr: string | undefined;
 
       write(chunkPayload(id, body.model, { rolenever: "assistant" } as never));
       try {
         for await (const c of target.provider.chat(auth, body.messages as ChatMessage[], {
           model: target.model,
         })) {
+          streamed += c.content?.length ?? 0;
           write(
             chunkPayload(id, body.model, {
               ...(c.content ? { content: c.content } : {}),
@@ -144,8 +187,17 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
         }
         write(chunkPayload(id, body.model, {}, true));
         reply.raw.write("data: [DONE]\n\n");
+      } catch (streamFailure) {
+        streamErr = (streamFailure as Error).message;
+        throw streamFailure;
       } finally {
         reply.raw.end();
+        logReq(
+          streamErr
+            ? `${summary} -> stream_error provider=${target.provider.id} out=${streamed}c: ${streamErr.slice(0, 160)}`
+            : `${summary} -> 200 stream ok provider=${target.provider.id} out=${streamed}c`,
+          Date.now() - started,
+        );
       }
       return reply;
     } catch (err) {
@@ -160,11 +212,13 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
             try {
               const chunks = await attempt(again);
               const { text, reasoning } = accumulate(chunks);
+              logReq(`${summary} -> 200 ok after reauth provider=${target.provider.id}`, Date.now() - started);
               await reply.send(completePayload(`chatcmpl-${crypto.randomUUID()}`, body.model, text, reasoning));
               return reply;
             } catch (retryErr) {
+              logReq(`${summary} -> 502 retry_after_reauth_failed provider=${target.provider.id}`, Date.now() - started);
               openaiError(
-                reply as never,
+                reply,
                 502,
                 `Retry after re-login failed: ${(retryErr as Error).message}`,
                 "upstream_error",
@@ -173,8 +227,9 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
             }
           }
         }
+        logReq(`${summary} -> 401 session_expired provider=${target.provider.id}`, Date.now() - started);
         openaiError(
-          reply as never,
+          reply,
           401,
           `Session for '${target.provider.id}' expired. Run: websession login ${target.provider.id}`,
           "session_expired",
@@ -182,9 +237,11 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
         return reply;
       }
       if (err instanceof ProviderRequestError || err instanceof WebsessionError) {
-        openaiError(reply as never, 502, (err as Error).message, "upstream_error");
+        logReq(`${summary} -> 502 upstream_error provider=${target.provider.id}: ${(err as Error).message.slice(0, 160)}`, Date.now() - started);
+        openaiError(reply, 502, (err as Error).message, "upstream_error");
         return reply;
       }
+      logReq(`${summary} -> 500 internal: ${(err as Error).message.slice(0, 160)}`, Date.now() - started);
       throw err;
     }
   });

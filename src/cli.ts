@@ -180,8 +180,15 @@ program
   .option("-p, --port <n>", "port", "8787")
   .option("-H, --host <addr>", "host", "127.0.0.1")
   .option("--auto-reauth", "reopen the browser automatically when a session expires")
+  .option("--log-requests", "log one metadata line per request (no message content)")
   .action(async (opts) => {
-    const gw = createGateway({ port: parseInt(opts.port, 10), host: opts.host, autoReauth: Boolean(opts.autoReauth) });
+    const gw = createGateway({
+      port: parseInt(opts.port, 10),
+      host: opts.host,
+      autoReauth: Boolean(opts.autoReauth),
+      logRequests: Boolean(opts.logRequests),
+      onLog: (line) => p.log.info(line),
+    });
     const s = p.spinner();
     s.start("starting gateway…");
     await gw.start();
