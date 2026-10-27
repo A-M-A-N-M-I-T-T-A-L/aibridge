@@ -87,6 +87,25 @@ export function normalizeRefreshToken(raw: string): string {
   return v;
 }
 
+/**
+ * Multi-account pool, reference-style: a session token may be "T1,T2,T3"
+ * (user-assembled in sessions.json) and the adapter rotates members per
+ * request (xiaoY233/Kimi-Free-API tokenSplit behavior).
+ */
+export function splitTokenPool(token: string): string[] {
+  return token
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0);
+}
+
+/** Failures that justify rotating to another pool member. */
+export function isRotatable(err: unknown): boolean {
+  if (err instanceof AuthExpiredError) return true;
+  if (err instanceof ProviderRequestError && err.status === 429) return true;
+  return false;
+}
+
 /* ------------------------------------------------------------------ *
  * Fake client fingerprint (verified from reference)
  * ------------------------------------------------------------------ */
@@ -457,7 +476,9 @@ export const kimiProvider: ProviderDefinition = {
   notes:
     "Session = localStorage 'refresh_token' (kimi.moonshot.cn, full features) or 'kimi-auth' cookie JWT " +
     "(www.kimi.com, basic chat). Model names are route words; a 20-char [0-9a-z] agent id is used as " +
-    "kimiplus_id verbatim on the legacy path. ~30 long-text rounds / 3 h on free accounts.",
+    "kimiplus_id verbatim on the legacy path. ~30 long-text rounds / 3 h on free accounts. " +
+    "Multi-account: set token to 'T1,T2,T3' (edit sessions.json) and the adapter rotates members per " +
+    "request on 429/auth failures.",
 
   async isLoggedIn(page: BrowserPage): Promise<boolean> {
     const url = page.url();
@@ -534,13 +555,42 @@ export const kimiProvider: ProviderDefinition = {
   },
 
   async *chat(auth, messages, opts): AsyncGenerator<ChatChunk> {
-    const token = auth.token ?? "";
-    if (!token) throw new AuthExpiredError("kimi", "no token on session");
-    if (detectTokenType(token) === "jwt") {
-      yield* chatConnect(token, messages, opts);
-    } else {
-      yield* chatLegacy(token, messages, opts);
+    const pool = splitTokenPool(auth.token ?? "");
+    if (pool.length === 0) throw new AuthExpiredError("kimi", "no token on session");
+    // Mixed pools: prefer refresh_token members (legacy API has the complete
+    // feature set) — same preference capture() applies to a single token.
+    const members = pool.some((t) => detectTokenType(t) !== "jwt")
+      ? pool.filter((t) => detectTokenType(t) !== "jwt")
+      : pool;
+
+    let pending = [...members];
+    let lastErr: unknown;
+    while (pending.length > 0) {
+      const idx = Math.floor(Math.random() * pending.length);
+      const tok = pending[idx] as string;
+      pending = pending.filter((_, i) => i !== idx);
+      let emitted = false;
+      try {
+        if (detectTokenType(tok) === "jwt") {
+          for await (const c of chatConnect(tok, messages, opts)) {
+            emitted = true;
+            yield c;
+          }
+        } else {
+          for await (const c of chatLegacy(tok, messages, opts)) {
+            emitted = true;
+            yield c;
+          }
+        }
+        return;
+      } catch (err) {
+        lastErr = err;
+        // rotate only while nothing was streamed (a partial stream must not
+        // be duplicated) and only for member-level failures
+        if (emitted || pending.length === 0 || !isRotatable(err)) throw err;
+      }
     }
+    throw lastErr;
   },
 };
 

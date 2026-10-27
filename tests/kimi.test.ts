@@ -13,12 +13,15 @@ import {
   kimiJwtPayload,
   kimiPhase,
   extractKimiDelta,
+  splitTokenPool,
+  isRotatable,
   clearKimiTokenCache,
   KIMI_LEGACY_ORIGIN,
   KIMI_CONNECT_URL,
 } from "../src/providers/kimi.js";
 import type { AuthData, ChatChunk, ChatMessage } from "../src/core/types.js";
 import type { ConnectMessage } from "../src/providers/kimi.js";
+import { AuthExpiredError, ProviderRequestError } from "../src/core/errors.js";
 
 const REFRESH = ["eyJhbGciOiJub25lIn0", Buffer.from(JSON.stringify({ app_id: "kimi", typ: "refresh" })).toString("base64url"), "r"].join(".");
 const ACCESS = "access-token-1";
@@ -134,6 +137,25 @@ async function collect(gen: AsyncGenerator<ChatChunk>): Promise<ChatChunk[]> {
   return out;
 }
 
+/** Concatenate Connect frames into a binary response body (module-level helper). */
+const connectResponse = (frames: (ConnectMessage | { raw: Uint8Array })[]): HttpResponse => {
+  const parts: Uint8Array[] = frames.map((f) =>
+    "raw" in f ? f.raw : Uint8Array.from(encodeConnectFrame(f as Record<string, unknown>)),
+  );
+  const out = Buffer.concat(parts.map((p) => Buffer.from(p)));
+  return new HttpResponse(out, { headers: { "content-type": "application/connect+json" } });
+};
+
+/** Frame with the compression bit set in the header flag (payload skipped). */
+const compressedFrame = (o: unknown): { raw: Uint8Array } => {
+  const b = Buffer.from(JSON.stringify(o), "utf8");
+  const f = Buffer.alloc(5 + b.length);
+  f.writeUInt8(0x80, 0);
+  f.writeUInt32BE(b.length, 1);
+  b.copy(f, 5);
+  return { raw: Uint8Array.from(f) };
+};
+
 describe("kimi token handling", () => {
   it("routes tokens by payload type (verified discriminator)", () => {
     expect(detectTokenType(REFRESH)).toBe("refresh");
@@ -247,24 +269,6 @@ describe("kimi Connect RPC path (msw)", () => {
 
 describe("kimi Connect reasoning channel (extraction per XxxXTeam/kimi2api)",
 () => {
-  const connectResponse = (frames: (ConnectMessage | { raw: Uint8Array })[]): HttpResponse => {
-    const parts: Uint8Array[] = frames.map((f) =>
-      "raw" in f ? f.raw : Uint8Array.from(encodeConnectFrame(f as Record<string, unknown>)),
-    );
-    const out = Buffer.concat(parts.map((p) => Buffer.from(p)));
-    return new HttpResponse(out, { headers: { "content-type": "application/connect+json" } });
-  };
-
-  /** Frame with the compression bit set in the header flag (payload skipped). */
-  const compressedFrame = (o: unknown): { raw: Uint8Array } => {
-    const b = Buffer.from(JSON.stringify(o), "utf8");
-    const f = Buffer.alloc(5 + b.length);
-    f.writeUInt8(0x80, 0);
-    f.writeUInt32BE(b.length, 1);
-    b.copy(f, 5);
-    return { raw: Uint8Array.from(f) };
-  };
-
   it("delta extractor: mask block.think → reasoning; flags/multiStage phase rules", () => {
     // masked think block
     expect(
@@ -354,5 +358,66 @@ describe("kimi Connect reasoning channel (extraction per XxxXTeam/kimi2api)",
     await expect(
       collect(kimiProvider.chat(jwtAuth(), [{ role: "user", content: "hi" }], {})),
     ).rejects.toMatchObject({ name: "ProviderRequestError" });
+  });
+});
+
+describe("kimi multi-account pool (reference tokenSplit behavior)", () => {
+  it("splits comma-separated tokens and classifies rotatable failures", () => {
+    expect(splitTokenPool("a, b ,,c")).toEqual(["a", "b", "c"]);
+    expect(splitTokenPool("solo")).toEqual(["solo"]);
+    expect(splitTokenPool("  ")).toEqual([]);
+    expect(isRotatable(new AuthExpiredError("kimi", "x"))).toBe(true);
+    expect(isRotatable(new ProviderRequestError("kimi", "rate", 429))).toBe(true);
+    expect(isRotatable(new ProviderRequestError("kimi", "bad request", 400))).toBe(false);
+    expect(isRotatable(new Error("random"))).toBe(false);
+  });
+
+  it("rotates past a 429 member to a working one", async () => {
+    clearKimiTokenCache();
+    const A = `eyJhbGciOiJIUzI1NiJ9.${b64url({ app_id: "kimi", typ: "access", sub: "a", device_id: "d", ssid: "s" })}.sig`;
+    const B = `eyJhbGciOiJIUzI1NiJ9.${b64url({ app_id: "kimi", typ: "access", sub: "b", device_id: "d", ssid: "s" })}.sig`;
+    server.use(
+      http.post(KIMI_CONNECT_URL, ({ request }) => {
+        if (request.headers.get("authorization") === `Bearer ${A}`) {
+          return new HttpResponse("rate limited", { status: 429 });
+        }
+        return connectResponse([
+          { op: "append", block: { id: "b1", text: { content: "pooled" } } },
+          { done: {} },
+        ]);
+      }),
+    );
+    const pooled: AuthData = { ...jwtAuth(), token: `${A},${B}` };
+    const chunks = await collect(kimiProvider.chat(pooled, [{ role: "user", content: "hi" }], {}));
+    expect(chunks.map((c) => c.content ?? "").join("")).toBe("pooled");
+  });
+
+  it("prefers legacy members in a mixed pool (refresh_token beats kimi-auth)", async () => {
+    clearKimiTokenCache();
+    // both tokens valid, but only the legacy path is asked for content —
+    // the multi-round input goes through messagesPrepare (legacy) and would
+    // never pass connectPrepare's assertions if the wrong path were taken
+    const pooled: AuthData = { ...jwtAuth(), token: `${KIMI_JWT},${REFRESH}` };
+    const chunks = await collect(
+      kimiProvider.chat(pooled, [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: "hey" },
+        { role: "user", content: "more" },
+      ], {}),
+    );
+    expect(chunks.map((c) => c.content ?? "").join("")).toContain("你好");
+  });
+
+  it("rethrows the last error when every member is rotatable-dead", async () => {
+    clearKimiTokenCache();
+    const A = `eyJhbGciOiJIUzI1NiJ9.${b64url({ app_id: "kimi", typ: "access", sub: "a" })}.sig`;
+    const B = `eyJhbGciOiJIUzI1NiJ9.${b64url({ app_id: "kimi", typ: "access", sub: "b" })}.sig`;
+    server.use(
+      http.post(KIMI_CONNECT_URL, () => new HttpResponse("rate limited", { status: 429 })),
+    );
+    const pooled: AuthData = { ...jwtAuth(), token: `${A},${B}` };
+    await expect(
+      collect(kimiProvider.chat(pooled, [{ role: "user", content: "hi" }], {})),
+    ).rejects.toMatchObject({ name: "ProviderRequestError", status: 429 });
   });
 });
