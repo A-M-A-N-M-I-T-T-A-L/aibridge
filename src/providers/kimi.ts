@@ -14,7 +14,11 @@
  *   all_done/error), then DELETE /api/chat/{conv} to hide the conversation.
  * - `kimi-auth` cookie JWT (payload typ "access") → Connect RPC on
  *   POST www.kimi.com/apiv2/kimi.gateway.chat.v1.ChatService/Chat with binary
- *   frames [u8 flags=0][u32BE len][JSON], text deltas in `block.text.content`.
+ *   frames [u8 flags=0][u32BE len][JSON]. Reasoning channel verified against
+ *   XxxXTeam/kimi2api (2026-10-27): mask "block.think" → block.think.content
+ *   reasoning deltas; phase via block.text.flags ("thinking"/"answer") and
+ *   block.multiStage (STAGE_NAME_THINKING); compressed frames (flag & 0x80)
+ *   skipped; error frames abort.
  *
  * Deviations from the reference, on purpose:
  * - Connect path merges multi-round history into the single user message the
@@ -342,11 +346,68 @@ export function encodeConnectFrame(payload: unknown): Uint8Array {
 export interface ConnectMessage {
   op?: "set" | "append";
   eventOffset?: number;
+  /** Block selector, e.g. "block.think" (reasoning) / "block.text" (content) */
+  mask?: string;
   chat?: { id?: string; name?: string };
   message?: { id?: string; role?: string; status?: string };
-  block?: { id?: string; text?: { content?: string } };
+  block?: {
+    id?: string;
+    text?: { content?: string; flags?: string };
+    think?: { content?: string };
+    multiStage?: { stages?: { name?: string; status?: string }[] };
+  };
   heartbeat?: Record<string, never>;
+  error?: { message?: string };
   done?: Record<string, never>;
+}
+
+/** kimi2api's thinking-stage marker on block.multiStage frames. */
+export const KIMI_THINKING_STAGE = "STAGE_NAME_THINKING";
+
+/**
+ * Phase tracker for the Connect stream: which phase the current text deltas
+ * belong to ("thinking" | "answer"). Code flow mirrors XxxXTeam/kimi2api
+ * client.py `_extract_phase` (verified 2026-10-27).
+ */
+export function kimiPhase(msg: ConnectMessage, current: string | undefined): string | undefined {
+  const stage = msg.block?.multiStage?.stages?.[0];
+  if (stage?.name === KIMI_THINKING_STAGE) {
+    return stage.status === "completed" ? "answer" : "thinking";
+  }
+  const flags = msg.block?.text?.flags;
+  if (flags === "thinking" || flags === "answer") return flags;
+  return current;
+}
+
+export interface KimiDelta {
+  /** Carried-forward phase after this frame (undefined while unknown). */
+  phase: string | undefined;
+  /** Reasoning delta, when the frame targets the thinking channel. */
+  reasoning?: string;
+  /** Answer delta, when the frame targets the text channel in answer phase. */
+  content?: string;
+}
+
+/**
+ * Split a Connect frame into reasoning/content per the verified rules:
+ * - mask containing "block.think" → reasoning from block.think.content;
+ * - block.text with phase "thinking" (flags/multiStage/preceding frames) → reasoning;
+ * - otherwise block.text.content → content.
+ * heartbeat/done/error frames return only the phase.
+ */
+export function extractKimiDelta(msg: ConnectMessage, currentPhase: string | undefined): KimiDelta {
+  const phase = kimiPhase(msg, currentPhase);
+  if (msg.heartbeat) return { phase };
+  const mask = msg.mask ?? "";
+  if (mask.includes("block.think")) {
+    const c = msg.block?.think?.content;
+    return c ? { phase, reasoning: c } : { phase };
+  }
+  const c = msg.block?.text?.content;
+  if (c) {
+    return phase === "thinking" ? { phase, reasoning: c } : { phase, content: c };
+  }
+  return { phase };
 }
 
 /** Incremental binary-frame parser (the reference buffers everything; we don't). */
@@ -361,8 +422,14 @@ export async function* connectFrames(resp: Response, signal?: AbortSignal): Asyn
       buf = Buffer.concat([buf, value]);
       for (;;) {
         if (buf.length < 5) break;
+        const flag = buf[0] ?? 0;
         const len = buf.readUInt32BE(1);
         if (buf.length < 5 + len) break;
+        if (flag & 0x80) {
+          // compressed payload (flag bit 7): skip without decoding (kimi2api rule)
+          buf = buf.subarray(5 + len);
+          continue;
+        }
         const json = buf.subarray(5, 5 + len).toString("utf8");
         buf = buf.subarray(5 + len);
         try {
@@ -655,12 +722,20 @@ async function* chatConnect(jwt: string, messages: ChatMessage[], opts: ChatOpts
   }
 
   let completionLen = 0;
+  let phase: string | undefined;
   for await (const msg of connectFrames(resp, opts.signal)) {
-    if ((msg.op === "set" || msg.op === "append") && msg.block?.text?.content) {
-      const c = msg.block.text.content;
-      completionLen += c.length;
-      yield { content: c };
-    } else if (msg.done) {
+    if (msg.error) {
+      const m = msg.error.message ?? JSON.stringify(msg.error).slice(0, 200);
+      throw new ProviderRequestError("kimi", `Connect stream error frame: ${m}`);
+    }
+    const d = extractKimiDelta(msg, phase);
+    phase = d.phase;
+    if (d.reasoning) yield { reasoning: d.reasoning };
+    if (d.content) {
+      completionLen += d.content.length;
+      yield { content: d.content };
+    }
+    if (msg.done) {
       yield {
         content: "",
         usage: { prompt_tokens: content.length, completion_tokens: completionLen, total_tokens: content.length + completionLen },

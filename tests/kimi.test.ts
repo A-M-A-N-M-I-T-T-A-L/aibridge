@@ -11,11 +11,14 @@ import {
   connectPrepare,
   encodeConnectFrame,
   kimiJwtPayload,
+  kimiPhase,
+  extractKimiDelta,
   clearKimiTokenCache,
   KIMI_LEGACY_ORIGIN,
   KIMI_CONNECT_URL,
 } from "../src/providers/kimi.js";
 import type { AuthData, ChatChunk, ChatMessage } from "../src/core/types.js";
+import type { ConnectMessage } from "../src/providers/kimi.js";
 
 const REFRESH = ["eyJhbGciOiJub25lIn0", Buffer.from(JSON.stringify({ app_id: "kimi", typ: "refresh" })).toString("base64url"), "r"].join(".");
 const ACCESS = "access-token-1";
@@ -239,5 +242,117 @@ describe("kimi Connect RPC path (msw)", () => {
     const frame = JSON.parse(seen) as { scenario?: string; options?: { thinking?: boolean } };
     expect(frame.scenario).toBe("SCENARIO_K2"); // 'k2' not in scenario map keys
     expect(frame.options?.thinking).toBe(true);
+  });
+});
+
+describe("kimi Connect reasoning channel (extraction per XxxXTeam/kimi2api)",
+() => {
+  const connectResponse = (frames: (ConnectMessage | { raw: Uint8Array })[]): HttpResponse => {
+    const parts: Uint8Array[] = frames.map((f) =>
+      "raw" in f ? f.raw : Uint8Array.from(encodeConnectFrame(f as Record<string, unknown>)),
+    );
+    const out = Buffer.concat(parts.map((p) => Buffer.from(p)));
+    return new HttpResponse(out, { headers: { "content-type": "application/connect+json" } });
+  };
+
+  /** Frame with the compression bit set in the header flag (payload skipped). */
+  const compressedFrame = (o: unknown): { raw: Uint8Array } => {
+    const b = Buffer.from(JSON.stringify(o), "utf8");
+    const f = Buffer.alloc(5 + b.length);
+    f.writeUInt8(0x80, 0);
+    f.writeUInt32BE(b.length, 1);
+    b.copy(f, 5);
+    return { raw: Uint8Array.from(f) };
+  };
+
+  it("delta extractor: mask block.think → reasoning; flags/multiStage phase rules", () => {
+    // masked think block
+    expect(
+      extractKimiDelta({ op: "append", mask: "block.think", block: { think: { content: "plan" } } }, "answer"),
+    ).toEqual({ phase: "answer", reasoning: "plan" });
+    // flags override
+    expect(
+      extractKimiDelta({ op: "append", block: { text: { content: "hmm", flags: "thinking" } } }, undefined),
+    ).toEqual({ phase: "thinking", reasoning: "hmm" });
+    expect(
+      extractKimiDelta({ op: "append", block: { text: { content: "hi", flags: "answer" } } }, "thinking"),
+    ).toEqual({ phase: "answer", content: "hi" });
+    // multiStage stage flips phase and next frames inherit it
+    const stage = { block: { multiStage: { stages: [{ name: "STAGE_NAME_THINKING", status: "in-progress" }] } } };
+    expect(kimiPhase(stage, undefined)).toBe("thinking");
+    const stageDone = { block: { multiStage: { stages: [{ name: "STAGE_NAME_THINKING", status: "completed" }] } } };
+    expect(kimiPhase(stageDone, "thinking")).toBe("answer");
+    // unmasked text inherits current phase (thinking → reasoning)
+    expect(
+      extractKimiDelta({ op: "append", block: { text: { content: "carry" } } }, "thinking"),
+    ).toEqual({ phase: "thinking", reasoning: "carry" });
+    // heartbeat/checkpoint frames carry phase only
+    expect(extractKimiDelta({ heartbeat: {} }, "thinking")).toEqual({ phase: "thinking" });
+  });
+
+  it("streams masked thinking frames as reasoning, text frames as content", async () => {
+    clearKimiTokenCache();
+    server.use(
+      http.post(KIMI_CONNECT_URL, () =>
+        connectResponse([
+          { op: "set", chat: { id: "c1" }, message: { id: "m0", role: "assistant", status: "in-progress" } },
+          { op: "append", mask: "block.think", block: { id: "t1", think: { content: "Let me" } } },
+          { op: "append", mask: "block.think", block: { id: "t1", think: { content: " think." } } },
+          { op: "append", block: { id: "b1", text: { content: "Answer:" } } },
+          { done: {} },
+        ]),
+      ),
+    );
+    const chunks = await collect(kimiProvider.chat(jwtAuth(), [{ role: "user", content: "hi" }], { model: "kimi-k2-thinking" }));
+    expect(chunks.filter((c) => c.reasoning).map((c) => c.reasoning).join("")).toBe("Let me think.");
+    expect(chunks.map((c) => c.content ?? "").join("")).toBe("Answer:");
+    expect(chunks.at(-1)?.usage).toMatchObject({ completion_tokens: 7 });
+  });
+
+  it("phase-tracking: text deltas in thinking phase become reasoning until an answer flag", async () => {
+    clearKimiTokenCache();
+    server.use(
+      http.post(KIMI_CONNECT_URL, () =>
+        connectResponse([
+          { op: "append", block: { id: "b1", text: { content: "plan…", flags: "thinking" } } },
+          { op: "append", block: { id: "b1", text: { content: "more planning" } } }, // inherits thinking
+          { op: "append", block: { id: "b2", text: { content: "final", flags: "answer" } } },
+          { done: {} },
+        ]),
+      ),
+    );
+    const chunks = await collect(kimiProvider.chat(jwtAuth(), [{ role: "user", content: "hi" }], {}));
+    expect(chunks.filter((c) => c.reasoning).map((c) => c.reasoning).join("")).toBe("plan…more planning");
+    expect(chunks.map((c) => c.content ?? "").join("")).toBe("final");
+  });
+
+  it("skips compressed frames between normal frames", async () => {
+    clearKimiTokenCache();
+    server.use(
+      http.post(KIMI_CONNECT_URL, () =>
+        connectResponse([
+          compressedFrame({ noise: true }), // flag byte 0x80 — must be skipped, not decoded
+          { op: "append", block: { id: "b1", text: { content: "ok" } } },
+          { done: {} },
+        ]),
+      ),
+    );
+    const chunks = await collect(kimiProvider.chat(jwtAuth(), [{ role: "user", content: "hi" }], {}));
+    expect(chunks.map((c) => c.content ?? "").join("")).toBe("ok");
+  });
+
+  it("surfaces upstream error frames as ProviderRequestError", async () => {
+    clearKimiTokenCache();
+    server.use(
+      http.post(KIMI_CONNECT_URL, () =>
+        connectResponse([
+          { error: { message: "chat.user_stream_pushing: another stream is active" } },
+          { done: {} },
+        ]),
+      ),
+    );
+    await expect(
+      collect(kimiProvider.chat(jwtAuth(), [{ role: "user", content: "hi" }], {})),
+    ).rejects.toMatchObject({ name: "ProviderRequestError" });
   });
 });

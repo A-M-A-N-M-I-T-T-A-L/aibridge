@@ -21,7 +21,7 @@ Package name `websession` on npm is unclaimed and reserved for this project.
 
 ```bash
 npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run (57 tests across 10 files, all offline via msw)
+npm test               # vitest run (62 tests across 10 files, all offline via msw)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # run built CLI: node dist/cli.js
@@ -97,7 +97,7 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
 | deepseek | ✅ implemented | anonymous device token + wasm PoW | 5 (msw+pow) | research/providers/deepseek.md |
 | mimo | ⚠️ implemented, **beta** (v2 AI Studio protocol; code-verified vs wtz44/mimo-free-api, live smoke pending) | aistudio browser cookies (serviceToken httpOnly) | 9 (msw) | research/providers/mimo.md §8 |
 | longcat | ✅ implemented (live-verified 2026-10-26) | anonymous, no session at all | 6 (msw) | research/providers/longcat.md |
-| kimi | ⚠️ implemented, **beta** (code-verified vs audited fork, not live-tested) | refresh_token OR kimi-auth JWT | 11 (msw) | research/providers/kimi.md |
+| kimi | ⚠️ implemented, **beta** (code-verified vs audited fork + kimi2api reasoning channel, not live-tested) | refresh_token OR kimi-auth JWT | 16 (msw) | research/providers/kimi.md |
 | meta, vibes | stub | browser cookies | — | research/providers/meta.md, vibes.md |
 | grok, gemini, copilot, chatgpt, lmarena | stub | see stub notes | — | research/providers/discovery.md |
 | tencent | stub | live capture needed | — | research/providers/cn-unknowns.md |
@@ -141,8 +141,9 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
 3. Stub providers: grok → sso-cookie flow (discovery.md has the repo refs);
    gemini batchexecute; copilot device flow; tencent Hy3/Hy4 live capture
    (needs user login); meta/vibes specs from mir-ashiq repos.
-4. kimi: live smoke test to un-beta it; verify reasoning deltas (`prsn`?) which
-   the reference did not handle.
+4. kimi: live smoke test to un-beta it (reasoning channel now implemented —
+   verified vs XxxXTeam/kimi2api: mask "block.think" + flags/multiStage phase;
+   `prsn` Lore disproven. SCENARIO_K2D5 alias noted, live re-check when possible).
 5. Publish prep: LICENSE exists ✅; next `npm publish --dry-run` sanity pass.
 6. Optional: gateway request logging, multi-account pooling for kimi
    (`,`-separated tokens like the reference).

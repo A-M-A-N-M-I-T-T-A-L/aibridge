@@ -151,10 +151,22 @@ op: 'set' | 'append'          // delta operation for the block
 eventOffset?: number; mask?: string
 chat?: { id, name }                     // chatId (first frames)
 message?: { id, parentId?, role, status?, scenario? }  // assistant message id
-block?: { id, parentId?, text?: { content: string } }  // text delta — CONTENT PATH (op set|append)
+block?: { id, parentId?, text?: { content, flags? }, think?: { content }, multiStage?: { stages:[{name,status}] } }
 heartbeat?: {}   done?: {}              // done:{} = TERMINAL marker
-```
-Text extraction: `op=='set'||'append'` → concatenate `block.text.content`. Thinking deltas arrive as further `block.text` appends when `options.thinking:true` (no separate reasoning channel in this repo's extraction). End when `done` present (trailer).
+
+Reasoning channel — **verified against `XxxXTeam/kimi2api` client.py (_extract_phase / _extract_delta), 2026-10-27** (the audited fork's own extraction ignored it):
+
+- `mask` containing **`block.think`** → the frame targets the thinking block: `block.think.content` = a reasoning delta (NOT answer text). Any other mask / no mask → `block.text.content` per phase below.
+- **Phase** state machine, carried across frames:
+  - `block.multiStage.stages[0].name === "STAGE_NAME_THINKING"` → phase = status `completed` ? `"answer"` : `"thinking"`;
+  - else `block.text.flags` — `"thinking"`/`"answer"` — sets the phase literally.
+  - Unset fields keep the current phase.
+- A `block.text.content` delta during phase `"thinking"` is **reasoning**, not answer.
+- Compressed frames: header flag byte has bit 7 set (`flags & 0x80`) → skip payload without decoding (kimi2api does the same).
+- `heartbeat:{}` frames → no delta. `done:{}` → terminal. `done`/`heartbeat`/`message`/`chat` frames carry no text.
+- **`error:{message}` frames exist on this stream** and must abort the request (kimi2api raises) — the audited fork never checks for them.
+- Continuity: `chat.id` (first frames) + `message.id` (assistant) can be fed back as `chat_id` / `parent_id` on the next round (kimi2api keeps server-side conversations this way; the audited fork ignores both and stays single-user-message).
+- Scenario `SCENARIO_K2D5` is what kimi2api sends by default (2026-10-09); the audited fork sends `SCENARIO_K2`. Both shapes observed — treat fork values as the conservative baseline, K2D5 as possibly-required-by-newer-routers (re-verify live when possible).
 
 ---
 
@@ -249,6 +261,7 @@ Connect frames (decoded JSON):
 
 ## 8. Other Kimi implementations worth noting
 
+- `XxxXTeam/kimi2api` (Python, updated 2026-10-09) — full Connect-path client with the **verified reasoning extraction** (`_extract_delta`: mask/flags/multiStage machinery above), server-side conversation continuity (`chat_id` + `parent_id`), JWT-claim device ids, retry policy (3× backoff), and stream error propagation. Used as the reasoning-channel source of truth.
 - `xiaoY233/Chat2API` — the fork's declared successor; unified reverse-API maintenance venue.
 - `LLM-Red-Team/kimi-free-api` — original Vinlic-lineage repo; **deleted/banned, contained malicious obfuscated code** → never reuse its `src/api/chat.js`; treat all its forks/distributions as untrusted until audited.
 - `dwgx/WindsurfAPI` (JS, active Oct 2026) — Windsurf cloud reverse proxy exposing Kimi among 100+ models via OpenAI/Anthropic/Gemini-compatible surfaces.
@@ -260,5 +273,5 @@ Connect frames (decoded JSON):
 
 ### Adapter TODO flags (things this fork does NOT verify)
 - Exact kimi-auth JWT lifetime & refresh flow on kimi.com (`/apiv2/...auth.v1.AuthService/...`) — repo only re-extracts from browser.
-- Reasoning deltas (`prsn`? / separate thinking block filters) on both paths.
+- ~~Reasoning deltas (`prsn`? / separate thinking block filters)~~ — **RESOLVED 2026-10-27** via `XxxXTeam/kimi2api`: the reasoning channel is `mask:"block.think"` → `block.think.content`, with phase tracked via `block.text.flags` ("thinking"/"answer") and `block.multiStage.stages[0]` (`STAGE_NAME_THINKING`, status flips thinking→answer). There is **no `prsn` event** anywhere in either reference; lore was wrong. websession implements this on the Connect path (tests/kimi.test.ts). Legacy streaming path still has no verified thinking extraction (K1 hard-routes to its kimiplus_id; unknown events dropped in the fork).
 - `use_search:true` adapter param simply rewrites model→`kimi-search` and forwards `use_search` upstream; there is no `references` key anywhere on the wire.

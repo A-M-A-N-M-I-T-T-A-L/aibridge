@@ -179,6 +179,13 @@ Timeline per mimo.mi.com/docs/en-US/updates/deprecate:
   entirely (internal/mimo/client.go is a stub) and moved to the **AI Studio WEB
   session**. That is the live protocol below, code-verified from
   internal/mimo/web_client.go + internal/handler/chat.go @ master (2026-10-27).
+- ⚠️ Do not confuse model ids seen in the wild: `mimo-v2.6-flash-free` (dsh plugins,
+  e.g. zhangmaorongXL/dsh-xl-free-model) is an **OpenCode Zen free-lane** id served
+  from `opencode.ai` (`/zen/v1` → now `/inference/v1` per Ebony-Vinyl
+  dsh-our-free-model docs/free-lane-wire.md) — Xiaomi hosts know nothing about it,
+  and that lane is gated by OpenCode v2 client fingerprinting (UA
+  `opencode/latest/2.0.x/cli`, minted session-id shape, verbatim read/shell tool
+  definitions), a different ecosystem from Xiaomi's web-session quota.
 
 ### 8.3 v2 wire — aistudio.xiaomimimo.com (browser cookie session)
 
