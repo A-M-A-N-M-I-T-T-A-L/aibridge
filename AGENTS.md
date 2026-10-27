@@ -144,7 +144,11 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
 4. kimi: live smoke test to un-beta it (reasoning channel now implemented —
    verified vs XxxXTeam/kimi2api: mask "block.think" + flags/multiStage phase;
    `prsn` Lore disproven. SCENARIO_K2D5 alias noted, live re-check when possible).
-5. Publish prep: LICENSE exists ✅; next `npm publish --dry-run` sanity pass.
+5. ~~Publish prep~~ — `npm publish --dry-run` passes (94 kB tarball, 20 files:
+   dist + README + LICENSE only; shebang verified; `npm pkg fix` cleared the
+   bin-name warning). BEFORE first real publish: confirm the real public repo
+   URL — package.json `repository` still points at the placeholder
+   github.com/websession/websession.
 6. Optional: gateway request logging, multi-account pooling for kimi
    (`,`-separated tokens like the reference).
 

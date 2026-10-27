@@ -40,7 +40,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "websession": "./dist/cli.js"
+    "websession": "dist/cli.js"
   },
   "files": [
     "dist",
