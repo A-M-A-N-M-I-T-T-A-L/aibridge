@@ -1,5 +1,4 @@
 import type { AuthData, ProviderDefinition } from "./types.js";
-import { parseCookieString } from "./cookies.js";
 import { sleep } from "./config.js";
 import { NotLoggedInError } from "./errors.js";
 
@@ -76,6 +75,26 @@ export async function interactiveLogin(
     }
 
     if (!captured) throw new NotLoggedInError(provider.id + " (login window timed out)");
+
+    // Merge the FULL browser cookie jar (incl. httpOnly cookies invisible to
+    // document.cookie) into the capture, restricted to the provider's origin.
+    // Many providers (mimo/aistudio serviceToken, kimi-auth, tencent SSO) set
+    // httpOnly cookies that `capture` cannot see through page.evaluate.
+    try {
+      const jar = await (page as unknown as {
+        context: () => { cookies: () => Promise<{ name: string; value: string; domain: string }[]> };
+      }).context().cookies();
+      const host = new URL(provider.loginUrl).hostname;
+      for (const c of jar) {
+        if (c.name in captured.cookies) continue;
+        const d = c.domain.replace(/^\./, "").toLowerCase();
+        if (d === host || host.endsWith(d) || d.endsWith(host)) {
+          captured.cookies[c.name] = c.value;
+        }
+      }
+    } catch {
+      /* structural page without a usable context (tests) — capture values only */
+    }
 
     if (opts.extraCookies && Object.keys(opts.extraCookies).length) {
       captured = {

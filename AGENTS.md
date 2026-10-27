@@ -21,7 +21,7 @@ Package name `websession` on npm is unclaimed and reserved for this project.
 
 ```bash
 npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run (53 tests across 10 files, all offline via msw)
+npm test               # vitest run (57 tests across 10 files, all offline via msw)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # run built CLI: node dist/cli.js
@@ -64,7 +64,7 @@ interface ProviderDefinition {
   id, name, loginUrl, models[], defaultModel, notes?, beta?, anonymous?
   isLoggedIn(page, auth): Promise<boolean>       // polled during interactive login
   capture(page, auth): Promise<AuthData>         // pull tokens/cookies from the page
-  captureNoBrowser?(): Promise<AuthData>         // anonymous providers (mimo, longcat)
+  captureNoBrowser?(): Promise<AuthData>         // anonymous providers (longcat)
   validate(auth): Promise<void>                  // cheap probe; throws AuthExpiredError
   *chat(auth, messages, opts): AsyncGenerator<ChatChunk>  // content/reasoning/usage/citations
 }
@@ -88,14 +88,14 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
 5. `npx tsc --noEmit && npm test && npm run build`.
 6. Update the status tables here and in README.md.
 
-## Provider status (2026-10-26)
+## Provider status (2026-10-27)
 
 | provider | status | session | tests | research |
 |---|---|---|---|---|
 | qwen | ✅ implemented | localStorage JWT → cookie | 4 (msw) | research/providers/qwen.md |
 | zai | ✅ implemented | anonymous-ish token + 2-layer HMAC `x-signature` | 8 (msw) | research/providers/zai.md |
 | deepseek | ✅ implemented | anonymous device token + wasm PoW | 5 (msw+pow) | research/providers/deepseek.md |
-| mimo | ✅ implemented | anonymous jwt via sha256 device bootstrap | 5 (msw) | research/providers/mimo.md |
+| mimo | ⚠️ implemented, **beta** (v2 AI Studio protocol; code-verified vs wtz44/mimo-free-api, live smoke pending) | aistudio browser cookies (serviceToken httpOnly) | 9 (msw) | research/providers/mimo.md §8 |
 | longcat | ✅ implemented (live-verified 2026-10-26) | anonymous, no session at all | 6 (msw) | research/providers/longcat.md |
 | kimi | ⚠️ implemented, **beta** (code-verified vs audited fork, not live-tested) | refresh_token OR kimi-auth JWT | 11 (msw) | research/providers/kimi.md |
 | meta, vibes | stub | browser cookies | — | research/providers/meta.md, vibes.md |
@@ -119,6 +119,12 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
   Legacy path merges all rounds into ONE user message (verified format
   `user:…\nassistant:…` + injected system notice). Two auth shapes route to two
   different APIs (detectTokenType).
+- **mimo**: the anonymous v1 free-ai API died 2026-10-21 (V2.5 retirement — every
+  model id now 400 "Unsupported model"); keep research sections 1–7 as history only.
+  v2 = aistudio.xiaomimimo.com web session: `serviceToken` is httpOnly (captured via
+  the login-flow jar merge), and `xiaomichatbot_ph` may not exist until the account
+  has sent one web-chat message — chat() raises ProviderRequestError with relogin
+  guidance if it's missing. `ph` travels BOTH in the cookie and as a URL query param.
 - **Live testing**: never run authenticated live calls without asking the user
   first. The user has offered logins for smoke tests (qwen, deepseek, zai, …).
 
@@ -127,6 +133,8 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
 1. **Live smoke tests** — ask user to run `npm run cli -- login qwen` (etc.) and
    then `call`/`serve` against real upstreams; fix what breaks. Start with
    longcat (anonymous, no login needed): `npm run cli -- call longcat -p "hi"`.
+   mimo now needs a browser login too: `npm run cli -- login mimo` on
+   aistudio.xiaomimimo.com with ≥1 web-chat message already sent, then `call mimo`.
 2. ~~Website~~ — DONE (2026-10-27): Astro site builds clean, 3 pages
    (index/docs/providers), provider table + field notes updated for
    longcat/mimo/kimi. Site uses base path `/websession/` (astro.config.mjs).

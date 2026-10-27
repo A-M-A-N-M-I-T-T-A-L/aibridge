@@ -1,5 +1,11 @@
 # Xiaomi MiMo free anonymous API — wire protocol (from `XxxXTeam/mimocode2api`)
 
+> **STATUS 2026-10-27:** the protocol documented below (v1 anonymous free-ai) is **DEAD**.
+> Xiaomi retired the V2.5 free tier on 2026-10-21 (mimo.mi.com/docs/en-US/updates/deprecate);
+> every model id on `https://api.xiaomimimo.com/api/free-ai/openai/chat` now answers 400 "Unsupported model".
+> The free quota moved to the **AI Studio web session** (aistudio.xiaomimimo.com) —
+> the live protocol is in section 8 below, which `src/providers/mimo.ts` now implements.
+
 Source: github.com/XxxXTeam/mimocode2api @ `main` (commit sha tree `0b3b168`), MIT-analyzed reverse proxy of the official **mimocode CLI**. All facts below are code-verified against `src/mimocode2api/{config,auth,upstream,compat,routes,main}.py`, `tests/test_compat.py`, `.env.example`. Keyed by the Python proxy; nothing HTTP-level is inferred.
 
 ## 1. Base URLs / paths
@@ -129,3 +135,147 @@ data: [DONE]
 - Cache JWT, refresh at `exp-60s`, one hard retry on 401; keep UA string byte-for-byte (`mimocode/0.1.0 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.14`).
 - Always upstream `stream: true` + `include_usage` even for non-streaming clients; aggregate as above.
 - MIT repo, 17 stars, tiny (32 KB), Python 3.13 + FastAPI/httpx, `src/mimocode2api/__init__.py` `__version__ = "0.1.0"`; no tests beyond compat aggregation; **no other hidden endpoints** in the tree.
+
+## 8. STATUS 2026-10-27 — v1 dead; free tier moved to the AI Studio web session
+
+### 8.1 What died (live-probed 2026-10-27)
+
+The v1 endpoints are still **up** (bootstrap still answers `200 {jwt}`; the mandatory
+memory gate is still enforced — without the gate banner the upstream answers 403
+`Illegal access`), but the model whitelist rotated away from every id we could find.
+Probe matrix (with a fresh bootstrap jwt + correct gate header):
+
+| probe | result |
+|---|---|
+| `mimo-auto` (the v1 id) | 400 `Unsupported model mimo-auto` |
+| `mimo-v2.6-pro`, `mimo-v2.6-flash`, `MiMo-V2.6-Flash`, `auto`, `mimo-latest` | 400 `Unsupported model <id>` |
+| `mimo-dev/mimo-v2.6-flash` (dev-prefixed) | 400 `Unsupported model <id>` |
+
+Both header identities behave identically: `X-Mimo-Source: mimocode-cli-free` + UA
+`mimocode/0.1.0 ...` and `X-Mimo-Source: mimocode-cli` + UA `mimocode/0.1.16 ...`.
+There is no model-list endpoint: `GET /api/free-ai/{models,openai/models,v1/models,config,status}`
+all answer 404 `{"error":{"message":"Invalid request","param":"404 NOT_FOUND"}}`.
+
+Timeline per mimo.mi.com/docs/en-US/updates/deprecate:
+
+- 2026-10-14 18:00 UTC+8 — `mimo-v2.5*` requests auto-forward to the V2.6 series.
+- 2026-10-21 10:00 UTC+8 — `mimo-v2.5-pro` / `mimo-v2.5` retired entirely.
+  The v1 free tier served V2.5-only ids, hence dead.
+
+### 8.2 Where the ecosystem went (2026-10-26/27 sources)
+
+- **Official CLI open-sourced**: `XiaomiMiMo/MiMo-Code` (`@mimo-ai/cli` v0.1.16, MIT;
+  an opencode fork). Contains **no free-ai code at all** — the free tier is not in it.
+  Paid provider config: api `https://api.xiaomimimo.com/v1`, request header
+  `X-Mimo-Source: mimocode-cli` (packages/cli/src/plugin/mimo.ts). Auth = X25519 OAuth
+  on platform.xiaomimimo.com/authorize; the decrypted payload `{sk, uid, url}` selects
+  token-plan bases (`token-plan-cn|ams|sgp.xiaomimimo.com/v1`). models.dev lists those
+  rosters with cost 0 (subscription-covered): mimo-v2.6-pro, mimo-v2.6-flash (+ V2.5
+  legacy + TTS). The `# Memory system` gate banner is now a plain system prompt built
+  by packages/cli/src/session/llm.ts (`buildMemoryInstructions`).
+- `XxxXTeam/mimocode2api` (updated 2026-10-15) still sends `mimo-auto` → broken since
+  the retirement; its v1 protocol documentation in sections 1–7 stays as history.
+- **`wtz44/mimo-free-api`** (updated 2026-10-26): dropped its token-plan client
+  entirely (internal/mimo/client.go is a stub) and moved to the **AI Studio WEB
+  session**. That is the live protocol below, code-verified from
+  internal/mimo/web_client.go + internal/handler/chat.go @ master (2026-10-27).
+
+### 8.3 v2 wire — aistudio.xiaomimimo.com (browser cookie session)
+
+#### Auth shape
+
+Cookie session, three pieces. The reference writes the header as
+`userId=<bare>; serviceToken=RFC-quoted; xiaomichatbot_ph=RFC-quoted` (Go `%q`
+double quotes — keep the quoting):
+
+| cookie | notes |
+|---|---|
+| `userId` | numeric account id; readable via document.cookie |
+| `serviceToken` | long opaque token; **httpOnly** — captured from the browser jar |
+| `xiaomichatbot_ph` | anti-tamper token; travels in-cookie AND as a URL query param; may only be issued after the first web chat |
+
+`serviceToken` presence in the jar is the login marker. `ph` is sent twice: cookie +
+query `?xiaomichatbot_ph=<urlencoded>`.
+
+#### Endpoints
+
+| purpose | request |
+|---|---|
+| validate | `GET https://aistudio.xiaomimimo.com/open-apis/user/info` with the cookie header → 200 with the account profile |
+| chat (SSE) | `POST /open-apis/bot/chat?xiaomichatbot_ph=<ph>`; same-origin Origin/Referer; `x-timezone: Asia/Shanghai` |
+| save conversation | `POST /open-apis/chat/conversation/save?xiaomichatbot_ph=<ph>` body `{conversationId, title: query[0..30], type: "chat", multiMedias: []}` |
+
+Headers (verified reference constants): Chrome/149 UA + matching sec-ch-ua triplet
+("Google Chrome";v="149", "Chromium";v="149", "Not)A;Brand";v="24"),
+sec-ch-ua-mobile `?0`, sec-ch-ua-platform `"Windows"`.
+
+#### Chat body (verified shape)
+
+```json
+{
+  "msgId": "<uuid>",
+  "conversationId": "<uuid>",
+  "query": "<string>",
+  "messages": [],
+  "parentId": "<previous assistant msg id | \"0\">",
+  "save": true,
+  "isEditedQuery": false,
+  "source": "STATION",
+  "scene": "STATION",
+  "isLocal": false,
+  "modelConfig": {
+    "enableThinking": false,
+    "webSearchStatus": "disabled",
+    "model": "mimo-v2.5",
+    "temperature": 0.8,
+    "topP": 0.95
+  },
+  "multiMedias": []
+}
+```
+
+Models on the web (verified `normalizeModel`): **`mimo-v2.5`** (omni: text/image/
+audio/file) and **`mimo-v2.5-pro`** (text+image, reasoning-tuned). Aliases:
+`mimo-v2.5-omni`/`mimo-v2-omni` → v2.5; `mimo-v2-pro` → v2.5-pro; `mimo-auto` →
+v2.5-pro (legacy alias kept for websession compat). The reference routes text-only
+requests to v2.5-pro.
+
+Temperature/topP: 0.8/0.95 defaults; thinking only toggles `enableThinking`.
+`webSearchStatus`: `"disabled"` or `"enabled"`.
+
+#### SSE (event-framed)
+
+Standard `id:` / `event:` / `data:` lines, blank-line separated. Events:
+
+| event | data |
+|---|---|
+| `message` | `{"type":"text","content":"..."}` (one of several message frames). The `id:` of message events is the conversation's last message id — feed it back as `parentId` to continue that conversation |
+| `usage` | `{"promptTokens":n,"completionTokens":n,"totalTokens":n,"nativeUsage":{"prompt_tokens":n,"completion_tokens":n,"total_tokens":n,"prompt_tokens_details":{"cached_tokens":n},"completion_tokens_details":{"reasoning_tokens":n}}}` |
+| `dialogId` | `{"content":"<server conv id>"}` (informational) |
+
+Quirks:
+
+- reasoning arrives **inline inside content** wrapped in `<think>...</think> blocks (state-machine strip; tags can split across chunks).
+- text may contain NUL (`\u0000`) chars — strip them.
+- empty-response turns happen; don't update `parentId` without content.
+
+#### Context model (server-side conversations)
+
+Upstream keeps conversation state server-side: same `conversationId` + fresh
+`parentId` = continuity; `save:true` + the save call records it in the web UI
+history. **websession** instead opens a FRESH uuid conversation per request with
+`parentId:"0"` and folds the transcript into `query` (labelled `[User]/[Assistant]`
+sections, system prompt first) — same approach as longcat / legacy kimi. `save:true`
++ a best-effort save call keeps the account history consistent.
+
+### 8.4 websession implementation map
+
+- `loginUrl = https://aistudio.xiaomimimo.com/`; login-detect = `serviceToken` present
+  in the **browser cookie jar** (not document.cookie — httpOnly).
+- `capture` reads what document.cookie exposes; the login-flow jar merge
+  (src/core/login.ts, new 2026-10-27) adds remaining same-origin cookies INCLUDING
+  httpOnly (`serviceToken`, and `xiaomichatbot_ph` when present).
+- If `ph` was not issued yet (no web chat ever sent), chat raises ProviderRequestError
+  telling the user to send one message in the web UI and re-run login.
+- Old v1 sessions (token=jwt, no cookies) fail validate cleanly with AuthExpiredError →
+  relogin required.

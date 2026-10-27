@@ -58,11 +58,13 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
         <li>
           <span class="num" aria-hidden="true">mimo</span>
           <div>
-            <h3>Xiaomi MiMo — anonymous by device fingerprint</h3>
+            <h3>Xiaomi MiMo — the AI Studio web session</h3>
             <p>
-              No browser either: the CLI mints a JWT from a deterministic device
-              hash the same way Xiaomi's own CLI does, then speaks OpenAI-shaped
-              SSE with a mandatory memory-system preamble on the first message.
+              Xiaomi retired the old anonymous free-ai API with its V2.5 models; the
+              free quota now lives in the AI Studio web app. websession captures your
+              browser cookies there (the auth cookie is httpOnly, pulled from the
+              browser jar), drives the site's own SSE chat endpoint, and splits the
+              inline thinking tags into proper reasoning deltas.
             </p>
           </div>
         </li>

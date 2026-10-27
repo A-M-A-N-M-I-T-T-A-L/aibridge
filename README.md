@@ -39,7 +39,7 @@ curl http://localhost:8787/v1/chat/completions \
 | provider | models (examples) | login |
 |---|---|---|
 | **longcat** (longcat.chat) | longcat-chat, longcat-thinking | **none** (anonymous, live-verified) |
-| **mimo** (xiaomimimo.com) | mimo-auto | **none** (device hash bootstrap) |
+| **mimo** (aistudio.xiaomimimo.com) | mimo-v2.5-pro, mimo-v2.5 | browser (AI Studio cookies; send one web chat first) |
 | **zai** (chat.z.ai) | glm-4.7 (guest), GLM-5.x on login | optional (guest token works) |
 | **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner | browser (~24 h token) + wasm PoW |
 | **qwen** (chat.qwen.ai) | qwen3.8-max, qwen3.7-plus, … | browser (localStorage JWT) |
@@ -55,13 +55,14 @@ string. `GET /v1/models` lists everything with provider prefixes.
    Playwright; you log in normally; the provider adapter polls `isLoggedIn()`
    and extracts cookies/tokens (`capture()`) from the browser context.
    Anonymous providers skip the browser entirely and mint device tokens
-   (`captureNoBrowser()`).
+   (`captureNoBrowser()`). httpOnly cookies are merged from the browser jar
+   after capture, so sessions that hide tokens behind `HttpOnly` work too.
 2. **Store** — the session lands in `~/.websession/sessions.json` (override with
    `WEBSESSION_HOME`). Treat it like a secrets file — it contains live tokens.
 3. **Serve** — the gateway maps OpenAI requests onto each provider's private web
    protocol: PoW headers for DeepSeek, two-layer request signing for Z.ai,
-   device fingerprints for MiMo, display-scaffold bodies for LongCat — all
-   reverse-engineered and documented in [`research/`](research/Research.md).
+   httpOnly-cookie sessions for MiMo's AI Studio, display-scaffold bodies for
+   LongCat — all reverse-engineered and documented in [`research/`](research/Research.md).
 4. **Re-auth** — a dead session raises a typed error; the CLI re-runs capture
    instead of failing your request.
 
