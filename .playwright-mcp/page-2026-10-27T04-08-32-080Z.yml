@@ -1,0 +1,224 @@
+- generic [active] [ref=f5e1]:
+  - link "Skip to content" [ref=f5e2] [cursor=pointer]:
+    - /url: "#main"
+  - banner [ref=f5e3]:
+    - generic [ref=f5e4]:
+      - link "websession" [ref=f5e5] [cursor=pointer]:
+        - /url: /websession/
+      - navigation "Site" [ref=f5e7]:
+        - link "Providers" [ref=f5e8] [cursor=pointer]:
+          - /url: /websession/providers
+        - link "Quickstart" [ref=f5e9] [cursor=pointer]:
+          - /url: /websession/docs#quickstart
+        - link "Docs" [ref=f5e10] [cursor=pointer]:
+          - /url: /websession/docs
+        - link "GitHub" [ref=f5e11] [cursor=pointer]:
+          - /url: https://github.com/websession/websession
+  - main [ref=f5e12]:
+    - generic [ref=f5e14]:
+      - paragraph [ref=f5e15]: Provider matrix
+      - heading "What's on the wire, and what's still in the jar" [level=1] [ref=f5e16]
+      - paragraph [ref=f5e17]:
+        - text: "Status is honest by column: a row is live when a session connects today, and roadmap when it only exists as written capture research. After each release,"
+        - code [ref=f5e18]: websession models
+        - text: tells you the truth about your own accounts.
+    - generic [ref=f5e20]:
+      - table [ref=f5e22]:
+        - caption [ref=f5e23]: "Providers supported by websession: live means a session connects today; roadmap means active research, not yet connecting."
+        - rowgroup [ref=f5e24]:
+          - row [ref=f5e25]:
+            - columnheader "provider" [ref=f5e26]
+            - columnheader "site" [ref=f5e27]
+            - columnheader "auth" [ref=f5e28]
+            - columnheader "models" [ref=f5e29]
+            - columnheader "status" [ref=f5e30]
+        - rowgroup [ref=f5e31]:
+          - row [ref=f5e32]:
+            - cell "qwen" [ref=f5e33]
+            - cell [ref=f5e34]:
+              - link "chat.qwen.ai" [ref=f5e35] [cursor=pointer]:
+                - /url: https://chat.qwen.ai
+            - cell "browser login" [ref=f5e36]
+            - cell "qwen-max · qwen-plus · qwen3-*" [ref=f5e37]
+            - cell "live" [ref=f5e38]
+          - row [ref=f5e41]:
+            - cell "zai" [ref=f5e42]
+            - cell [ref=f5e43]:
+              - link "chat.z.ai" [ref=f5e44] [cursor=pointer]:
+                - /url: https://chat.z.ai
+            - cell "guest ok · login for more" [ref=f5e45]
+            - cell "glm-4.7 free · GLM-5.x on login" [ref=f5e46]
+            - cell "live" [ref=f5e47]
+          - row [ref=f5e50]:
+            - cell "deepseek" [ref=f5e51]
+            - cell [ref=f5e52]:
+              - link "chat.deepseek.com" [ref=f5e53] [cursor=pointer]:
+                - /url: https://chat.deepseek.com
+            - cell "browser login · wasm PoW" [ref=f5e54]
+            - cell "chat · reasoner" [ref=f5e55]
+            - cell "live" [ref=f5e56]
+          - row [ref=f5e59]:
+            - cell "longcat" [ref=f5e60]
+            - cell [ref=f5e61]:
+              - link "longcat.chat" [ref=f5e62] [cursor=pointer]:
+                - /url: https://longcat.chat
+            - cell "none — anonymous" [ref=f5e63]
+            - cell "longcat-chat · longcat-thinking" [ref=f5e64]
+            - cell "live" [ref=f5e65]
+          - row [ref=f5e68]:
+            - cell "mimo" [ref=f5e69]
+            - cell [ref=f5e70]:
+              - link "api.xiaomimimo.com" [ref=f5e71] [cursor=pointer]:
+                - /url: https://aistudio.xiaomimimo.com
+            - cell "none — device bootstrap" [ref=f5e72]
+            - cell "mimo-auto" [ref=f5e73]
+            - cell "live" [ref=f5e74]
+          - row [ref=f5e77]:
+            - cell "kimi" [ref=f5e78]
+            - cell [ref=f5e79]:
+              - link "kimi.com" [ref=f5e80] [cursor=pointer]:
+                - /url: https://www.kimi.com
+            - cell "browser login (2 token shapes)" [ref=f5e81]
+            - cell "kimi · kimi-search · kimi-research" [ref=f5e82]
+            - cell "beta" [ref=f5e83]
+          - row [ref=f5e86]:
+            - cell "chatgpt" [ref=f5e87]
+            - cell "—" [ref=f5e88]
+            - cell "—" [ref=f5e89]
+            - cell "—" [ref=f5e90]
+            - cell "roadmap" [ref=f5e91]
+          - row [ref=f5e94]:
+            - cell "copilot" [ref=f5e95]
+            - cell "—" [ref=f5e96]
+            - cell "—" [ref=f5e97]
+            - cell "—" [ref=f5e98]
+            - cell "roadmap" [ref=f5e99]
+          - row [ref=f5e102]:
+            - cell "gemini" [ref=f5e103]
+            - cell "—" [ref=f5e104]
+            - cell "—" [ref=f5e105]
+            - cell "—" [ref=f5e106]
+            - cell "roadmap" [ref=f5e107]
+          - row [ref=f5e110]:
+            - cell "grok" [ref=f5e111]
+            - cell "—" [ref=f5e112]
+            - cell "—" [ref=f5e113]
+            - cell "—" [ref=f5e114]
+            - cell "roadmap" [ref=f5e115]
+          - row [ref=f5e118]:
+            - cell "lmarena" [ref=f5e119]
+            - cell "—" [ref=f5e120]
+            - cell "—" [ref=f5e121]
+            - cell "—" [ref=f5e122]
+            - cell "roadmap" [ref=f5e123]
+          - row [ref=f5e126]:
+            - cell "meta" [ref=f5e127]
+            - cell "—" [ref=f5e128]
+            - cell "—" [ref=f5e129]
+            - cell "—" [ref=f5e130]
+            - cell "roadmap" [ref=f5e131]
+          - row [ref=f5e134]:
+            - cell "tencent" [ref=f5e135]
+            - cell "—" [ref=f5e136]
+            - cell "—" [ref=f5e137]
+            - cell "—" [ref=f5e138]
+            - cell "roadmap" [ref=f5e139]
+          - row [ref=f5e142]:
+            - cell "vibes" [ref=f5e143]
+            - cell "—" [ref=f5e144]
+            - cell "—" [ref=f5e145]
+            - cell "—" [ref=f5e146]
+            - cell "roadmap" [ref=f5e147]
+      - paragraph [ref=f5e150]:
+        - text: Capture notes per provider ship in the repo —
+        - link "research/providers/*.md" [ref=f5e151] [cursor=pointer]:
+          - /url: https://github.com/websession/websession/tree/main/research/providers
+        - text: ". Roadmap rows are deliberately not linked: they're research, not docs."
+    - generic [ref=f5e153]:
+      - generic [ref=f5e154]:
+        - paragraph [ref=f5e155]: Live captures · field notes
+        - heading "The ones that hold a session" [level=2] [ref=f5e156]
+      - list [ref=f5e157]:
+        - listitem [ref=f5e158]:
+          - generic [aria-hidden] [ref=f5e159]: longcat
+          - generic [ref=f5e160]:
+            - heading "longcat.chat — no login, at all" [level=3] [ref=f5e161]
+            - paragraph [ref=f5e162]: "The friendliest endpoint we've verified: the oversea route takes plain headers and never asks for a cookie or session id. History folds into a single prompt field, thinking mode streams reasoning deltas separately, and the one gotcha is an aggressive IP-level rate limit that arrives disguised as HTTP 200."
+        - listitem [ref=f5e163]:
+          - generic [aria-hidden] [ref=f5e164]: mimo
+          - generic [ref=f5e165]:
+            - heading "Xiaomi MiMo — anonymous by device fingerprint" [level=3] [ref=f5e166]
+            - paragraph [ref=f5e167]: "No browser either: the CLI mints a JWT from a deterministic device hash the same way Xiaomi's own CLI does, then speaks OpenAI-shaped SSE with a mandatory memory-system preamble on the first message."
+        - listitem [ref=f5e168]:
+          - generic [aria-hidden] [ref=f5e169]: zai
+          - generic [ref=f5e170]:
+            - heading "chat.z.ai — the friendliest entry point" [level=3] [ref=f5e171]
+            - paragraph [ref=f5e172]:
+              - text: Guest mode serves
+              - strong [ref=f5e173]: glm-4.7
+              - text: with no account at all; signing in unlocks the
+              - strong [ref=f5e174]: GLM-5.x
+              - text: family. Every request is signed with a two-layer HMAC header, and the site's positional stream rewrites are buffered before they reach your client.
+        - listitem [ref=f5e175]:
+          - generic [aria-hidden] [ref=f5e176]: qwen
+          - generic [ref=f5e177]:
+            - heading "chat.qwen.ai — login with the account you have" [level=3] [ref=f5e178]
+            - paragraph [ref=f5e179]: "A straight session capture: cookies and JWTs from your existing login. The client tracks qwen's SPA version header so captures survive routine site updates; when the page changes under you, a relogin re-syncs and the session returns."
+        - listitem [ref=f5e180]:
+          - generic [aria-hidden] [ref=f5e181]: deepseek
+          - generic [ref=f5e182]:
+            - heading "chat.deepseek.com — full web session, PoW and all" [level=3] [ref=f5e183]
+            - paragraph [ref=f5e184]: The deepest capture of the set, including the proof-of-work step solved in a wasm worker off the critical path. Web-issued tokens here are shorter-lived — roughly a day — so count on the login window inviting you back a little more often.
+    - generic [ref=f5e187]:
+      - paragraph [ref=f5e188]: Beta
+      - heading "One capture away from live" [level=2] [ref=f5e189]
+      - paragraph [ref=f5e191]:
+        - strong [ref=f5e192]: Kimi
+        - text: "is implemented and wire-tested against an audited reference, in two flavors: the classic"
+        - code [ref=f5e193]: refresh_token
+        - text: flow on kimi.moonshot.cn (full features — conversations, files, agents) and the newer
+        - code [ref=f5e194]: kimi-auth
+        - text: JWT on www.kimi.com (basic chat over Connect RPC). It's marked beta until it survives live smoke tests with real accounts.
+    - generic [ref=f5e196]:
+      - generic [ref=f5e197]:
+        - paragraph [ref=f5e198]: Roadmap
+        - heading "Names in the jar, not connected" [level=2] [ref=f5e199]
+        - paragraph [ref=f5e201]: "ChatGPT, Copilot, Gemini, Grok, LMArena, Meta, Tencent, Vibes — eight providers tracked upstream. Each one starts as written research: capture strategy, WAF behavior, session shape, expiry cadence. It lands in the CLI only when it holds a live session, and not before. Nothing in this list connects today."
+      - paragraph [ref=f5e202]:
+        - text: Follow along or open notes of your own in
+        - link "research/providers/" [ref=f5e203] [cursor=pointer]:
+          - /url: https://github.com/websession/websession/tree/main/research/providers
+        - text: · general docs in
+        - link "/docs" [ref=f5e204] [cursor=pointer]:
+          - /url: /websession/docs
+        - text: · source at
+        - link "GitHub" [ref=f5e205] [cursor=pointer]:
+          - /url: https://github.com/websession/websession
+        - text: .
+  - contentinfo [ref=f5e206]:
+    - generic [ref=f5e207]:
+      - generic [ref=f5e208]:
+        - paragraph [ref=f5e209]: websession
+        - paragraph [ref=f5e210]: MIT license · Node ≥ 20 · sessions stay on your machine.
+        - paragraph [ref=f5e211]: Not affiliated with, or endorsed by, any provider listed here.
+      - generic [ref=f5e212]:
+        - paragraph [ref=f5e213]: Project
+        - list [ref=f5e214]:
+          - listitem [ref=f5e215]:
+            - link "github.com/websession/websession" [ref=f5e216] [cursor=pointer]:
+              - /url: https://github.com/websession/websession
+          - listitem [ref=f5e217]:
+            - link "Documentation" [ref=f5e218] [cursor=pointer]:
+              - /url: /websession/docs
+          - listitem [ref=f5e219]:
+            - link "Provider matrix" [ref=f5e220] [cursor=pointer]:
+              - /url: /websession/providers
+      - generic [ref=f5e221]:
+        - paragraph [ref=f5e222]: Research first
+        - paragraph [ref=f5e223]:
+          - text: Every provider ships from written field notes — capture behavior, WAF quirks, session shape — before it ships as code. The live set is whatever
+          - code [ref=f5e224]: websession models
+          - text: prints today.
+        - paragraph [ref=f5e225]:
+          - link "Read the docs →" [ref=f5e226] [cursor=pointer]:
+            - /url: /websession/docs

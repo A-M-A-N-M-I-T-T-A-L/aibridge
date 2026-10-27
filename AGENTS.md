@@ -127,22 +127,17 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
 1. **Live smoke tests** — ask user to run `npm run cli -- login qwen` (etc.) and
    then `call`/`serve` against real upstreams; fix what breaks. Start with
    longcat (anonymous, no login needed): `npm run cli -- call longcat -p "hi"`.
-2. **Website** (`website/`) — Astro site is INCOMPLETE: layouts + components
-   exist (SessionCard, ProviderTable, FlightStrip, CodeTabs, CopyButton,
-   global.css) but there are **no pages** (`src/pages/` missing). The original
-   subagent died at its free-usage limit. Either dispatch a new subagent with
-   the original brief (see git history / chat summary) or build `src/pages/index.astro`
-   from the existing components. Site brief: "session inspector / flight strip"
-   aesthetic, no Tailwind, art-directed dark theme.
+2. ~~Website~~ — DONE (2026-10-27): Astro site builds clean, 3 pages
+   (index/docs/providers), provider table + field notes updated for
+   longcat/mimo/kimi. Site uses base path `/websession/` (astro.config.mjs).
 3. Stub providers: grok → sso-cookie flow (discovery.md has the repo refs);
    gemini batchexecute; copilot device flow; tencent Hy3/Hy4 live capture
    (needs user login); meta/vibes specs from mir-ashiq repos.
 4. kimi: live smoke test to un-beta it; verify reasoning deltas (`prsn`?) which
    the reference did not handle.
-5. Publish prep: LICENSE file exists? (check), npm `files` ok, `npm publish --dry-run`,
-   consider 0.2.0 with gateway examples in README.
-6. Optional: gateway request logging, `/v1/models` featurization, multi-account
-   pooling for kimi (`,`-separated tokens like the reference).
+5. Publish prep: LICENSE exists ✅; next `npm publish --dry-run` sanity pass.
+6. Optional: gateway request logging, multi-account pooling for kimi
+   (`,`-separated tokens like the reference).
 
 ## Git state
 

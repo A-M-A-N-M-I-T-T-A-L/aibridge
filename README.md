@@ -38,11 +38,11 @@ curl http://localhost:8787/v1/chat/completions \
 
 | provider | models (examples) | login |
 |---|---|---|
+| **longcat** (longcat.chat) | longcat-chat, longcat-thinking | **none** (anonymous, live-verified) |
+| **mimo** (xiaomimimo.com) | mimo-auto | **none** (device hash bootstrap) |
+| **zai** (chat.z.ai) | glm-4.7 (guest), GLM-5.x on login | optional (guest token works) |
+| **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner | browser (~24 h token) + wasm PoW |
 | **qwen** (chat.qwen.ai) | qwen3.8-max, qwen3.7-plus, … | browser (localStorage JWT) |
-| **zai** (chat.z.ai) | glm-4.7, glm-4.6, … | none (anonymous token) |
-| **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner | none (device token + PoW) |
-| **mimo** (xiaomimimo.com) | mimo-auto | none (device hash bootstrap) |
-| **longcat** (longcat.chat) | longcat-chat, longcat-thinking | none (anonymous) |
 | **kimi** (kimi.com) — *beta* | kimi, kimi-search, kimi-research, kimi-k2-thinking | browser (refresh_token / kimi-auth) |
 | meta, vibes, grok, gemini, copilot, chatgpt, lmarena, tencent | — | roadmap (see `research/`) |
 

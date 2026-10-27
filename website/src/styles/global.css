@@ -729,6 +729,15 @@ a.site-link {
   background: var(--amber);
 }
 
+.pill.is-beta {
+  color: #7fd4b0;
+  border-color: #2a5245;
+}
+
+.pill.is-beta .dot {
+  background: #7fd4b0;
+}
+
 /* ==========================================================================
    code panels + tabs
    ========================================================================== */

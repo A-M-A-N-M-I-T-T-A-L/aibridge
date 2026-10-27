@@ -27,6 +27,30 @@ const live = [
     auth: 'browser login · wasm PoW',
     models: 'chat · reasoner',
   },
+  {
+    name: 'longcat',
+    site: 'longcat.chat',
+    url: 'https://longcat.chat',
+    auth: 'none — anonymous',
+    models: 'longcat-chat · longcat-thinking',
+  },
+  {
+    name: 'mimo',
+    site: 'api.xiaomimimo.com',
+    url: 'https://aistudio.xiaomimimo.com',
+    auth: 'none — device bootstrap',
+    models: 'mimo-auto',
+  },
+];
+
+const beta = [
+  {
+    name: 'kimi',
+    site: 'kimi.com',
+    url: 'https://www.kimi.com',
+    auth: 'browser login (2 token shapes)',
+    models: 'kimi · kimi-search · kimi-research',
+  },
 ];
 
 const roadmap = [
@@ -34,11 +58,8 @@ const roadmap = [
   'copilot',
   'gemini',
   'grok',
-  'kimi',
   'lmarena',
-  'longcat',
   'meta',
-  'mimo',
   'tencent',
   'vibes',
 ];
@@ -74,6 +95,25 @@ const roadmap = [
             <td>
               <span class="pill is-live">
                 <span class="dot" aria-hidden="true" /> live
+              </span>
+            </td>
+          </tr>
+        ))
+      }
+      {
+        beta.map((p) => (
+          <tr>
+            <td class="p-name">{p.name}</td>
+            <td>
+              <a class="site-link" href={p.url}>
+                {p.site}
+              </a>
+            </td>
+            <td>{p.auth}</td>
+            <td>{p.models}</td>
+            <td>
+              <span class="pill is-beta">
+                <span class="dot" aria-hidden="true" /> beta
               </span>
             </td>
           </tr>

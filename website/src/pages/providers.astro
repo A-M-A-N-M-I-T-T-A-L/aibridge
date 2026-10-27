@@ -9,7 +9,7 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
 
 <Base
   title="Providers — websession"
-  description="Provider matrix for websession: the three live captures (Qwen, Z.ai, DeepSeek) and the eleven providers tracked as research."
+  description="Provider matrix for websession: five live captures (LongCat, MiMo, Z.ai, Qwen, DeepSeek), Kimi in beta, and the roadmap tracked as research."
   active="providers"
 >
   <section class="page-head">
@@ -39,18 +39,30 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">Live captures · field notes</p>
-        <h2>The three that hold a session</h2>
+        <h2>The ones that hold a session</h2>
       </div>
       <ol class="steps">
         <li>
-          <span class="num" aria-hidden="true">qwen</span>
+          <span class="num" aria-hidden="true">longcat</span>
           <div>
-            <h3>chat.qwen.ai — login with the account you have</h3>
+            <h3>longcat.chat — no login, at all</h3>
             <p>
-              A straight session capture: cookies and JWTs from your existing login.
-              The client tracks qwen's SPA version header so captures survive routine
-              site updates; when the page changes under you, a relogin re-syncs and
-              the session returns.
+              The friendliest endpoint we've verified: the oversea route takes plain
+              headers and never asks for a cookie or session id. History folds into a
+              single prompt field, thinking mode streams reasoning deltas separately,
+              and the one gotcha is an aggressive IP-level rate limit that arrives
+              disguised as HTTP 200.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="num" aria-hidden="true">mimo</span>
+          <div>
+            <h3>Xiaomi MiMo — anonymous by device fingerprint</h3>
+            <p>
+              No browser either: the CLI mints a JWT from a deterministic device
+              hash the same way Xiaomi's own CLI does, then speaks OpenAI-shaped
+              SSE with a mandatory memory-system preamble on the first message.
             </p>
           </div>
         </li>
@@ -60,9 +72,21 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
             <h3>chat.z.ai — the friendliest entry point</h3>
             <p>
               Guest mode serves <strong>glm-4.7</strong> with no account at all;
-              signing in unlocks the <strong>GLM-5.x</strong> family. One quirk to
-              expect: the site sits behind Aliyun WAF, so if a captcha shows up in
-              the login window, solve it once and the capture carries on.
+              signing in unlocks the <strong>GLM-5.x</strong> family. Every request
+              is signed with a two-layer HMAC header, and the site's positional
+              stream rewrites are buffered before they reach your client.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="num" aria-hidden="true">qwen</span>
+          <div>
+            <h3>chat.qwen.ai — login with the account you have</h3>
+            <p>
+              A straight session capture: cookies and JWTs from your existing login.
+              The client tracks qwen's SPA version header so captures survive routine
+              site updates; when the page changes under you, a relogin re-syncs and
+              the session returns.
             </p>
           </div>
         </li>
@@ -82,6 +106,26 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
     </div>
   </section>
 
+  <!-- beta -->
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Beta</p>
+        <h2>One capture away from live</h2>
+        <div class="doc-prose">
+          <p>
+            <strong>Kimi</strong> is implemented and wire-tested against an audited
+            reference, in two flavors: the classic <code>refresh_token</code> flow on
+            kimi.moonshot.cn (full features — conversations, files, agents) and the
+            newer <code>kimi-auth</code> JWT on www.kimi.com (basic chat over Connect
+            RPC). It's marked beta until it survives live smoke tests with real
+            accounts.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- roadmap -->
   <section class="section">
     <div class="wrap">
@@ -90,11 +134,11 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
         <h2>Names in the jar, not connected</h2>
         <div class="doc-prose">
           <p>
-            ChatGPT, Copilot, Gemini, Grok, Kimi, LMArena, LongCat, Meta, MiMo,
-            Tencent, Vibes — eleven providers tracked upstream. Each one starts as
-            written research: capture strategy, WAF behavior, session shape, expiry
-            cadence. It lands in the CLI only when it holds a live session, and not
-            before. Nothing in this list connects today.
+            ChatGPT, Copilot, Gemini, Grok, LMArena, Meta, Tencent, Vibes — eight
+            providers tracked upstream. Each one starts as written research: capture
+            strategy, WAF behavior, session shape, expiry cadence. It lands in the CLI
+            only when it holds a live session, and not before. Nothing in this list
+            connects today.
           </p>
         </div>
       </div>
