@@ -21,7 +21,7 @@ Package name `websession` on npm is unclaimed and reserved for this project.
 
 ```bash
 npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run (62 tests across 10 files, all offline via msw)
+npm test               # vitest run (68 tests across 11 files, all offline via msw)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # run built CLI: node dist/cli.js
@@ -149,8 +149,12 @@ Playwright is imported **dynamically** only when a GUI login actually runs (it i
    bin-name warning). BEFORE first real publish: confirm the real public repo
    URL — package.json `repository` still points at the placeholder
    github.com/websession/websession.
-6. Optional: gateway request logging, multi-account pooling for kimi
-   (`,`-separated tokens like the reference).
+6. ~~Optional~~ — both DONE (2026-10-27): gateway request logging
+   (`serve --log-requests`, metadata-only lines, injectable onLog) and kimi
+   multi-account pooling (`token: "T1,T2,T3"` in sessions.json; rotates on
+   429/auth failures before anything streams). Bonus: the new gateway tests
+   exposed and fixed a pre-existing bug where every error path returned
+   500 'reply is not a function' instead of its real status.
 
 ## Git state
 
