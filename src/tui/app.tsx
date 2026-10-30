@@ -212,7 +212,7 @@ function statusFor(id: string, saved: string[], probe: Record<string, Probe>): {
     if (pr === "error") return { s: "? probe failed", c: TUI.dim };
     return { s: "◈ saved", c: TUI.amber };
   }
-  if (p.anonymous) return { s: "◇ no login needed", c: TUI.violet };
+  if (p.anonymous) return { s: "◇ no browser login", c: TUI.violet };
   if (p.beta) return { s: "◌ beta/roadmap", c: TUI.dim };
   return { s: "◌ login required", c: TUI.dim };
 }
@@ -222,7 +222,8 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
     <Box flexDirection="column" paddingX={0}>
       <Box marginBottom={0}>
         <Text> </Text>
-        <Text dimColor>select a provider and press ⏎ to chat — models resolve like</Text> <Text color={TUI.amber}>qwen3-max</Text>
+        <Text dimColor>select a provider and press ⏎ to chat — models resolve like </Text>
+        <Text color={TUI.amber}>qwen3-max</Text>
         <Text dimColor> or </Text>
         <Text color={TUI.amber}>zai/glm-4.7</Text>
       </Box>
@@ -239,7 +240,7 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
                   {" " + brand.glyph}
                 </Text>
               </Box>
-              <Box width={6}>
+              <Box width={8}>
                 <Text color={sel === i ? TUI.ink : TUI.dim}>{id}</Text>
               </Box>
               <Box width={26}>

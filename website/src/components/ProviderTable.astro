@@ -53,13 +53,39 @@ const beta = [
     auth: 'browser login (2 token shapes)',
     models: 'kimi · kimi-search · kimi-research',
   },
+  {
+    name: 'chatgpt',
+    site: 'chatgpt.com',
+    url: 'https://chatgpt.com/',
+    auth: 'browser login · session + cf_clearance',
+    models: 'auto · gpt-5-6-thinking · t-mini',
+  },
+  {
+    name: 'copilot',
+    site: 'github.com/login/device',
+    url: 'https://github.com/login/device',
+    auth: 'GitHub device-code flow',
+    models: 'gpt-5 · o4-mini · claude · gemini',
+  },
+  {
+    name: 'gemini',
+    site: 'gemini.google.com',
+    url: 'https://gemini.google.com/app',
+    auth: 'Cookie-header export (Google session)',
+    models: 'gemini-flash · gemini-pro',
+  },
+  {
+    name: 'grok',
+    site: 'grok.com',
+    url: 'https://grok.com/',
+    auth: 'browser login · WSS mgw gateway',
+    models: 'grok-chat-fast · auto · expert · heavy',
+  },
 ];
 
 const roadmap = [
-  'chatgpt',
-  'copilot',
-  'gemini',
-  'grok',
+  'claude',
+  'perplexity',
   'lmarena',
   'meta',
   'tencent',

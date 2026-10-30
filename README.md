@@ -6,7 +6,7 @@
 session, and exposes it through a local OpenAI-compatible endpoint — so every
 tool that speaks the OpenAI API (and every coding agent) can use the free web
 tiers of Qwen, Z.ai GLM, DeepSeek, Xiaomi MiMo, LongCat and Kimi. Grok,
-Gemini, ChatGPT, LMArena and Copilot are being wired up right now.
+Gemini, ChatGPT and Copilot are wired up and in beta.
 
 ```bash
 # run with NO arguments — the interactive TUI is the main interface
@@ -14,11 +14,16 @@ npx aibridge
 ```
 
 ```bash
-# 1) capture a session (opens a browser; you log in; aibridge takes it from there)
+# 1a) capture a session (opens a browser; you log in; aibridge takes it from there)
 npx aibridge login qwen
 
-# already logged in to Google in Chrome? reuse that profile for 1-click SSO:
-npx aibridge login chatgpt --chrome          # close Chrome first (profile lock)
+# 1b) already signed into Chrome? read the cookies straight out of it over CDP.
+#     Works for httpOnly and app-bound (Google) cookies, for every provider at once.
+#     Chrome must have been started with the debugger open:
+"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
+
+npx aibridge login gemini --from-chrome        # port defaults to 9222
+npx aibridge login chatgpt --from-chrome 9333   # explicit port
 
 # 2) one-shot chat from the terminal
 npx aibridge call qwen -p "Explain quaternions in one paragraph"

@@ -17,6 +17,7 @@ import { providers, providerIds, getProvider, listModels } from "./core/registry
 import { loadSession, removeSession, listSessions, sessionOverview, saveSession } from "./core/session-store.js";
 import { interactiveLogin } from "./core/login.js";
 import { parseCookieString } from "./core/cookies.js";
+import { readChromeCookies, relaunchCommand } from "./core/chrome-cookies.js";
 import { createGateway } from "./gateway/server.js";
 import { AuthExpiredError, NotLoggedInError, UnknownProviderError, AibridgeError } from "./core/errors.js";
 import { setCopilotPromptSink } from "./providers/copilot.js";
@@ -55,13 +56,56 @@ program
     await runTui();
   });
 
-async function openLogin(providerId: string, opts: { headless?: boolean; cookie?: string; timeout?: string; keepOpen?: boolean; chrome?: boolean }) {
+async function openLogin(providerId: string, opts: { headless?: boolean; cookie?: string; timeout?: string; keepOpen?: boolean; chrome?: boolean; /** port number, or `true` when `--from-chrome` was passed with no value */ fromChrome?: string | true }) {
   const provider = getProvider(providerId);
   if (!provider) throw new UnknownProviderError(providerId);
 
   const s = p.spinner();
   s.start(`Launching browser for ${provider.name}…`);
   try {
+    if (opts.fromChrome !== undefined) {
+      // Read the LIVE cookie jar of a debug-enabled Chrome over CDP. Works for
+      // httpOnly + app-bound (Google) cookies, where a cookie-DB read cannot.
+      // `--from-chrome` with no value arrives as boolean `true` → default port.
+      const port =
+        opts.fromChrome === true || opts.fromChrome === undefined ? undefined : Number(opts.fromChrome);
+      const origin = new URL(provider.loginUrl).origin;
+      s.message(`Reading cookies from your running Chrome (${origin})…`);
+      let cap;
+      try {
+        cap = await readChromeCookies(origin, port);
+      } catch (err) {
+        const hint = err instanceof Error && err.name === "CdpUnavailableError"
+          ? (err as Error).message
+          : `${(err as Error).message}\n  Relaunch Chrome with: ${relaunchCommand()}`;
+        s.stop(`Could not read Chrome cookies`);
+        p.log.error(hint);
+        process.exitCode = 1;
+        return;
+      }
+      if (!Object.keys(cap.cookies).length) {
+        s.stop(`Chrome has no cookies for ${origin} — sign in there first, then retry.`);
+        process.exitCode = 1;
+        return;
+      }
+      const auth = {
+        provider: providerId,
+        origin,
+        cookies: cap.cookies,
+        headers: { "user-agent": cap.userAgent },
+        capturedAt: new Date().toISOString(),
+      };
+      await saveSession(auth);
+      s.stop(`Captured ${Object.keys(cap.cookies).length} cookies from Chrome. Validating…`);
+      try {
+        await provider.validate(auth);
+        s.stop(`✓ ${providerId}: live Chrome session works (${Object.keys(cap.cookies).length} cookies).`);
+      } catch (err) {
+        s.stop(`⚠ captured ${Object.keys(cap.cookies).length} cookies but the probe failed: ${(err as Error).message}`);
+      }
+      p.outro(`Saved ~/.aibridge (${providerId}). Try: aibridge call ${providerId}`);
+      return;
+    }
     if (opts.cookie) {
       const cookies = parseCookieString(opts.cookie);
       const auth = { provider: providerId, origin: new URL(provider.loginUrl).origin, cookies, capturedAt: new Date().toISOString() };
@@ -100,6 +144,7 @@ program
   .option("--headless", "login headless (only if session exists in browser profile)")
   .option("--chrome", "reuse your real Chrome profile (existing Google SSO = one click; close Chrome first)")
   .option("--cookie <string>", "skip the browser; pass a raw Cookie header string")
+  .option("--from-chrome [port]", "read cookies from a running Chrome over CDP (no browser copy); needs Chrome started with --remote-debugging-port")
   .option("--timeout <seconds>", "max wait for login detection (default 900s)")
   .option("--keep-open", "don't close the browser after capture (debug)")
   .action(async (providerId: string | undefined, opts) => {

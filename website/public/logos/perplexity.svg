@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Perplexity">
+  <rect width="64" height="64" rx="14" fill="#1FB8CD"/>
+  <g stroke="#0A2A30" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M32 15v34"/>
+    <path d="M15 25.5h13"/>
+    <path d="M36 25.5h13"/>
+    <path d="M22 25.5 32 15l10 10.5"/>
+    <path d="M15 25.5v13"/>
+    <path d="M49 25.5v13"/>
+    <path d="M22 25.5v13"/>
+    <path d="M42 25.5v13"/>
+    <path d="M15 38.5 22 49"/>
+    <path d="M49 38.5 42 49"/>
+  </g>
+</svg>

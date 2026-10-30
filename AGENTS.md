@@ -29,7 +29,7 @@ npm package name `websession` was reserved for this project; publishing still pe
 
 ```bash
 npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run — 137 tests / 15 files, all offline via msw
+npm test               # vitest run — 146 tests / 17 files, all offline (msw + fake-terminal TUI)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # TUI (primary UI): node dist/cli.js
@@ -53,6 +53,7 @@ src/
     errors.ts       AibridgeError / AuthExpiredError / NotLoggedInError / ProviderRequestError
     config.ts       paths + sleep helper
     login.ts        interactive browser login + chrome profile discovery/snapshot
+    chrome-cookies.ts  CDP cookie reader for `login <p> --from-chrome` (see gotchas §)
   providers/        one file per provider — see status table below.
                     deepseek/pow.ts vendored wasm PoW solver (assets/deepseek-pow.wasm)
   gateway/          fastify server: POST /v1/chat/completions (stream + not), GET /v1/models
@@ -60,8 +61,10 @@ src/
   cli.ts            commander CLI — ALSO carries the header-size boot shim (gotchas §)
   index.ts          public API surface
 tests/              vitest + msw/node; every adapter has wire-format tests
+                    tests/tui.test.ts renders the real Ink app against a fake terminal
+                    (offline — AIBRIDGE_HOME points at an empty temp dir)
 research/providers/ reverse-engineered wire specs — SOURCE OF TRUTH per provider
-website/            Astro marketing site (3 pages; green theme, base path /websession/)
+website/            Astro marketing site (3 pages; amber/green theme, base path /aibridge/)
 ```
 
 ### Provider contract (src/core/types.ts)
@@ -108,7 +111,18 @@ Playwright is imported **dynamically** only when a GUI login actually runs.
 | chatgpt | ⚠️ implemented, **beta** (ChatGPT backend wire; not live-tested) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
 | copilot | ⚠️ implemented, **beta** — GitHub Copilot device flow (live BLOCKED this machine: user has no Copilot seat; pivot = consumer copilot.com, see below) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
 | copilotweb | 📋 RESEARCH ONLY (not built) — consumer Copilot at copilot.com/copilot.microsoft.com: WS chat + Sec-MS-GEC + 2 solvable PoW challenges | MSA cookie jar (live capture pending) | — | research/providers/copilot-web.md |
+| claude | 📋 RESEARCH ONLY (not built) — spec complete: Anthropic-shaped SSE from `chat_conversations/{id}/completion`; Google OAuth leg documented (`/api/auth/verify_google`) | `sessionKey` + `lastActiveOrg` cookies; org via `GET /api/organizations` | — | research/providers/claude.md |
+| perplexity | 📋 RESEARCH ONLY (not built) — spec complete: `POST /rest/sse/perplexity_ask`, next-auth cookies, anonymous mode does NOT exist | `__Secure-next-auth.session-token` + `next-auth.csrf-token` | — | research/providers/perplexity.md |
 | meta, vibes, lmarena, tencent | stub | see stub notes | 1 (registry) | research/providers/discovery.md, lmarena.md, meta.md, vibes.md, cn-unknowns.md |
+
+**Google-login audit (2026-10-30).** Sites that accept *"Continue with Google"*:
+gemini, chatgpt, grok, copilot/comilotweb (MSA-Google), lmarena, claude.ai,
+perplexity.ai, character.ai, you.com. **meta.ai has NO Google login at all** on
+the consumer chat (Facebook / Instagram / email only) — it fails the premise and
+stays a stub. Poe does have Google login but every public reverse-engineering
+repos is archived and Cloudflare beat them; low ROI. character.ai is in Chapter 11
+(deprioritised). Reference-repo notes + a ranked recommendation are in
+research/providers/discovery.md and the two new specs.
 
 ## Critical gotchas (do not lose these)
 
@@ -158,40 +172,78 @@ Playwright is imported **dynamically** only when a GUI login actually runs.
   `<hex of 30-min-window ticks since Windows epoch>-<sha256-hex of that ascii>`,
   recomputed per request.
 - **Live testing**: never run authenticated live calls without asking the user first.
+- **Reading Chrome's cookies while it runs is impossible via the DB**: the main
+  `Default\Network\Cookies` SQLite file is held under an exclusive lock — Node
+  `copyFileSync` and a Win32 `FileStream` with `FileShare.ReadWrite|Delete` BOTH
+  return EBUSY ("being used by another process"). Chrome must be closed for a
+  DB read.
+- **Chrome 156 refuses remote debugging on the DEFAULT user-data dir**: launching
+  with `--remote-debugging-port --user-data-dir=<…\User Data>` exits (usually code 0
+  after handing off to the running instance, sometimes with
+  `DevTools remote debugging requires a non-default data directory`). Pointing a
+  debug instance at the same profile dir is also a two-writers-one-SQLite-file
+  corruption risk, and a junction/symlink to `User Data` is not clearly safe.
+  ⇒ `aibridge login <p> --from-chrome` (src/core/chrome-cookies.ts) speaks CDP to a
+  Chrome the USER started with the flag; it decrypts cookies inside Chrome so it is
+  the only path that works for Google's app-bound (`v20`) cookies on this machine.
+  Verified end-to-end: launch → attach to a page target → `Storage.getCookies` /
+  `Network.getCookies({urls})` → byte-identical round trip (`.tmp-fromchrome-e2e.cjs`).
 - **PowerShell gotchas**: double-quoted here-strings interpolate `${...}` (mangles
-  embedded JS); cookie values contain `$` → single-quote them; piped stdout from killed
+  embedded JS); cookie values contain `$` → single-quote them; `||` inside
+  `node -e "..."` is parsed by PowerShell → write scratch scripts to .cjs files
+  instead; `Get-Item -Filter 'a','b'` rejects arrays; piped stdout from killed
   processes is block-buffered (log to files instead).
+- **Ink**: reads input through the `readable` event + `stdin.read()`, NOT `data` —
+  a fake terminal must emit `readable` or key handling silently no-ops. And
+  **whitespace between JSX elements on the same line becomes a bare text node**
+  (a direct `<Box>` child) which Ink rejects with
+  `Text string " " must be rendered inside <Text> component` and blanks the whole
+  UI. This bit the TUI dashboard (fixed) — regression test lives in
+  tests/tui.test.ts. Vitest's `include` is `tests/**/*.test.ts` only, so TSX smoke
+  tests must avoid JSX syntax (use `React.createElement`) or rename to `.ts`.
 
 ## Remaining TODOs (in priority order)
 
-1. **Live smoke tests** (user-gated, in this order):
-   grok (`login grok --cookie` export from grok.com → `call grok -p hi`);
-   gemini chat stream (fresh `--cookie` export, then `call gemini -p hi` —
-   validate is already live-proven);
-   chatgpt (`--cookie` export incl. fresh `cf_clearance`, call within ~15 min);
-   kimi (`login kimi`), mimo (re-login on aistudio.xiaomimimo.com after ≥1 web-chat
-   message), then fix whatever breaks.
-2. **copilotweb provider** — build from research/providers/copilot-web.md: capture a
-   signed-in cookie jar from copilot.com (MSA), WS adapter with PoW + GEC, registry id
-   `copilotweb`, tests on the grok fake-socket pattern. First probe = their
-   `GET /c/api/config` bootstrap to fingerprint our fetch vs Cloudflare.
+1. **Live smoke tests for the Google-login providers** (user-gated) — now ONE
+   unlock away instead of ten manual cookie exports: the user starts Chrome with
+   `--remote-debugging-port=9222`, then for each provider
+   `npm run cli -- login <p> --from-chrome` followed by `npm run cli -- call <p> -p "hi"`.
+   Order: gemini (wire already live-decoded, only the saved session had expired),
+   chatgpt, grok, claude + perplexity (research complete, need adapters — see #6),
+   kimi, mimo. Everything is now automated; no F12 copy-pasting per site.
+2. **Build `claude` and `perplexity` adapters** from the two new specs — both are
+   Google-login providers with a complete wire doc, so they are the highest-value
+   remaining build. Blockers, per their specs: claude needs a TLS-impersonating
+   transport (undici's JA3 trips Cloudflare) — verify whether plain Node fetch
+   works with a full browser Cookie header before writing the sidecar.
 3. **TUI polish** — user runs `npm run cli`, reports issues, fix `src/tui/chat.tsx`.
 4. **Cookie rotation persistence** (src/core/cookies.ts + http.ts): persist
    `Set-Cookie` rotations from responses into sessions.json so long-lived providers
    (gemini's rotating PSIDTS pair, copilotweb's anon/token cookies) survive without
-   re-export.
+   re-capture. `--from-chrome` makes this recoverable in one command, but it is
+   still the right long-term fix.
 5. **Publish prep** — `npm publish --dry-run` passes; BEFORE first publish confirm the
    real public repo URL (package.json `repository` still a placeholder) and finalize
    the README/aibridge naming.
-6. Stub providers: meta/vibes specs from mir-ashiq repos; lmarena → see
-   research/providers/lmarena.md; tencent Hy3/Hy4 live capture (needs user login).
+6. Stub providers: meta/vibes specs from mir-ashiq repos (note: meta.ai has NO
+   Google login — deprioritise); lmarena → see research/providers/lmarena.md
+   (needs a browser-minted reCAPTCHA v3 per request); tencent Hy3/Hy4 live capture.
+   **copilotweb provider** — build from research/providers/copilot-web.md (consumer
+   copilot.com: WS chat + Sec-MS-GEC + hashcash/arithmetic PoW; accepts Google
+   login via MSA). Registry id `copilotweb`, tests on the grok fake-socket pattern.
+   First probe = their `GET /c/api/config` bootstrap to fingerprint our fetch vs
+   Cloudflare.
+7. **Website assistant: a local-first upstream**. The assistant currently probes
+   127.0.0.1:8787 then falls back to the public keyless text.pollinations.ai. Now
+   that `--from-chrome` makes a local gateway one login away, document that pairing —
+   the ideal served-site flow is `aibridge serve` + assistant on the gateway.
 
 ## Git state
 
 - Branch `main`. Identity: Aman Mittal (user's git config).
-- Recent commits: core+specs, mimo+PoW, longcat+kimi+docs, then the aibridge-rename
-  + grok/chatgpt/copilot/gemini adapters + TUI + website batch (NOT yet committed at
-  last update — check `git status`).
+- Latest commit `a385ade` = the aibridge rename + grok/chatgpt/copilot/gemini
+  adapters + TUI + website batch (tree was clean after it).
+- Commits before that: core+specs, mimo+PoW, longcat+kimi+docs.
 - `research/` and `website/` are tracked; `website/node_modules` ignored.
 - `.tmp-*` probe scripts (playwright/db/body fixtures) are scratch — delete them
   before committing.

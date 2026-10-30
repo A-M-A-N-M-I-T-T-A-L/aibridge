@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { hostMatches, chromeExecutablePaths, relaunchCommand, CdpUnavailableError } from "../src/core/chrome-cookies.js";
+
+describe("chrome cookie host matching", () => {
+  it("matches exact, subdomain and parent-domain cookies", () => {
+    expect(hostMatches("gemini.google.com", "https://gemini.google.com")).toBe(true);
+    // a leading-dot cookie covers subdomains, as the browser does
+    expect(hostMatches(".google.com", "https://gemini.google.com")).toBe(true);
+    // a host cookie for a sibling subdomain applies on this host too
+    expect(hostMatches("google.com", "https://gemini.google.com")).toBe(true);
+  });
+
+  it("rejects unrelated domains (the secure default)", () => {
+    expect(hostMatches("chatgpt.com", "https://gemini.google.com")).toBe(false);
+    expect(hostMatches("evil.gemini.google.com.attacker.net", "https://gemini.google.com")).toBe(false);
+    expect(hostMatches("google.com.attacker.net", "https://gemini.google.com")).toBe(false);
+  });
+
+  it("never lets a prefix trick match", () => {
+    expect(hostMatches("notgoogle.com", "https://google.com")).toBe(false);
+    expect(hostMatches("google.com.evil.io", "https://google.com")).toBe(false);
+  });
+
+  it("tolerates an unparseable origin", () => {
+    expect(hostMatches("gemini.google.com", "not a url")).toBe(false);
+  });
+});
+
+describe("chrome discovery", () => {
+  it("finds a chrome.exe path on this platform", () => {
+    const paths = chromeExecutablePaths();
+    expect(paths.length).toBeGreaterThan(0);
+    for (const p of paths) expect(p).toContain("chrome.exe");
+  });
+
+  it("prints a copy-pasteable relaunch command with the port", () => {
+    const cmd = relaunchCommand(9222);
+    expect(cmd).toContain("--remote-debugging-port=9222");
+    expect(relaunchCommand(9333)).toContain("--remote-debugging-port=9333");
+  });
+});
+
+describe("CdpUnavailableError", () => {
+  it("explains the required restart, quoting the ports tried", () => {
+    const e = new CdpUnavailableError([9222, 9223]);
+    expect(e.message).toContain("no Chrome with remote debugging on port 9222, 9223");
+    expect(e.message).toContain("--remote-debugging-port=9222");
+    expect(e.name).toBe("CdpUnavailableError");
+  });
+});
