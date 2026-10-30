@@ -3,13 +3,13 @@ import Base from '../layouts/Base.astro';
 import ProviderTable from '../components/ProviderTable.astro';
 import { b } from '../lib/base.js';
 
-const REPO = 'https://github.com/websession/websession';
-const research = 'https://github.com/websession/websession/tree/main/research/providers';
+const REPO = 'https://github.com/aibridge/aibridge';
+const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
 ---
 
 <Base
-  title="Providers — websession"
-  description="Provider matrix for websession: five live captures (LongCat, MiMo, Z.ai, Qwen, DeepSeek), Kimi in beta, and the roadmap tracked as research."
+  title="Providers — aibridge"
+  description="Provider matrix for aibridge: five live captures (LongCat, MiMo, Z.ai, Qwen, DeepSeek), Kimi in beta, and the roadmap tracked as research."
   active="providers"
 >
   <section class="page-head">
@@ -19,7 +19,7 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
       <p class="lede">
         Status is honest by column: a row is live when a session connects today, and
         roadmap when it only exists as written capture research. After each release,
-        <code>websession models</code> tells you the truth about your own accounts.
+        <code>aibridge models</code> tells you the truth about your own accounts.
       </p>
     </div>
   </section>
@@ -61,7 +61,7 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
             <h3>Xiaomi MiMo — the AI Studio web session</h3>
             <p>
               Xiaomi retired the old anonymous free-ai API with its V2.5 models; the
-              free quota now lives in the AI Studio web app. websession captures your
+              free quota now lives in the AI Studio web app. aibridge captures your
               browser cookies there (the auth cookie is httpOnly, pulled from the
               browser jar), drives the site's own SSE chat endpoint, and splits the
               inline thinking tags into proper reasoning deltas.

@@ -1,0 +1,2 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#00C2A8"/><g fill="#FFFFFF"><path d="M14 31 L18 11 L30.5 24.5 Z"/><path d="M50 31 L46 11 L33.5 24.5 Z"/><ellipse cx="32" cy="40" rx="20" ry="16"/></g><g fill="#0B7C6F"><circle cx="25" cy="39" r="2.6"/><circle cx="39" cy="39" r="2.6"/></g><path d="M28 47 q4 4 8 0" stroke="#0B7C6F" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>

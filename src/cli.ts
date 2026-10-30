@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * websession CLI
- *   websession login <provider>   capture a session via browser login
- *   websession list               show available providers
- *   websession status             show saved sessions (+ probe each)
- *   websession models [provider]  list models for the gateway
- *   websession serve              run an OpenAI-compatible local gateway
- *   websession call <model>       one-shot chat against a provider
- *   websession logout [provider]  forget a session
- *   websession doctor             diagnose config / sessions
+ * aibridge CLI
+ *   aibridge                    interactive TUI (that's the default)
+ *   aibridge login <provider>   capture a session via browser login (--chrome = reuse real Chrome profile)
+ *   aibridge list               show available providers
+ *   aibridge status             show saved sessions (+ probe each)
+ *   aibridge models [provider]  list models for the gateway
+ *   aibridge serve              run an OpenAI-compatible local gateway
+ *   aibridge call <model>       one-shot chat against a provider
+ *   aibridge logout [provider]  forget a session
+ *   aibridge doctor             diagnose config / sessions
  */
 import { Command } from "commander";
 import * as p from "@clack/prompts";
@@ -17,17 +18,44 @@ import { loadSession, removeSession, listSessions, sessionOverview, saveSession 
 import { interactiveLogin } from "./core/login.js";
 import { parseCookieString } from "./core/cookies.js";
 import { createGateway } from "./gateway/server.js";
-import { AuthExpiredError, NotLoggedInError, UnknownProviderError, WebsessionError } from "./core/errors.js";
+import { AuthExpiredError, NotLoggedInError, UnknownProviderError, AibridgeError } from "./core/errors.js";
+import { setCopilotPromptSink } from "./providers/copilot.js";
+import { VERSION } from "./version.js";
 
-const pkg = { version: "0.1.0" };
+// ─── oversized-response-header boot shim ─────────────────────────────────────
+// Some providers (google) return response headers larger than Node's built-in
+// fetch quota (undici 16KB default ⇒ UND_ERR_HEADERS_OVERFLOW). The budget is
+// only settable at process start, so re-exec once with NODE_OPTIONS carrying a
+// raised `--max-http-header-size`. No-op when the flag is already present.
+const HEADER_FLAG = "--max-http-header-size=65536";
+const alreadyRaised =
+  process.env.AIBRIDGE_HEADERS_RAISED === "1" ||
+  (process.env.NODE_OPTIONS ?? "").includes("max-http-header-size") ||
+  process.execArgv.some((a) => a.startsWith("--max-http-header-size"));
+if (!alreadyRaised) {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AIBRIDGE_HEADERS_RAISED: "1",
+    NODE_OPTIONS:
+      (process.env.NODE_OPTIONS ?? "").trim() ? `${process.env.NODE_OPTIONS} ${HEADER_FLAG}` : HEADER_FLAG,
+  };
+  // defer the import so tooling that imports cli.ts as a module never re-spawns
+  const { spawnSync } = await import("node:child_process");
+  const res = spawnSync(process.execPath, process.argv.slice(1), { stdio: "inherit", env });
+  process.exit(res.status ?? res.error ? 1 : 0);
+}
 
 const program = new Command();
 program
-  .name("websession")
-  .description("Use AI chat websites as an OpenAI-compatible local API.")
-  .version(pkg.version, "-v, --version");
+  .name("aibridge")
+  .description("Use AI chat websites as an OpenAI-compatible local API — run with no args for the interactive TUI.")
+  .version(VERSION, "-v, --version")
+  .action(async () => {
+    const { runTui } = await import("./tui/index.js");
+    await runTui();
+  });
 
-async function openLogin(providerId: string, opts: { headless?: boolean; cookie?: string; timeout?: string; keepOpen?: boolean }) {
+async function openLogin(providerId: string, opts: { headless?: boolean; cookie?: string; timeout?: string; keepOpen?: boolean; chrome?: boolean }) {
   const provider = getProvider(providerId);
   if (!provider) throw new UnknownProviderError(providerId);
 
@@ -47,6 +75,8 @@ async function openLogin(providerId: string, opts: { headless?: boolean; cookie?
       headless: opts.headless,
       onStep: (m) => s.message(m),
       keepOpen: opts.keepOpen,
+      useChromeProfile: opts.chrome === true,
+      timeoutMs: opts.timeout ? parseInt(opts.timeout, 10) * 1000 : undefined,
     });
     await saveSession(auth);
     s.message("Session captured. Validating…");
@@ -56,7 +86,7 @@ async function openLogin(providerId: string, opts: { headless?: boolean; cookie?
     } catch (err) {
       s.stop(`⚠ Captured a session for ${providerId} but the first probe failed: ${(err as Error).message}`);
     }
-    p.outro(`Saved ~/.websession (${providerId}). Try: websession call ${providerId}`);
+    p.outro(`Saved ~/.aibridge (${providerId}). Try: aibridge call ${providerId}`);
   } catch (err) {
     s.stop(`Login failed: ${(err as Error).message}`);
     process.exitCode = 1;
@@ -65,9 +95,10 @@ async function openLogin(providerId: string, opts: { headless?: boolean; cookie?
 
 program
   .command("login")
-  .argument("[provider]", "provider id (see: websession list)")
+  .argument("[provider]", "provider id (see: aibridge list)")
   .option("-a, --all", "login to every implemented provider in sequence")
   .option("--headless", "login headless (only if session exists in browser profile)")
+  .option("--chrome", "reuse your real Chrome profile (existing Google SSO = one click; close Chrome first)")
   .option("--cookie <string>", "skip the browser; pass a raw Cookie header string")
   .option("--timeout <seconds>", "max wait for login detection (default 900s)")
   .option("--keep-open", "don't close the browser after capture (debug)")
@@ -81,7 +112,18 @@ program
       if (!provider?.captureNoBrowser) throw new Error(`provider ${id} has no anonymous capture`);
       const s = p.spinner();
       s.start(`capturing anonymous session for ${id}…`);
-      const auth = await provider.captureNoBrowser();
+      // flows with terminal instructions (copilot device code) print through here:
+      // each step renders as a finished spinner line, then the wait continues
+      setCopilotPromptSink((line) => {
+        s.stop(line);
+        s.start("waiting for authorization… (code above; expires in ~15 min)");
+      });
+      let auth;
+      try {
+        auth = await provider.captureNoBrowser();
+      } finally {
+        setCopilotPromptSink(null);
+      }
       await saveSession(auth);
       try {
         await provider.validate(auth);
@@ -89,7 +131,7 @@ program
       } catch (err) {
         s.stop(`✓ ${id}: session captured, but probe failed: ${(err as Error).message}`);
       }
-      p.outro(`Try: websession call ${id}`);
+      p.outro(`Try: aibridge call ${id}`);
     };
     try {
       if (providerId) {
@@ -143,7 +185,7 @@ program
   .action(async () => {
     const overview = await sessionOverview();
     if (!overview.length) {
-      p.log.info("No sessions yet. Try: websession login qwen");
+      p.log.info("No sessions yet. Try: aibridge login qwen");
       return;
     }
     const s = p.spinner();
@@ -192,7 +234,7 @@ program
     const s = p.spinner();
     s.start("starting gateway…");
     await gw.start();
-    s.stop(`websession gateway at ${gw.url}  (OPENAI_BASE_URL=${gw.url}/v1)`);
+    s.stop(`aibridge gateway at ${gw.url}  (OPENAI_BASE_URL=${gw.url}/v1)`);
     p.log.info(`examples:
   curl ${gw.url}/v1/chat/completions -H 'content-type: application/json' \\
        -d '{"model":"zai/glm-4.7","stream":true,"messages":[{"role":"user","content":"hi"}]}'
@@ -206,8 +248,8 @@ program
 
 program
   .command("call")
-  .description("one-shot chat: websession call <provider|model> -p '…'")
-  .argument("<model>", "provider id or model (see websession models)")
+  .description("one-shot chat: aibridge call <provider|model> -p '…'")
+  .argument("<model>", "provider id or model (see aibridge models)")
   .requiredOption("-p, --prompt <text>", "user prompt")
   .option("-s, --system <text>", "system message")
   .option("--no-stream", "print final text only")
@@ -218,7 +260,7 @@ program
     const modelId = provider?.defaultModel ?? model.split("/")[1] ?? "";
     const auth = await loadSession(pid);
     if (!auth) {
-      p.log.error(`no session for '${pid}' — run: websession login ${pid}`);
+      p.log.error(`no session for '${pid}' — run: aibridge login ${pid}`);
       process.exitCode = 1;
       return;
     }
@@ -240,7 +282,7 @@ program
       if (err instanceof AuthExpiredError) {
         p.log.error(err.message);
         process.exitCode = 1;
-      } else if (err instanceof WebsessionError) {
+      } else if (err instanceof AibridgeError) {
         p.log.error(err.message);
         process.exitCode = 1;
       } else throw err;
@@ -262,7 +304,7 @@ program
 program
   .command("doctor")
   .action(async () => {
-    p.log.info(`websession doctor
+    p.log.info(`aibridge doctor
   - node: ${process.version}
   - home: WEBSESSION_HOME=${process.env.WEBSESSION_HOME ?? "(default)"}
   - providers: ${providerIds().join(", ")}`);
@@ -271,6 +313,14 @@ program
     for (const rec of overview) p.log.info(`  ${rec.provider}: captured ${rec.capturedAt}`);
     p.log.info("implementations marked beta are still landing");
     void NotLoggedInError;
+  });
+
+program
+  .command("tui")
+  .description("open the interactive TUI (same as running aibridge with no args)")
+  .action(async () => {
+    const { runTui } = await import("./tui/index.js");
+    await runTui();
   });
 
 program.parseAsync(process.argv).catch((err: Error) => {

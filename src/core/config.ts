@@ -2,13 +2,14 @@ import os from "node:os";
 import path from "node:path";
 
 /**
- * Root directory for stored sessions.
- * Override with the `WEBSESSION_HOME` environment variable.
+ * Root directory for stored sessions: `~/.aibridge`.
+ * Override with the `AIBRIDGE_HOME` environment variable
+ * (legacy `WEBSESSION_HOME` still honored).
  */
 export function sessionHome(): string {
-  const env = process.env["WEBSESSION_HOME"];
+  const env = process.env["AIBRIDGE_HOME"] ?? process.env["WEBSESSION_HOME"];
   if (env && env.trim()) return path.resolve(env.trim());
-  return path.join(os.homedir(), ".websession");
+  return path.join(os.homedir(), ".aibridge");
 }
 
 /** Path of the sessions store file. */

@@ -1,6 +1,102 @@
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
 import type { AuthData, ProviderDefinition } from "./types.js";
 import { sleep } from "./config.js";
 import { NotLoggedInError } from "./errors.js";
+
+// ─── chrome profile snapshot (see buildChromeSnapshot) ───────────────────────
+
+export interface ChromeProfileInfo {
+  /** Directory name under "User Data" (e.g. "Default", "Profile 2") */
+  dir: string;
+  /** Display name from Local State */
+  name: string;
+  /** Google account email — empty string when the profile is signed out */
+  email: string;
+  /** Whether Chrome opened this profile last */
+  lastUsed: boolean;
+}
+
+/** Enumerate the real Chrome's profiles from its `Local State`. */
+export function chromeProfiles(rootDir = defaultChromeUserDataDir()): ChromeProfileInfo[] {
+  try {
+    const ls = JSON.parse(fs.readFileSync(path.join(rootDir, "Local State"), "utf8")) as {
+      profile?: {
+        last_used?: string;
+        info_cache?: Record<string, { user_name?: string; name?: string }>;
+      };
+    };
+    const cache = ls.profile?.info_cache ?? {};
+    const dirs = Object.keys(cache);
+    if (!dirs.length) return [{ dir: "Default", name: "Default", email: "", lastUsed: true }];
+    return dirs.map((d) => ({
+      dir: d,
+      name: cache[d]?.name ?? d,
+      email: cache[d]?.user_name ?? "",
+      lastUsed: ls.profile?.last_used === d,
+    }));
+  } catch {
+    return [{ dir: "Default", name: "Default", email: "", lastUsed: true }];
+  }
+}
+
+/**
+ * Which profile to snapshot: the last-used one when it has a Google session,
+ * else the first signed-in one, else the last-used one regardless (the window
+ * is there for the user to sign in).
+ */
+export function pickChromeProfile(rootDir = defaultChromeUserDataDir()): ChromeProfileInfo {
+  const all = chromeProfiles(rootDir);
+  const signed = all.filter((p) => p.email);
+  return signed.find((p) => p.lastUsed) ?? signed[0] ?? all.find((p) => p.lastUsed) ?? all[0]!;
+}
+
+/** Files/dirs that carry the Chrome UI + cookie state. `{profile}` = chosen dir. */
+const SNAPSHOT_ITEMS: Array<{ from: string; to: string }> = [
+  { from: "Local State", to: "Local State" },
+  { from: "{profile}/Network/Cookies", to: "Default/Network/Cookies" },
+  { from: "{profile}/Network/Cookies-journal", to: "Default/Network/Cookies-journal" },
+  { from: "{profile}/Preferences", to: "Default/Preferences" },
+  { from: "{profile}/Secure Preferences", to: "Default/Secure Preferences" },
+  { from: "{profile}/Local Storage/leveldb", to: "Default/Local Storage/leveldb" },
+  { from: "{profile}/Session Storage", to: "Default/Session Storage" },
+];
+
+/**
+ * Copy the SSO-relevant slice of the real Chrome profile into a scratch dir
+ * (`os.tmpdir()/aibridge-chrome-snapshot`) and return it. Wiped clean on each
+ * run. Missing items are tolerated — best-effort clone, never fatal.
+ *
+ * Why a snapshot: Playwright hangs when pointed at the REAL profile dir
+ * (stale DevToolsActivePort / singleton lock semantics), but a scratch copy
+ * launches in <1s. Cookie encryption is DPAPI-bound to the Windows user, so
+ * cookies decrypt identically in the copy.
+ */
+export function buildChromeSnapshot(
+  userDirectory = defaultChromeUserDataDir(),
+  profileDir = "Default",
+): string {
+  const dir = path.join(os.tmpdir(), "aibridge-chrome-snapshot");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  for (const item of SNAPSHOT_ITEMS) {
+    const from = path.join(userDirectory, item.from.replace("{profile}", profileDir));
+    const to = path.join(dir, item.to);
+    try {
+      if (!fs.existsSync(from)) continue;
+      if (fs.statSync(from).isDirectory()) {
+        fs.cpSync(from, to, { recursive: true });
+      } else {
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(from, to);
+      }
+    } catch {
+      /* a single locked file must not break the whole snapshot */
+    }
+  }
+  return dir;
+}
 
 export interface LoginFlowOptions {
   headless?: boolean;
@@ -13,6 +109,15 @@ export interface LoginFlowOptions {
   /** Extra cookies merged after capture, e.g. "datr=...; lsdx=..." */
   extraCookies?: Record<string, string>;
   chromiumPath?: string;
+  /**
+   * Launch the machine's REAL Chrome with its default profile (channel
+   * "chrome") instead of a throwaway Chromium context, so an existing
+   * Google/provider SSO session is one click away. Chrome must be fully
+   * closed — the running-profile singleton lock makes launch fail otherwise.
+   */
+  useChromeProfile?: boolean;
+  /** Override for the Chrome profile directory (default: standard User Data). */
+  chromeUserDataDir?: string;
 }
 
 export interface LoginFlow {
@@ -20,8 +125,14 @@ export interface LoginFlow {
   authOrNull(): Promise<AuthData | null>;
 }
 
+/** Standard Chrome User Data dir on this OS. */
+export function defaultChromeUserDataDir(): string {
+  const local = process.env["LOCALAPPDATA"] ?? path.join(os.homedir(), "AppData", "Local");
+  return path.join(local, "Google", "Chrome", "User Data");
+}
+
 /**
- * Interactive browser login: opens the provider's login URL in a real Chromium
+ * Interactive browser login: opens the provider's login URL in a real browser
  * window, polls `isLoggedIn` tick-by-tick, then runs `capture` and returns the
  * captured {@link AuthData}.
  */
@@ -31,23 +142,57 @@ export async function interactiveLogin(
 ): Promise<AuthData> {
   const log = opts.onStep ?? (() => {});
   const { chromium } = await import("playwright");
-  const browser = await chromium.launch({
-    headless: opts.headless ?? false,
-    ...(opts.chromiumPath ? { executablePath: opts.chromiumPath } : {}),
-  });
+  let browser: import("playwright").Browser | null = null;
+  let context: import("playwright").BrowserContext | null = null;
   try {
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 860 },
-      locale: "en-US",
-      timezoneId: "UTC",
-    });
-    const page = await context.newPage();
-    log(`Opening ${provider.loginUrl} — log in there, we will detect it automatically`);
+    if (opts.useChromeProfile) {
+      // Playwright hangs when pointed at the REAL profile dir (stale
+      // DevToolsActivePort / locked leveldb), so we launch a snapshot copy of
+      // the essentials instead. Cookie encryption relies on `Local State`
+      // (DPAPI-bound AES key — same user ⇒ same machine keeps it valid).
+      const profile = pickChromeProfile(opts.chromeUserDataDir);
+      const snapshotDir = buildChromeSnapshot(opts.chromeUserDataDir, profile.dir);
+      log(
+        `Cloning Chrome profile "${profile.name}"` +
+          (profile.email ? ` (${profile.email})` : ' — NOT signed into Google; sign in inside the window') +
+          '…',
+      );
+      context = await chromium.launchPersistentContext(snapshotDir, {
+        channel: "chrome",
+        headless: opts.headless ?? false,
+        viewport: { width: 1280, height: 860 },
+        locale: "en-US",
+        timezoneId: "UTC",
+        // Avoid Google's "This browser or app may not be secure" bot-screen:
+        // drop the --enable-automation default and the webdriver blink flag.
+        ignoreDefaultArgs: ["--enable-automation"],
+        args: ["--disable-blink-features=AutomationControlled", "--disable-infobars"],
+      });
+    } else {
+      browser = await chromium.launch({
+        headless: opts.headless ?? false,
+        ...(opts.chromiumPath ? { executablePath: opts.chromiumPath } : {}),
+      });
+      context = await browser.newContext({
+        viewport: { width: 1280, height: 860 },
+        locale: "en-US",
+        timezoneId: "UTC",
+      });
+    }
+    const page = context.pages()[0] ?? (await context.newPage());
+    log(
+      `Opening ${provider.loginUrl}` +
+        (opts.useChromeProfile ? " (your real Chrome profile — existing Google SSO is one click)" : "") +
+        " — log in there, we will detect it automatically",
+    );
     await page.goto(provider.loginUrl, { waitUntil: "domcontentloaded" }).catch(() => {});
 
     const deadline = Date.now() + (opts.timeoutMs ?? 15 * 60_000);
+    const startedAt = Date.now();
     let captured: AuthData | null = null;
     let noticeShown = false;
+    let lastLoggedUrl = "";
+    let tick = 0;
 
     while (Date.now() < deadline) {
       let loggedIn = false;
@@ -67,6 +212,16 @@ export async function interactiveLogin(
         }
         break;
       }
+      // keep the log truthful: exact page location + a periodic heartbeat so a
+      // stuck run is always diagnosable from the output alone
+      const url = page.url();
+      if (url !== lastLoggedUrl) {
+        lastLoggedUrl = url;
+        log(`page at ${url.length > 64 ? url.slice(0, 64) + "…" : url}`);
+      }
+      if (++tick % 30 === 0) {
+        log(`waiting for sign-in (${Math.round((Date.now() - startedAt) / 1000)}s) — complete it in the Chrome window`);
+      }
       if (!noticeShown) {
         noticeShown = true;
         log("Waiting for you to complete the login (auto-detects when done)…");
@@ -81,9 +236,7 @@ export async function interactiveLogin(
     // Many providers (mimo/aistudio serviceToken, kimi-auth, tencent SSO) set
     // httpOnly cookies that `capture` cannot see through page.evaluate.
     try {
-      const jar = await (page as unknown as {
-        context: () => { cookies: () => Promise<{ name: string; value: string; domain: string }[]> };
-      }).context().cookies();
+      const jar = await context.cookies();
       const host = new URL(provider.loginUrl).hostname;
       for (const c of jar) {
         if (c.name in captured.cookies) continue;
@@ -107,9 +260,17 @@ export async function interactiveLogin(
       headers: { ...(captured.headers ?? {}), "user-agent": (await page.evaluate(() => navigator.userAgent)) ?? "" },
       capturedAt: new Date().toISOString(),
     };
-    if (!opts.keepOpen) await browser.close();
+    if (!opts.keepOpen) {
+      if (browser) await browser.close();
+      else await context.close();
+    }
     return captured;
   } finally {
-    try { await browser.close(); } catch { /* already closed */ }
+    try {
+      if (browser) await browser.close();
+      else if (context) await context.close();
+    } catch {
+      /* already closed */
+    }
   }
 }

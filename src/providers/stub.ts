@@ -11,11 +11,11 @@ export interface StubSpec {
 
 /**
  * Placeholders for providers whose adapters are not implemented yet.
- * They are exported so `websession list` shows the roadmap and the
+ * They are exported so `aibridge list` shows the roadmap and the
  * registry/Gateway can name them, but all sessions/calls throw.
  */
 export function stubProvider(spec: StubSpec): ProviderDefinition {
-  const msg = `Provider '${spec.id}' is on the websession roadmap but not implemented yet. See research/providers/*.md for its status.`;
+  const msg = `Provider '${spec.id}' is on the aibridge roadmap but not implemented yet. See research/providers/*.md for its status.`;
   return {
     id: spec.id,
     name: spec.name,

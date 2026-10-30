@@ -1,5 +1,5 @@
 /**
- * Core types for `websession`.
+ * Core types for `aibridge`.
  *
  * A **provider** = one AI chat website turned into an OpenAI-compatible API.
  * Providers are added by implementing {@link ProviderDefinition} and registering
@@ -51,6 +51,10 @@ export interface BrowserPage {
   goto(url: string, opts?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" }): Promise<unknown>;
   evaluate<T>(fn: (arg?: unknown) => T, arg?: unknown): Promise<T>;
   waitForTimeout(ms: number): Promise<void>;
+  /** The owning context (Playwright Page) — used to read the FULL cookie jar; fakes may omit it. */
+  context?(): {
+    cookies?(url?: string): Promise<Array<{ name: string; expires: number }>>;
+  };
 }
 
 /**
@@ -78,17 +82,17 @@ export interface ProviderDefinition<A extends AuthData = AuthData> {
   id: string;
   /** Human name, e.g. "Qwen (chat.qwen.ai)" */
   name: string;
-  /** URL opened by `websession login` for the user to log in */
+  /** URL opened by `aibridge login` for the user to log in */
   loginUrl: string;
   /** Models exposed by the web UI (strings usable in `opts.model`) */
   models: readonly string[];
   defaultModel: string;
   notes?: string;
-  /** Providers still under development in `websession` */
+  /** Providers still under development in `aibridge` */
   beta?: boolean;
   /**
    * True when a usable session can be captured WITHOUT a browser
-   * (device-token / anonymous endpoints). `websession login` will skip the
+   * (device-token / anonymous endpoints). `aibridge login` will skip the
    * browser and call {@link captureNoBrowser} directly.
    */
   anonymous?: boolean;

@@ -2,10 +2,10 @@
 import CopyButton from './CopyButton.astro';
 
 // Code samples live in frontmatter strings because they contain literal `{}`.
-const curlCode = `$ <span class="t-amber">websession serve --port 8787</span>
+const curlCode = `$ <span class="t-amber">aibridge serve --port 8787</span>
 
 $ curl -s <span class="t-amber">http://127.0.0.1:8787/v1/chat/completions</span> \\
-    -H "authorization: bearer websession" \\
+    -H "authorization: bearer aibridge" \\
     -H "content-type: application/json" \\
     -d '{"model": "zai/glm-4.7",
          "messages": [{"role": "user", "content": "ping"}],
@@ -21,7 +21,7 @@ const pythonCode = `<span class="t-dim"># pip install openai — then point it a
 
 client = OpenAI(
     base_url=<span class="t-amber">"http://127.0.0.1:8787/v1"</span>,
-    api_key=<span class="t-amber">"websession"</span>,   <span class="t-dim"># any string; the gateway is local</span>
+    api_key=<span class="t-amber">"aibridge"</span>,   <span class="t-dim"># any string; the gateway is local</span>
 )
 
 stream = client.chat.completions.create(

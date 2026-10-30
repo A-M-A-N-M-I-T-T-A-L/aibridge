@@ -4,14 +4,13 @@ import ProviderTable from '../components/ProviderTable.astro';
 import CopyButton from '../components/CopyButton.astro';
 import { b } from '../lib/base.js';
 
-const repo = 'https://github.com/websession/websession';
-const research = 'https://github.com/websession/websession/tree/main/research/providers';
+const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
 
-const quickstartCmd = `npm i -g websession
-websession login qwen
-websession status
-websession serve --port 8787
-websession call zai/glm-4.7 -p "ping"`;
+const quickstartCmd = `npm i -g aibridge
+aibridge login qwen
+aibridge status
+aibridge serve --port 8787
+aibridge call zai/glm-4.7 -p "ping"`;
 
 const wireShape = `<span class="t-dim"># streamed chunk</span>
 data: {"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
@@ -19,13 +18,13 @@ data: {"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
        "choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":null}]}
 
 <span class="t-dim"># when a session has expired</span>
-<span class="t-amber">401</span> {"error":{"message":"session expired — run: websession login zai",
+<span class="t-amber">401</span> {"error":{"message":"session expired — run: aibridge login zai",
                    "code":"session_expired"}}`;
 ---
 
 <Base
-  title="Docs — websession"
-  description="websession documentation: quickstart, CLI reference, gateway endpoints, provider status, troubleshooting and security notes."
+  title="Docs — aibridge"
+  description="aibridge documentation: quickstart, CLI reference, gateway endpoints, provider status, troubleshooting and security notes."
   active="docs"
 >
   <section class="page-head">
@@ -64,27 +63,27 @@ data: {"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
           />
         </div>
         <pre><code><span class="t-dim"># 1 · install (Node ≥ 20 required)</span>
-$ npm i -g websession
+$ npm i -g aibridge
 
 <span class="t-dim"># 2 · login — a real browser window opens; sign in as you</span>
-$ websession login qwen
-$ websession login zai        <span class="t-dim"># guest ok · glm-4.7 without an account</span>
-$ websession login deepseek   <span class="t-dim"># captures the full web session</span>
+$ aibridge login qwen
+$ aibridge login zai        <span class="t-dim"># guest ok · glm-4.7 without an account</span>
+$ aibridge login deepseek   <span class="t-dim"># captures the full web session</span>
 
 <span class="t-dim"># 3 · inspect what was captured</span>
-$ websession status
-$ websession models
+$ aibridge status
+$ aibridge models
 
 <span class="t-dim"># 4 · serve the OpenAI-compatible gateway</span>
-$ websession serve --port 8787
+$ aibridge serve --port 8787
 
 <span class="t-dim"># 5 · first call, straight from the shell</span>
-$ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre>
+$ aibridge call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre>
       </div>
       <div class="doc-prose" style="margin-top: 20px">
         <p>
           Sessions persist until you remove them with
-          <code>websession logout &lt;provider&gt;</code>. If one dies mid-week, the
+          <code>aibridge logout &lt;provider&gt;</code>. If one dies mid-week, the
           gateway notices on its own and asks you back through a login window.
         </p>
       </div>
@@ -101,7 +100,7 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
       <div class="table-scroll">
         <table class="providers">
           <caption>
-            websession CLI commands and what each one does.
+            aibridge CLI commands and what each one does.
           </caption>
           <thead>
             <tr>
@@ -111,44 +110,44 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
           </thead>
           <tbody>
             <tr>
-              <td class="p-name">websession login &lt;provider&gt;</td>
+              <td class="p-name">aibridge login &lt;provider&gt;</td>
               <td>
                 Opens the provider's login window, captures the cookie jar and JWT,
-                persists the session under <code>~/.websession</code>.
+                persists the session under <code>~/.aibridge</code>.
               </td>
             </tr>
             <tr>
-              <td class="p-name">websession list</td>
+              <td class="p-name">aibridge list</td>
               <td>Every session you have captured, by provider.</td>
             </tr>
             <tr>
-              <td class="p-name">websession status</td>
+              <td class="p-name">aibridge status</td>
               <td>
                 One line per session — fresh, expiring, or expired — plus gateway
                 state.
               </td>
             </tr>
             <tr>
-              <td class="p-name">websession models</td>
+              <td class="p-name">aibridge models</td>
               <td>Model ids currently served, shaped <code>provider/model</code>.</td>
             </tr>
             <tr>
-              <td class="p-name">websession serve</td>
+              <td class="p-name">aibridge serve</td>
               <td>
                 Starts the OpenAI-compatible gateway on <code>127.0.0.1:8787</code>.
                 Pass <code>--port</code> to move it.
               </td>
             </tr>
             <tr>
-              <td class="p-name">websession call &lt;provider/model&gt; -p "…"</td>
+              <td class="p-name">aibridge call &lt;provider/model&gt; -p "…"</td>
               <td>Fires one prompt from the shell without keeping a server up.</td>
             </tr>
             <tr>
-              <td class="p-name">websession logout &lt;provider&gt;</td>
+              <td class="p-name">aibridge logout &lt;provider&gt;</td>
               <td>Deletes the captured session and every token with it.</td>
             </tr>
             <tr>
-              <td class="p-name">websession doctor</td>
+              <td class="p-name">aibridge doctor</td>
               <td>
                 Checks your Node version, browser reachability, and per-provider
                 capture health. Run this first when anything looks wrong.
@@ -170,7 +169,7 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
       <div class="table-scroll">
         <table class="providers">
           <caption>
-            HTTP endpoints served by the websession gateway.
+            HTTP endpoints served by the aibridge gateway.
           </caption>
           <thead>
             <tr>
@@ -200,9 +199,9 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
       <div class="doc-prose" style="margin-top: 24px">
         <p>
           Everything is the plain OpenAI shape — request bodies, SSE framing, finish
-          reasons, error objects — so nothing downstream needs to know websession
+          reasons, error objects — so nothing downstream needs to know aibridge
           exists. Auth is accepted but not enforced: the port binds
-          <code>127.0.0.1</code>, and <code>authorization: bearer websession</code> is
+          <code>127.0.0.1</code>, and <code>authorization: bearer aibridge</code> is
           the convention.
         </p>
       </div>
@@ -247,7 +246,7 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
           <div class="faq-body">
             <p>
               Re-authenticate that provider —
-              <code>websession login &lt;provider&gt;</code> — and call again. Left
+              <code>aibridge login &lt;provider&gt;</code> — and call again. Left
               alone, the gateway flags the session invalid and re-opens the login
               window for you.
             </p>
@@ -259,7 +258,7 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
             <p>
               chat.z.ai sits behind Aliyun WAF. If the login window asks for a
               captcha, solve it once — the capture continues from there, and nobody
-              at websession ever sees it happen.
+              at aibridge ever sees it happen.
             </p>
           </div>
         </details>
@@ -290,7 +289,7 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
             <p>
               Keep the login window open and visible until the chat UI has fully
               rendered, then wait for the capture line. If it still hangs,
-              <code>websession doctor</code> tells you which stage failed.
+              <code>aibridge doctor</code> tells you which stage failed.
             </p>
           </div>
         </details>
@@ -308,9 +307,9 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
       <div class="doc-prose stack-l">
         <p>
           <strong>Tokens rest on disk.</strong> Captured sessions — cookies and JWTs
-          — are stored in <code>~/.websession</code>, in the open. Treat that folder
+          — are stored in <code>~/.aibridge</code>, in the open. Treat that folder
           like an SSH key: no syncing it into backups you don't control, no sharing
-          it, and <code>websession logout</code> to wipe a capture cleanly.
+          it, and <code>aibridge logout</code> to wipe a capture cleanly.
         </p>
         <p>
           <strong>The gateway is local-only.</strong> It binds to
@@ -319,7 +318,7 @@ $ websession call zai/glm-4.7 -p <span class="t-amber">"ping"</span></code></pre
           behind a public proxy.
         </p>
         <p>
-          <strong>Personal use, your responsibility.</strong> websession is not
+          <strong>Personal use, your responsibility.</strong> aibridge is not
           affiliated with any listed provider, and what you transmit through your
           captured sessions is bound by each provider's terms of service. Use it like
           the personal browser extension of your own workflow — not as a traffic

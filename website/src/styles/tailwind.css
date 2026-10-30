@@ -1,0 +1,156 @@
+/* ==========================================================================
+   aibridge — Tailwind v4 entry (React islands only)
+   Legacy .astro pages are styled by global.css and must not be touched by
+   Tailwind's base layer, so preflight is deliberately NOT imported here:
+   we pull in only the theme + utilities layers. The islands self-reset via
+   the scoped rules in the base layer below.
+
+   shadcn CSS variables are themed to the site's existing tokens (dark only,
+   single theme — paper/panel/hairline/ink/dim/amber/violet). Every mapped
+   color aliases the :root custom properties defined in global.css, so the
+   shadcn components pick up exactly the design tokens the rest of the site
+   already uses.
+   ========================================================================== */
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: #101014; /* paper */
+  --foreground: #e9e9f2; /* ink */
+  --card: #17171d; /* panel */
+  --card-foreground: #e9e9f2;
+  --popover: #17171d;
+  --popover-foreground: #e9e9f2;
+  --primary: #f4c03e; /* amber */
+  --primary-foreground: #101014;
+  --secondary: #1b1b22;
+  --secondary-foreground: #e9e9f2;
+  --muted: #1b1b22;
+  --muted-foreground: #8f8fa3; /* dim */
+  --accent: #1b1b22;
+  --accent-foreground: #e9e9f2;
+  --destructive: #f7615b;
+  --border: #26262e; /* hairline */
+  --input: #26262e;
+  --ring: #7c78f2; /* violet — same focus color as the legacy site */
+  --radius: 6px;
+  --chart-1: #f4c03e;
+  --chart-2: #7c78f2;
+  --chart-3: #7fd4b0;
+  --chart-4: #8f8fa3;
+  --chart-5: #26262e;
+  --sidebar: #17171d;
+  --sidebar-foreground: #e9e9f2;
+  --sidebar-primary: #f4c03e;
+  --sidebar-primary-foreground: #101014;
+  --sidebar-accent: #1b1b22;
+  --sidebar-accent-foreground: #e9e9f2;
+  --sidebar-border: #26262e;
+  --sidebar-ring: #7c78f2;
+}
+
+@theme inline {
+  /* standard shadcn tokens */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* legacy site tokens, exposed to utilities used in islands */
+  --color-paper: var(--paper);
+  --color-panel: var(--panel);
+  --color-hairline: var(--hairline);
+  --color-ink: var(--ink);
+  --color-dim: var(--dim);
+  --color-amber: var(--amber);
+  --color-violet: var(--violet);
+  --color-sage: var(--sage, #7fd4b0);
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 6px);
+
+  --font-sans: 'Spline Sans Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --font-mono: 'IBM Plex Mono', 'Spline Sans Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+/* ---------- scoped island base (replacement for Tailwind preflight) --------
+   Preflight is not imported so the legacy pages keep their exact UA defaults
+   (bulleted lists, details/summary markers, etc.). The assistant island lives
+   under [data-abr-assistant] and the FAB under [data-abr-fab]; both need the
+   margin/box-sizing reset shadcn classes assume. */
+@layer base {
+  [data-abr-assistant],
+  [data-abr-assistant] *,
+  [data-abr-fab],
+  [data-abr-fab] * {
+    box-sizing: border-box;
+  }
+
+  /* v4 preflight normally resets border colors to currentColor and shadcn's
+     own globals restore the border token via `* { border-border }`; islands
+     scope the same restore so the hairline token is used. */
+  [data-abr-assistant] *,
+  [data-abr-fab] * {
+    border-color: var(--border);
+  }
+
+  [data-abr-assistant] h2,
+  [data-abr-assistant] h3,
+  [data-abr-assistant] p,
+  [data-abr-fab] p {
+    margin: 0;
+  }
+
+  [data-abr-assistant] button,
+  [data-abr-fab] button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+  }
+
+  [data-abr-assistant] input,
+  [data-abr-assistant] textarea,
+  [data-abr-fab] input,
+  [data-abr-fab] textarea {
+    font: inherit;
+    margin: 0;
+  }
+}
+
+/* islands honor prefers-reduced-motion like the rest of the site */
+@media (prefers-reduced-motion: reduce) {
+  [data-abr-assistant],
+  [data-abr-fab] {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  [data-abr-assistant] *,
+  [data-abr-fab] * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

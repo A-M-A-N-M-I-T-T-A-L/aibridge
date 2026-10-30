@@ -2,13 +2,13 @@
 import Base from '../layouts/Base.astro';
 import SessionCard from '../components/SessionCard.astro';
 import FlightStrip from '../components/FlightStrip.astro';
+import LogoStrip from '../components/LogoStrip.astro';
 import ProviderTable from '../components/ProviderTable.astro';
 import CodeTabs from '../components/CodeTabs.astro';
 import CopyButton from '../components/CopyButton.astro';
 import { b } from '../lib/base.js';
 
-const repo = 'https://github.com/websession/websession';
-const research = 'https://github.com/websession/websession/tree/main/research/providers';
+const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
 ---
 
 <Base>
@@ -19,15 +19,15 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
         <p class="eyebrow">OpenAI-compatible · captured locally · node ≥ 20</p>
         <h1 id="hero-title">Log in once. Every chat you use becomes an OpenAI API.</h1>
         <p class="lede">
-          websession opens the browser window you already trust, watches the session
+          aibridge opens the browser window you already trust, watches the session
           your account issues, and serves Qwen, Z.ai GLM, DeepSeek, LongCat, MiMo and
           Kimi from a local gateway. Point any OpenAI SDK at 127.0.0.1:8787 — the
           calls come from your own accounts, on your machine.
         </p>
         <div class="install">
           <span class="sign" aria-hidden="true">$</span>
-          <code id="install-cmd">npm i -g websession</code>
-          <CopyButton label="copy" text="npm i -g websession" />
+          <code id="install-cmd">npm i -g aibridge</code>
+          <CopyButton label="copy" text="npm i -g aibridge" />
         </div>
         <div class="hero-links">
           <a href={b('/docs')}>read the docs →</a>
@@ -41,6 +41,8 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
   </section>
 
   <FlightStrip />
+
+  <LogoStrip />
 
   <!-- sequence -->
   <section class="section">
@@ -58,7 +60,7 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
           <div>
             <h3>Open the login window</h3>
             <p>
-              <strong><code>websession login qwen</code></strong> launches a real
+              <strong><code>aibridge login qwen</code></strong> launches a real
               browser; you sign in like a person. <strong><code>zai</code></strong>
               even serves a guest GLM session if you skip the account entirely.
             </p>
@@ -69,10 +71,10 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
           <div>
             <h3>Let the capture finish</h3>
             <p>
-              When the chat UI loads, websession picks up the cookie jar and the JWT,
-              and writes the session to <code>~/.websession</code>. Live models are
+              When the chat UI loads, aibridge picks up the cookie jar and the JWT,
+              and writes the session to <code>~/.aibridge</code>. Live models are
               whatever your account actually sees —
-              <strong><code>websession models</code></strong> prints the list.
+              <strong><code>aibridge models</code></strong> prints the list.
             </p>
           </div>
         </li>
@@ -81,7 +83,7 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
           <div>
             <h3>Serve the port</h3>
             <p>
-              <strong><code>websession serve --port 8787</code></strong> exposes
+              <strong><code>aibridge serve --port 8787</code></strong> exposes
               <code>POST /v1/chat/completions</code> and <code>GET /v1/models</code> —
               OpenAI shapes end to end, SSE included, so nothing downstream changes a
               line.
@@ -137,7 +139,7 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
           <p>
             Chat sites rotate tokens on their own clock — DeepSeek's web session is
             famously short-lived, others slip a <code>401</code> mid-conversation.
-            When a session expires, websession invalidates it, re-opens the provider's
+            When a session expires, aibridge invalidates it, re-opens the provider's
             login window, and picks the gateway back up from the same port. Your
             tools keep calling localhost; the reauth is ours, not theirs.
           </p>
@@ -164,10 +166,10 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
       </div>
       <div class="faq">
         <details>
-          <summary>Is websession affiliated with any of these providers?</summary>
+          <summary>Is aibridge affiliated with any of these providers?</summary>
           <div class="faq-body">
             <p>
-              <strong>No.</strong> websession is an independent open-source tool,
+              <strong>No.</strong> aibridge is an independent open-source tool,
               not affiliated with, endorsed by, or connected to Qwen, Z.ai, DeepSeek
               or any other provider it may support. It captures sessions you already
               hold and stays meant for personal use; what counts as fair use is
@@ -180,11 +182,11 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
           <summary>Where do my sessions live?</summary>
           <div class="faq-body">
             <p>
-              Locally, in <code>~/.websession</code> — your home directory, nothing
+              Locally, in <code>~/.aibridge</code> — your home directory, nothing
               cloud-side. Know what that means: <strong>captured cookies and tokens
               sit on disk</strong> in that folder, which makes it the most sensitive
               directory on your machine after your password manager. Don't commit it,
-              don't share it, and run <code>websession logout &lt;provider&gt;</code>
+              don't share it, and run <code>aibridge logout &lt;provider&gt;</code>
               when a capture shouldn't exist anymore.
             </p>
           </div>
@@ -207,7 +209,7 @@ const research = 'https://github.com/websession/websession/tree/main/research/pr
               Node.js ≥ 20 on macOS, Windows or Linux. Anything that can reach a URL:
               the openai SDK for Python or JS, curl, LangChain, agents, IDE plugins —
               point a base URL at the gateway and pass any string as the key
-              (<code>websession</code> is conventional).
+              (<code>aibridge</code> is conventional).
             </p>
           </div>
         </details>

@@ -1,10 +1,10 @@
 /**
- * websession — public API.
+ * aibridge — public API.
  *
  * ```ts
- * import { listModels, chatOnce, createGateway } from "websession";
+ * import { listModels, chatOnce, createGateway } from "aibridge";
  * // 1. capture a login once:
- * //    $ websession login qwen
+ * //    $ aibridge login qwen
  * // 2. use it:
  * const text = await chatOnce("zai/glm-4.7", [{ role: "user", content: "hi" }]);
  * ```

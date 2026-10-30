@@ -1,5 +1,5 @@
 /* ==========================================================================
-   websession — marketing + docs site
+   aibridge — marketing + docs site
    Ground: a session inspector typeset like a printed artifact.
    Mono body, hairline dividers, amber statusline. No gradients. No glow.
    ========================================================================== */
@@ -1057,6 +1057,107 @@ a.site-link {
 
 .site-foot .foot-note {
   max-width: 46ch;
+}
+
+/* ==========================================================================
+   provider logo strip + table logos
+   ========================================================================== */
+.strip-wrap {
+  padding-block: 18px;
+}
+
+/* the preceding flight strip already carries the top hairline */
+.logo-strip {
+  border-top: 0;
+}
+
+.strip-label {
+  margin-bottom: 12px;
+}
+
+.strip-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.strip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--panel);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.strip-chip img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.strip-chip.is-beta {
+  color: #7fd4b0;
+  border-color: #2a5245;
+}
+
+.strip-chip.is-someday {
+  color: var(--dim);
+}
+
+.strip-chip.is-someday img {
+  opacity: 0.45;
+}
+
+.p-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.p-logo img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.p-name.is-dim .p-logo img {
+  opacity: 0.4;
+}
+
+/* assistant transcript scrollbar — hairline, no glow */
+.abp-scrollpane {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline) transparent;
+}
+
+.abp-scrollpane::-webkit-scrollbar {
+  width: 8px;
+}
+
+.abp-scrollpane::-webkit-scrollbar-thumb {
+  background: var(--hairline);
+  border-radius: 8px;
+}
+
+.abp-scrollpane::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip-chip,
+  .strip-chip img,
+  .p-logo img {
+    transition: none;
+  }
 }
 
 /* ==========================================================================

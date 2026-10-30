@@ -1,0 +1,35 @@
+---
+import { b } from '../lib/base.js';
+
+// provider tiles for the strip under the hero (base paths via b())
+const live = ['qwen', 'zai', 'deepseek', 'longcat', 'mimo'];
+const beta = ['kimi'];
+const roadmap = [
+  'chatgpt',
+  'copilot',
+  'gemini',
+  'grok',
+  'lmarena',
+  'meta',
+  'tencent',
+  'vibes',
+];
+---
+
+<div class="flight logo-strip" aria-label="Provider logo grid">
+  <div class="wrap strip-wrap">
+    <p class="eyebrow strip-label">The providers · one click from your browser</p>
+    <ul class="strip-row">
+      {
+        [...live.map((n) => ({ n, k: 'live' })), ...beta.map((n) => ({ n, k: 'beta' })), ...roadmap.map((n) => ({ n, k: 'soon' }))].map(
+          ({ n, k }) => (
+            <li class:list={['strip-chip', k === 'beta' && 'is-beta', k === 'soon' && 'is-someday']}>
+              <img src={b(`/logos/${n}.svg`)} alt="" width="20" height="20" loading="lazy" />
+              <span>{n}</span>
+            </li>
+          )
+        )
+      }
+    </ul>
+  </div>
+</div>

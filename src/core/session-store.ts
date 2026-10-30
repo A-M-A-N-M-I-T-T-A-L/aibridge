@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { AuthData } from "./types.js";
 import { sessionsFile } from "./config.js";
@@ -8,6 +9,24 @@ interface StoreFile {
   sessions: Record<string, AuthData>;
 }
 
+/** One-time migration from the legacy `~/.websession` store (pre-rename names). */
+async function migrateLegacy(): Promise<StoreFile | null> {
+  // Only meaningful when the default home is in use — env overrides win.
+  if (process.env["AIBRIDGE_HOME"] || process.env["WEBSESSION_HOME"]) return null;
+  const legacy = path.join(os.homedir(), ".websession", "sessions.json");
+  try {
+    const raw = await fs.readFile(legacy, "utf8");
+    const parsed = JSON.parse(raw) as StoreFile;
+    if (parsed?.version === 1 && parsed.sessions && Object.keys(parsed.sessions).length) {
+      await writeStore(parsed); // copies into ~/.aibridge
+      return parsed;
+    }
+  } catch {
+    /* nothing to migrate */
+  }
+  return null;
+}
+
 async function readStore(): Promise<StoreFile> {
   try {
     const raw = await fs.readFile(sessionsFile(), "utf8");
@@ -15,7 +34,7 @@ async function readStore(): Promise<StoreFile> {
     if (parsed?.version === 1 && parsed.sessions) return { version: 1, sessions: parsed.sessions };
     return { version: 1, sessions: {} };
   } catch {
-    return { version: 1, sessions: {} };
+    return (await migrateLegacy()) ?? { version: 1, sessions: {} };
   }
 }
 

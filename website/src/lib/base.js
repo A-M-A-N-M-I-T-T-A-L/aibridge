@@ -1,5 +1,5 @@
 /**
- * Prefix a site-root path with the configured base ("/websession" on GitHub Pages,
+ * Prefix a site-root path with the configured base ("/aibridge" on GitHub Pages,
  * "" when the site is served from a domain root). Astro rewrites built asset URLs
  * automatically, but anchor hrefs need this helper.
  */

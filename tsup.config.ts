@@ -9,7 +9,7 @@ export default defineConfig([
     sourcemap: true,
     clean: true,
     target: "node20",
-    external: ["playwright"],
+    external: ["playwright", "ink", "react", "ws"],
     shims: { "import.meta.url": true },
   },
 ]);

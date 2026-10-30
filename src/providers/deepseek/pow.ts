@@ -7,9 +7,8 @@
  *   dedicated exports: __wbindgen_export_0 (alloc), wasm_solve(sp, ...).
  */
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
-import { sleep } from "../../core/config.js";
+import { sessionHome, sleep } from "../../core/config.js";
 
 export interface PowChallenge {
   algorithm: string; // "DeepSeekHashV1"
@@ -47,9 +46,7 @@ export async function loadPowWasmBytes(wasmUrl?: string): Promise<Uint8Array> {
   // repo asset (dev checkout / files install)
   candidates.push(path.join(process.cwd(), "assets", "deepseek-pow.wasm"));
   // cached download
-  const cacheDir = process.env["WEBSESSION_HOME"]
-    ? path.resolve(process.env["WEBSESSION_HOME"])
-    : path.join(os.homedir(), ".websession");
+  const cacheDir = sessionHome();
   const cacheFile = path.join(cacheDir, "cache", "deepseek-pow.wasm");
   candidates.push(cacheFile);
 

@@ -4,10 +4,12 @@ import '@fontsource/spline-sans-mono/400.css';
 import '@fontsource/spline-sans-mono/500.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
+import '../styles/tailwind.css';
 import '../styles/global.css';
 import { b } from '../lib/base.js';
+import Assistant from '../components/assistant/Assistant';
 
-const REPO = 'https://github.com/websession/websession';
+const REPO = 'https://github.com/aibridge/aibridge'; // publish prep; repo URL still placeholder
 
 interface Props {
   title?: string;
@@ -16,8 +18,8 @@ interface Props {
 }
 
 const {
-  title = 'websession — log in once, serve your chat accounts as an OpenAI API',
-  description = 'websession captures the session of the AI chat sites you already use — Qwen, Z.ai, DeepSeek — and serves them from a local, OpenAI-compatible gateway on 127.0.0.1:8787.',
+  title = 'aibridge — log in once, serve your chat accounts as an OpenAI API',
+  description = 'aibridge captures the session of the AI chat sites you already use — Qwen, Z.ai, DeepSeek — and serves them from a local, OpenAI-compatible gateway on 127.0.0.1:8787.',
   active = '' as Props['active'],
 } = Astro.props;
 
@@ -26,7 +28,7 @@ const providers = b('/providers');
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -36,12 +38,12 @@ const providers = b('/providers');
     <meta name="theme-color" content="#101014" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23101014'/%3E%3Ctext x='32' y='45' font-family='Menlo,Consolas,monospace' font-size='32' font-weight='600' fill='%23f4c03e' text-anchor='middle'%3Ews%3C/text%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23101014'/%3E%3Ctext x='32' y='44' font-family='Menlo,Consolas,monospace' font-size='28' font-weight='600' fill='%23f4c03e' text-anchor='middle'%3Eab%3C/text%3E%3C/svg%3E"
     />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="websession" />
+    <meta property="og:site_name" content="aibridge" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -49,7 +51,7 @@ const providers = b('/providers');
     <header class="topbar">
       <div class="wrap topbar-row">
         <a class="wordmark" href={b('/')}>
-          websession<span class="cursor" aria-hidden="true"></span>
+          aibridge<span class="cursor" aria-hidden="true"></span>
         </a>
         <nav class="topnav" aria-label="Site">
           <a href={providers} class:list={[active === 'providers' && 'is-active']}>Providers</a>
@@ -67,14 +69,14 @@ const providers = b('/providers');
     <footer class="site-foot">
       <div class="wrap foot-grid">
         <div>
-          <p class="foot-mark">websession</p>
+          <p class="foot-mark">aibridge</p>
           <p>MIT license · Node ≥ 20 · sessions stay on your machine.</p>
           <p>Not affiliated with, or endorsed by, any provider listed here.</p>
         </div>
         <div>
           <p class="foot-label">Project</p>
           <ul>
-            <li><a href={REPO}>github.com/websession/websession</a></li>
+            <li><a href={REPO}>github.com/aibridge/aibridge</a></li>
             <li><a href={docs}>Documentation</a></li>
             <li><a href={providers}>Provider matrix</a></li>
           </ul>
@@ -84,11 +86,13 @@ const providers = b('/providers');
           <p>
             Every provider ships from written field notes — capture behavior, WAF
             quirks, session shape — before it ships as code. The live set is whatever
-            <code>websession models</code> prints today.
+            <code>aibridge models</code> prints today.
           </p>
           <p><a href={docs}>Read the docs →</a></p>
         </div>
       </div>
     </footer>
+
+    <Assistant client:load />
   </body>
 </html>

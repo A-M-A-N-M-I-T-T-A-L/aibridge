@@ -225,7 +225,7 @@ export const mimoProvider: ProviderDefinition = {
     // jar merge in src/core/login.ts; nothing else needed here.
     if (!cookies["userId"] && !cookies["serviceToken"]) {
       throw new Error(
-        "mimo: no userId/serviceToken cookies on aistudio.xiaomimimo.com — log in with your Xiaomi account, send one message in the web chat, then re-run websession login mimo",
+        "mimo: no userId/serviceToken cookies on aistudio.xiaomimimo.com — log in with your Xiaomi account, send one message in the web chat, then re-run aibridge login mimo",
       );
     }
     return {
@@ -241,7 +241,7 @@ export const mimoProvider: ProviderDefinition = {
 
   async validate(auth): Promise<void> {
     const cookie = mimoCookieHeader(auth.cookies);
-    if (!cookie) throw new AuthExpiredError("mimo", "no cookies on session — re-run websession login mimo");
+    if (!cookie) throw new AuthExpiredError("mimo", "no cookies on session — re-run aibridge login mimo");
     const resp = await http(MIMO_USER_INFO_URL, {
       auth: { ...auth, token: undefined },
       headers: {
@@ -265,12 +265,12 @@ export const mimoProvider: ProviderDefinition = {
   async *chat(auth, messages, opts): AsyncGenerator<ChatChunk> {
     const missing = missingCookiePieces(auth.cookies);
     if (missing.length === 3) {
-      throw new AuthExpiredError("mimo", "no cookies on session — re-run websession login mimo");
+      throw new AuthExpiredError("mimo", "no cookies on session — re-run aibridge login mimo");
     }
     if (missing.includes("xiaomichatbot_ph")) {
       throw new ProviderRequestError(
         "mimo",
-        "no xiaomichatbot_ph cookie — open the web chat, send one message, then re-run websession login mimo",
+        "no xiaomichatbot_ph cookie — open the web chat, send one message, then re-run aibridge login mimo",
       );
     }
 

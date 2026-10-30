@@ -1,4 +1,6 @@
 ---
+import { b } from '../lib/base.js';
+
 interface Props {
   compact?: boolean;
 }
@@ -68,7 +70,7 @@ const roadmap = [
 <div class="table-scroll">
   <table class:list={['providers', compact && 'is-compact']}>
     <caption>
-      Providers supported by websession: live means a session connects today; roadmap
+      Providers supported by aibridge: live means a session connects today; roadmap
       means active research, not yet connecting.
     </caption>
     <thead>
@@ -84,7 +86,12 @@ const roadmap = [
       {
         live.map((p) => (
           <tr>
-            <td class="p-name">{p.name}</td>
+            <td class="p-name">
+              <span class="p-logo">
+                <img src={b(`/logos/${p.name}.svg`)} alt="" width="20" height="20" loading="lazy" />
+                {p.name}
+              </span>
+            </td>
             <td>
               <a class="site-link" href={p.url}>
                 {p.site}
@@ -103,7 +110,12 @@ const roadmap = [
       {
         beta.map((p) => (
           <tr>
-            <td class="p-name">{p.name}</td>
+            <td class="p-name">
+              <span class="p-logo">
+                <img src={b(`/logos/${p.name}.svg`)} alt="" width="20" height="20" loading="lazy" />
+                {p.name}
+              </span>
+            </td>
             <td>
               <a class="site-link" href={p.url}>
                 {p.site}
@@ -122,7 +134,12 @@ const roadmap = [
       {
         roadmap.map((name) => (
           <tr>
-            <td class="p-name is-dim">{name}</td>
+            <td class="p-name is-dim">
+              <span class="p-logo">
+                <img src={b(`/logos/${name}.svg`)} alt="" width="20" height="20" loading="lazy" />
+                {name}
+              </span>
+            </td>
             <td class="is-dim">—</td>
             <td class="is-dim">—</td>
             <td class="is-dim">—</td>

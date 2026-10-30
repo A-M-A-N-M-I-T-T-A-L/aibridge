@@ -1,12 +1,441 @@
-import type { ProviderDefinition } from "../core/types.js";
-import { stubProvider } from "./stub.js";
+/**
+ * Provider: Grok web app — https://grok.com (login via accounts.x.ai, Google SSO ok)
+ * Implemented from the wire spec in research/providers/grok.md
+ * (code-verified against chenyme/grok2api + anojndr/grok.com-to-openai — facts only).
+ *
+ * Key facts:
+ * - Auth: `sso` cookie (+ `sso-rw`, Cloudflare `cf_clearance`) — httpOnly, captured
+ *   via the login-flow jar merge. `x-userid` (uuid) comes from /api/auth/session.
+ * - Validate: GET /api/auth/session → status "authenticated" | "unauthenticated" |
+ *   "blocked" (cheap, no statsig header needed).
+ * - Chat (Oct 2026): mgw WebSocket gateway `wss://grok.com/ws/mgw/?uid=<uuid>` —
+ *   session.create → (session.created + conversation.attached) →
+ *   conversation.item.create + response.create → event pump. NO x-statsig-id on WSS
+ *   (that signer is REST-only), which is why we ride the WSS transport.
+ * - Event channels: response.chunk text channels — REASONING/ANALYSIS substrings ⇒
+ *   reasoning; ASSISTANT_RESPONSE/empty ⇒ content; anything else is UI chrome.
+ * - v1: stateless fresh session per request, history folded into one prompt.
+ */
+import type { AuthData, ChatChunk, ChatMessage, ProviderDefinition } from "../core/types.js";
+import { http, DEFAULT_UA } from "../core/http.js";
+import { serializeCookies } from "../core/cookies.js";
+import { AuthExpiredError, ProviderRequestError } from "../core/errors.js";
 
-/** Grok web chat (grok.com). */
-export const grokProvider: ProviderDefinition = stubProvider({
+export const GROK_ORIGIN = "https://grok.com";
+export const GROK_WS_URL = "wss://grok.com/ws/mgw/";
+
+export const grokModels = ["grok-chat-fast", "grok-chat-auto", "grok-chat-expert", "grok-chat-heavy"] as const;
+
+/** session.x_grok blob per research §4.3 (temporary chat, no memory). */
+export function grokXGrokBlob(): Record<string, unknown> {
+  return {
+    protocol_capabilities: ["conversation_attached", "custom_methods_v1"],
+    use_chunk: true,
+    enable_side_by_side: true,
+    force_side_by_side: false,
+    enable_image_generation: true,
+    image_generation_count: 2,
+    disable_text_follow_ups: false,
+    disable_artifact: true,
+    force_concise: false,
+    keep_context: false,
+    is_temporary: true,
+    disable_memory: true,
+  };
+}
+
+/** Uppercase + substring channel classification (research §5). */
+export function classifyChannel(channel: string | undefined): "reasoning" | "content" | "skip" {
+  const c = (channel ?? "").toUpperCase();
+  if (c.includes("REASONING") || c.includes("ANALYSIS")) return "reasoning";
+  if (c === "" || c.includes("ASSISTANT_RESPONSE")) return "content";
+  return "skip";
+}
+
+/** Strip legacy inline render tokens that still leak into text chunks. */
+export function stripGrokRenderTokens(s: string): string {
+  return s.replace(/<grok:render[\s\S]*?<\/grok:render>/g, "");
+}
+
+/** Fold messages into a single prompt (stateless v1, like the gemini adapter). */
+export function buildGrokPrompt(messages: ChatMessage[]): string {
+  const sys = messages.filter((m) => m.role === "system").map((m) => m.content.trim());
+  const convo = messages.filter((m) => m.role !== "system");
+  if (!sys.length && convo.length === 1) return convo[0]?.content ?? "";
+  const parts: string[] = [];
+  if (sys.length) parts.push(`[System instructions]\n${sys.join("\n\n")}`);
+  if (convo.length > 1) {
+    parts.push(
+      "[Conversation so far]\n" +
+        convo.map((m) => (m.role === "user" ? "User: " : "Assistant: ") + m.content.trim()).join("\n\n"),
+    );
+    parts.push("Respond to the latest user message above.");
+  } else {
+    parts.push(convo[0]?.content ?? "");
+  }
+  return parts.join("\n\n");
+}
+
+// ─── session probe (validate + uid resolution) ───────────────────────────────
+
+export interface GrokSession {
+  status: string;
+  uid: string;
+  email?: string;
+}
+
+/** GET /api/auth/session — cheap NextAuth probe, no statsig needed (research §3). */
+export async function grokSession(auth: AuthData, signal?: AbortSignal): Promise<GrokSession> {
+  const resp = await http(`${GROK_ORIGIN}/api/auth/session`, {
+    auth,
+    headers: { accept: "*/*" },
+    timeoutMs: 20_000,
+    signal,
+  });
+  if (resp.status === 403) {
+    const body = await resp.text().catch(() => "");
+    if (body.includes("anti-bot") || body.includes('"code":7') || body.includes("Cloudflare")) {
+      throw new ProviderRequestError(
+        "grok",
+        "403 anti-bot — Cloudflare clearance/statsig rejected; re-run `aibridge login grok --chrome` from the same network to refresh the jar",
+        403,
+        body.slice(0, 300),
+      );
+    }
+    throw new ProviderRequestError("grok", `session probe HTTP 403: ${body.slice(0, 200)}`, 403);
+  }
+  if (resp.status === 401) throw new AuthExpiredError("grok", "session probe HTTP 401");
+  if (!resp.ok) throw new ProviderRequestError("grok", `session probe HTTP ${resp.status}`, resp.status);
+  const j = (await resp.json().catch(() => ({}))) as {
+    status?: string;
+    user?: { userId?: string; sub?: string; email?: string };
+  };
+  return {
+    status: j.status ?? "unauthenticated",
+    uid: j.user?.userId ?? j.user?.sub ?? "",
+    email: j.user?.email,
+  };
+}
+
+// ─── ws event plumbing ───────────────────────────────────────────────────────
+
+/**
+ * Minimal socket surface used by the pump (satisfied by both the `ws` package —
+ * which we need live because native WebSocket cannot set cookie headers — and
+ * by test fakes; msw's ws interception only covers globalThis.WebSocket, so it
+ * cannot see the `ws` package transport).
+ */
+export interface GrokSocket {
+  addEventListener(type: "open" | "message" | "close" | "error", listener: (ev: unknown) => void): void;
+  removeEventListener(type: "open" | "message" | "close" | "error", listener: (ev: unknown) => void): void;
+  send(data: string): void;
+  close(): void;
+}
+
+export type GrokSocketFactory = (url: string, headers: Record<string, string>) => GrokSocket | Promise<GrokSocket>;
+
+let socketFactory: GrokSocketFactory | null = null;
+
+/** Tests inject their fake gateway here; pass null to restore the live transport. */
+export function setGrokSocketFactory(factory: GrokSocketFactory | null): void {
+  socketFactory = factory;
+}
+
+/** Production transport: the `ws` package (headers: cookie, origin, UA). */
+export const defaultGrokSocketFactory: GrokSocketFactory = async (url, headers) => {
+  const { WebSocket } = await import("ws");
+  return new WebSocket(url, { headers, handshakeTimeout: 20_000 }) as unknown as GrokSocket;
+};
+
+interface GwEvent {
+  session_id?: string;
+  event?: {
+    type?: string;
+    event_id?: string;
+    delta?: string;
+    text?: string;
+    conversation?: { id?: string };
+    chunk?: { text?: { text?: string; channel?: string }; render_citation?: { url?: string; title?: string } };
+    response?: { id?: string; status?: string; usage?: Record<string, unknown> };
+    result?: { url?: string; title?: string };
+    error?: { code?: number | string; message?: string };
+    output?: { stream_error?: string };
+  };
+}
+
+function mapUsage(u: Record<string, unknown>): ChatChunk["usage"] {
+  const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
+  return {
+    prompt_tokens: num(u.input_tokens) ?? num(u.prompt_tokens),
+    completion_tokens: num(u.output_tokens) ?? num(u.completion_tokens),
+    total_tokens: num(u.total_tokens),
+  };
+}
+
+// ─── provider ────────────────────────────────────────────────────────────────
+
+export const grokProvider: ProviderDefinition = {
   id: "grok",
   name: "Grok (grok.com)",
-  loginUrl: "https://grok.com/",
-  models: ["grok-3", "grok-4"],
-  defaultModel: "grok-3",
-  notes: "See research/providers/discovery.md — grok2api documents the sso cookie flow.",
-});
+  loginUrl: "https://accounts.x.ai/sign-in",
+  models: grokModels,
+  defaultModel: "grok-chat-fast",
+  notes:
+    "Sign-in offers Continue with Google — `aibridge login grok --chrome` (close Chrome first). The sso + cf_clearance cookies are IP/UA-bound; chat rides the mgw WebSocket (no statsig).",
+  beta: true,
+
+  async isLoggedIn(page) {
+    const url = page.url();
+    if (!url.includes("grok.com")) return false;
+    try {
+      const ok = await page.evaluate(() =>
+        fetch("/api/auth/session", { credentials: "include" })
+          .then((r) => r.json())
+          .then((j: { status?: string }) => j?.status === "authenticated")
+          .catch(() => false),
+      );
+      return ok === true;
+    } catch {
+      return false;
+    }
+  },
+
+  async capture(page) {
+    const rawCookie = (await page.evaluate(() => document.cookie)) ?? "";
+    const cookies: Record<string, string> = {};
+    for (const part of rawCookie.split(";")) {
+      const i = part.indexOf("=");
+      if (i > 0) cookies[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+    }
+    let uid = "";
+    try {
+      const sess = await page.evaluate(() =>
+        fetch("/api/auth/session", { credentials: "include" })
+          .then((r) => r.json())
+          .then((j: { user?: { userId?: string; sub?: string } }) => j?.user?.userId ?? j?.user?.sub ?? "")
+          .catch(() => ""),
+      );
+      uid = typeof sess === "string" ? sess : "";
+    } catch {
+      /* resolved later in chat() */
+    }
+    return {
+      provider: "grok",
+      origin: GROK_ORIGIN,
+      cookies,
+      meta: { uid },
+      capturedAt: new Date().toISOString(),
+    };
+  },
+
+  async validate(auth) {
+    const s = await grokSession(auth);
+    if (s.status === "authenticated") return;
+    if (s.status === "blocked") throw new ProviderRequestError("grok", "account blocked (status=blocked)");
+    throw new AuthExpiredError("grok", `session status=${s.status}`);
+  },
+
+  async *chat(auth, messages, opts): AsyncGenerator<ChatChunk> {
+    const model = opts.model || this.defaultModel;
+    const sessionModel = model.replace(/^grok-chat-/, "") || "fast";
+    let uid = String(auth.meta?.uid ?? "");
+    if (!uid) uid = (await grokSession(auth, opts.signal)).uid;
+    if (!uid) throw new ProviderRequestError("grok", "no user id resolved from /api/auth/session");
+
+    const cookieHeader = `${serializeCookies(auth.cookies)}; x-userid=${encodeURIComponent(uid)}`;
+    const ws = await (socketFactory ?? defaultGrokSocketFactory)(
+      `${GROK_WS_URL}?uid=${encodeURIComponent(uid)}`,
+      {
+        cookie: cookieHeader,
+        origin: GROK_ORIGIN,
+        "user-agent": auth.headers?.["user-agent"] ?? DEFAULT_UA,
+        "accept-language": "en-US,en;q=0.9",
+        "cache-control": "no-cache",
+        pragma: "no-cache",
+      },
+    );
+
+    const send = (obj: unknown): void => {
+      ws.send(JSON.stringify(obj));
+    };
+
+    // ── event pump ──
+    const pending: GwEvent[] = [];
+    let notify: (() => void) | null = null;
+    let closed: { err?: Error } | null = null;
+    const wake = (): void => {
+      const n = notify;
+      notify = null;
+      n?.();
+    };
+    ws.addEventListener("message", (ev) => {
+      try {
+        pending.push(JSON.parse(String((ev as { data?: unknown }).data)) as GwEvent);
+      } catch {
+        /* non-JSON frame */
+      }
+      wake();
+    });
+    ws.addEventListener("close", () => {
+      closed ??= {};
+      wake();
+    });
+    ws.addEventListener("error", (e) => {
+      closed ??= {
+        err: new ProviderRequestError("grok", `ws error: ${String((e as unknown as { message?: string }).message ?? "unknown")}`),
+      };
+      wake();
+    });
+
+    const nextEvent = (timeoutMs: number): Promise<GwEvent> =>
+      new Promise<GwEvent>((resolve, reject) => {
+        if (pending.length) return resolve(pending.shift()!);
+        if (closed) return closed.err ? reject(closed.err) : resolve({ event: { type: "__closed" } });
+        const t = setTimeout(() => {
+          notify = null;
+          reject(new ProviderRequestError("grok", `ws receive timeout (${timeoutMs}ms without a gateway event)`));
+        }, timeoutMs);
+        notify = () => {
+          clearTimeout(t);
+          if (pending.length) resolve(pending.shift()!);
+          else if (closed) closed.err ? reject(closed.err) : resolve({ event: { type: "__closed" } });
+        };
+      });
+
+    const opened = new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", (e) =>
+        reject(
+          new ProviderRequestError(
+            "grok",
+            `ws handshake failed: ${String((e as unknown as { message?: string }).message ?? "error")}`,
+          ),
+        ),
+      );
+    });
+
+    const heartbeat = setInterval(() => {
+      try {
+        send({ event: { type: "ping", event_id: `evt_hb_${Date.now()}` } });
+      } catch {
+        /* closing */
+      }
+    }, 20_000);
+    const onAbort = (): void => {
+      try {
+        ws.close();
+      } catch {
+        /* noop */
+      }
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      await opened;
+      // 1) session.create
+      send({
+        event: {
+          type: "session.create",
+          event_id: `evt_init_${crypto.randomUUID()}`,
+          session: { model: sessionModel, x_grok: grokXGrokBlob() },
+        },
+      });
+      // 2) wait for session.created (+ conversation.attached)
+      let sid = "";
+      let attached = false;
+      while (!sid || !attached) {
+        const ev = await nextEvent(30_000);
+        const type = ev.event?.type ?? "";
+        if (type === "session.created") sid = ev.session_id ?? sid;
+        else if (type === "conversation.attached") attached = true;
+        else if (type === "error") {
+          const e = ev.event?.error;
+          throw new ProviderRequestError("grok", `session error ${e?.code ?? ""}: ${e?.message ?? "unknown"}`);
+        } else if (type === "__closed") {
+          throw new ProviderRequestError("grok", "gateway closed during session setup");
+        }
+      }
+      // 3) the turn
+      send({
+        session_id: sid,
+        event: {
+          type: "conversation.item.create",
+          event_id: `evt_msg_${Date.now()}`,
+          item: {
+            type: "message",
+            role: "user",
+            x_grok: { client_message_id: crypto.randomUUID(), input_chunks: [{ text: { text: buildGrokPrompt(messages) } }] },
+          },
+        },
+      });
+      send({ session_id: sid, event: { type: "response.create", event_id: `evt_resp_${Date.now()}` } });
+
+      // 4) pump the response events
+      let streamed = false;
+      for (;;) {
+        const ev = await nextEvent(150_000);
+        const type = ev.event?.type ?? "";
+        if (type === "response.chunk") {
+          const t = ev.event?.chunk?.text;
+          if (t?.text) {
+            const cls = classifyChannel(t.channel);
+            const clean = stripGrokRenderTokens(t.text);
+            if (clean && cls !== "skip") {
+              if (cls === "reasoning") yield { reasoning: clean };
+              else {
+                yield { content: clean };
+                streamed = true;
+              }
+            }
+          }
+          const cit = ev.event?.chunk?.render_citation;
+          if (cit?.url) yield { citations: [{ url: cit.url, title: cit.title ?? cit.url }] };
+        } else if (type === "response.search.result") {
+          const r = ev.event?.result;
+          if (r?.url) yield { citations: [{ url: r.url, title: r.title ?? r.url }] };
+        } else if (type === "response.output_text.delta") {
+          if (!streamed && ev.event?.delta) {
+            yield { content: ev.event.delta };
+            streamed = true;
+          }
+        } else if (type === "response.output_text.done") {
+          if (!streamed && ev.event?.text) {
+            yield { content: ev.event.text };
+            streamed = true;
+          }
+        } else if (type === "response.done") {
+          const resp = ev.event?.response;
+          if (resp?.usage) yield { usage: mapUsage(resp.usage) };
+          if (resp?.status && resp.status !== "completed") {
+            throw new ProviderRequestError("grok", `response.done status=${resp.status}`);
+          }
+          break;
+        } else if (type === "response.grok.output") {
+          const se = ev.event?.output?.stream_error;
+          if (se) throw new ProviderRequestError("grok", `stream error: ${se}`);
+        } else if (type === "error") {
+          const e = ev.event?.error;
+          const msg = e?.message ?? "unknown";
+          if (/usage limit|usage quota/i.test(msg)) {
+            throw new ProviderRequestError("grok", `tier quota exhausted: ${msg}`);
+          }
+          throw new ProviderRequestError("grok", `stream error ${e?.code ?? ""}: ${msg}`);
+        } else if (type === "session.ended") {
+          if (!streamed) throw new ProviderRequestError("grok", "session.ended before completion");
+          break;
+        } else if (type === "__closed") {
+          if (!streamed) throw new ProviderRequestError("grok", "gateway closed before completion");
+          break;
+        }
+      }
+    } finally {
+      clearInterval(heartbeat);
+      opts.signal?.removeEventListener("abort", onAbort);
+      try {
+        ws.close();
+      } catch {
+        /* noop */
+      }
+    }
+  },
+};

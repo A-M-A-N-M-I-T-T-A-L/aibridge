@@ -1,7 +1,7 @@
 /**
  * OpenAI-compatible local gateway: POST /v1/chat/completions + GET /v1/models.
  * Routes a request to whichever provider backs the requested model, using the
- * session captured via `websession login`.
+ * session captured via `aibridge login`.
  */
 import Fastify, { type FastifyInstance } from "fastify";
 import type { ChatChunk, ChatMessage, ChatOptions } from "../core/types.js";
@@ -11,10 +11,11 @@ import {
   AuthExpiredError,
   NotLoggedInError,
   ProviderRequestError,
-  WebsessionError,
+  AibridgeError,
 } from "../core/errors.js";
 import { interactiveLogin } from "../core/login.js";
 import { chunkPayload, completePayload, accumulate } from "./openai.js";
+import { VERSION } from "../version.js";
 
 export interface GatewayOptions {
   port?: number;
@@ -47,7 +48,7 @@ interface ErrorReply {
  * caught by tests/gateway.test.ts on 2026-10-27.)
  */
 function openaiError(reply: ErrorReply, status: number, message: string, code: string): void {
-  reply.status(status).send({ error: { message, type: "websession_" + code, code } });
+  reply.status(status).send({ error: { message, type: "aibridge_" + code, code } });
 }
 
 /**
@@ -75,10 +76,10 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
   };
 
   fastify.get("/", async () => ({
-    name: "websession gateway",
-    version: "0.1.0",
+    name: "aibridge gateway",
+    version: VERSION,
     endpoints: ["GET /v1/models", "POST /v1/chat/completions"],
-    docs: "https://github.com/websession/websession",
+    docs: "https://github.com/aibridge/aibridge",
   }));
 
   fastify.get("/health", async () => ({ ok: true }));
@@ -92,7 +93,7 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
         id: m.id,
         object: "model",
         created: now,
-        owned_by: "websession:" + m.provider,
+        owned_by: "aibridge:" + m.provider,
         meta: { provider: m.provider, beta: Boolean(m.beta) },
       })),
     };
@@ -120,7 +121,7 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
       openaiError(
         reply,
         404,
-        `Unknown model '${body.model}'. Run "websession models" to see available.`,
+        `Unknown model '${body.model}'. Run "aibridge models" to see available.`,
         "unknown_model",
       );
       return reply;
@@ -145,7 +146,7 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
       openaiError(
         reply,
         401,
-        `No session for '${target.provider.id}'. Run: websession login ${target.provider.id}`,
+        `No session for '${target.provider.id}'. Run: aibridge login ${target.provider.id}`,
         "login_required",
       );
       return reply;
@@ -231,12 +232,12 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
         openaiError(
           reply,
           401,
-          `Session for '${target.provider.id}' expired. Run: websession login ${target.provider.id}`,
+          `Session for '${target.provider.id}' expired. Run: aibridge login ${target.provider.id}`,
           "session_expired",
         );
         return reply;
       }
-      if (err instanceof ProviderRequestError || err instanceof WebsessionError) {
+      if (err instanceof ProviderRequestError || err instanceof AibridgeError) {
         logReq(`${summary} -> 502 upstream_error provider=${target.provider.id}: ${(err as Error).message.slice(0, 160)}`, Date.now() - started);
         openaiError(reply, 502, (err as Error).message, "upstream_error");
         return reply;
