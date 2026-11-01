@@ -1,35 +1,60 @@
 ---
 import Base from '../layouts/Base.astro';
-import ProviderTable from '../components/ProviderTable.astro';
+import ProviderTable from '../components/site/ProviderTable';
+import ProviderField from '../components/site/ProviderField';
+import { logoSrc } from '../components/site/logos';
 import { b } from '../lib/base.js';
 
 const REPO = 'https://github.com/aibridge/aibridge';
 const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
+
+const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
 ---
 
 <Base
-  title="Providers — aibridge"
+  title="Providers, aibridge"
   description="Provider matrix for aibridge: five live captures (LongCat, MiMo, Z.ai, Qwen, DeepSeek), Kimi, ChatGPT, Copilot, Gemini and Grok in beta, Claude and Perplexity researched next, plus the roadmap tracked as research."
   active="providers"
 >
   <section class="page-head">
     <div class="wrap">
-      <p class="eyebrow">Provider matrix</p>
-      <h1>What's on the wire, and what's still in the jar</h1>
-      <p class="lede">
-        Status is honest by column: a row is live when a session connects today, and
-        roadmap when it only exists as written capture research. After each release,
+      <h1 data-rise>What’s on the wire,<br />and what’s still in the jar</h1>
+      <p class="lede" data-rise style="--d:60ms">
+        Status is honest by column: a row is live when a session connects today,
+        and roadmap when it only exists as written capture research.
         <code>aibridge models</code> tells you the truth about your own accounts.
       </p>
+      <div class="chip-river" data-reveal>
+        <ProviderField />
+      </div>
+      <dl class="tiers" data-reveal>
+        <div class="tier">
+          <dt class="tier-name">live</dt>
+          <dd class="tier-marks" aria-hidden="true">+++++</dd>
+          <dd class="tier-num num">5</dd>
+        </div>
+        <div class="tier">
+          <dt class="tier-name">beta</dt>
+          <dd class="tier-marks is-beta" aria-hidden="true">+++++</dd>
+          <dd class="tier-num num">5</dd>
+        </div>
+        <div class="tier">
+          <dt class="tier-name">roadmap</dt>
+          <dd class="tier-marks is-roadmap" aria-hidden="true">++++++</dd>
+          <dd class="tier-num num">6</dd>
+        </div>
+      </dl>
     </div>
   </section>
 
-  <section class="section" style="border-top: 0">
+  <section class="section">
     <div class="wrap">
-      <ProviderTable />
-      <p class="p-foot">
-        Capture notes per provider ship in the repo — <a href={research}>research/providers/*.md</a>. Roadmap
-        rows are deliberately not linked: they're research, not docs.
+      <div data-reveal>
+        <ProviderTable />
+      </div>
+      <p class="p-foot" data-reveal>
+        Capture notes per provider ship in the repo: <a href={research}>research/providers/*.md</a>.
+        Roadmap rows are deliberately not linked; they’re research, not docs.
       </p>
     </div>
   </section>
@@ -37,72 +62,56 @@ const research = 'https://github.com/aibridge/aibridge/tree/main/research/provid
   <!-- live provider notes -->
   <section class="section">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Live captures · field notes</p>
+      <div class="section-head" data-reveal>
         <h2>The ones that hold a session</h2>
       </div>
-      <ol class="steps">
-        <li>
-          <span class="num" aria-hidden="true">longcat</span>
-          <div>
-            <h3>longcat.chat — no login, at all</h3>
-            <p>
-              The friendliest endpoint we've verified: the oversea route takes plain
-              headers and never asks for a cookie or session id. History folds into a
-              single prompt field, thinking mode streams reasoning deltas separately,
-              and the one gotcha is an aggressive IP-level rate limit that arrives
-              disguised as HTTP 200.
-            </p>
-          </div>
+      <ol class="rows" data-reveal-group>
+        <li data-reveal>
+          <h3>longcat.chat, no login at all</h3>
+          <p>
+            The friendliest endpoint we’ve verified: the oversea route takes plain
+            headers and never asks for a cookie or session id. History folds into a
+            single prompt field, thinking mode streams reasoning deltas separately,
+            and the one gotcha is an aggressive IP-level rate limit that arrives
+            disguised as HTTP 200.
+          </p>
         </li>
-        <li>
-          <span class="num" aria-hidden="true">mimo</span>
-          <div>
-            <h3>Xiaomi MiMo — the AI Studio web session</h3>
-            <p>
-              Xiaomi retired the old anonymous free-ai API with its V2.5 models; the
-              free quota now lives in the AI Studio web app. aibridge captures your
-              browser cookies there (the auth cookie is httpOnly, pulled from the
-              browser jar), drives the site's own SSE chat endpoint, and splits the
-              inline thinking tags into proper reasoning deltas.
-            </p>
-          </div>
+        <li data-reveal>
+          <h3>Xiaomi MiMo, the AI Studio web session</h3>
+          <p>
+            Xiaomi retired the old anonymous free-ai API with its V2.5 models; the
+            free quota now lives in the AI Studio web app. aibridge captures your
+            browser cookies there (the auth cookie is httpOnly, pulled from the
+            browser jar), drives the site’s own SSE chat endpoint, and splits the
+            inline thinking tags into proper reasoning deltas.
+          </p>
         </li>
-        <li>
-          <span class="num" aria-hidden="true">zai</span>
-          <div>
-            <h3>chat.z.ai — the friendliest entry point</h3>
-            <p>
-              Guest mode serves <strong>glm-4.7</strong> with no account at all;
-              signing in unlocks the <strong>GLM-5.x</strong> family. Every request
-              is signed with a two-layer HMAC header, and the site's positional
-              stream rewrites are buffered before they reach your client.
-            </p>
-          </div>
+        <li data-reveal>
+          <h3>chat.z.ai, the friendliest entry point</h3>
+          <p>
+            Guest mode serves <strong>glm-4.7</strong> with no account at all;
+            signing in unlocks the <strong>GLM-5.x</strong> family. Every request
+            is signed with a two-layer HMAC header, and the site’s positional
+            stream rewrites are buffered before they reach your client.
+          </p>
         </li>
-        <li>
-          <span class="num" aria-hidden="true">qwen</span>
-          <div>
-            <h3>chat.qwen.ai — login with the account you have</h3>
-            <p>
-              A straight session capture: cookies and JWTs from your existing login.
-              The client tracks qwen's SPA version header so captures survive routine
-              site updates; when the page changes under you, a relogin re-syncs and
-              the session returns.
-            </p>
-          </div>
+        <li data-reveal>
+          <h3>chat.qwen.ai, login with the account you have</h3>
+          <p>
+            A straight session capture: cookies and JWTs from your existing login.
+            The client tracks qwen’s SPA version header so captures survive routine
+            site updates; when the page changes under you, a relogin re-syncs and
+            the session returns.
+          </p>
         </li>
-        <li>
-          <span class="num" aria-hidden="true">deepseek</span>
-          <div>
-            <h3>chat.deepseek.com — full web session, PoW and all</h3>
-            <p>
-              The deepest capture of the set, including the proof-of-work step solved
-              in a wasm worker off the critical path. Web-issued tokens here are
-              shorter-lived — roughly a day — so count on the login window inviting
-              you back a little more often.
-            </p>
-          </div>
+        <li data-reveal>
+          <h3>chat.deepseek.com, full web session, PoW and all</h3>
+          <p>
+            The deepest capture of the set, including the proof-of-work step solved
+            in a wasm worker off the critical path. Web-issued tokens here are
+            shorter-lived (roughly a day), so count on the login window inviting
+            you back a little more often.
+          </p>
         </li>
       </ol>
     </div>
@@ -111,19 +120,25 @@ const research = 'https://github.com/aibridge/aibridge/tree/main/research/provid
   <!-- beta -->
   <section class="section">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Beta</p>
-        <h2>One capture away from live</h2>
-        <div class="doc-prose">
-          <p>
-            <strong>Kimi</strong> is implemented and wire-tested against an audited
-            reference, in two flavors: the classic <code>refresh_token</code> flow on
-            kimi.moonshot.cn (full features — conversations, files, agents) and the
-            newer <code>kimi-auth</code> JWT on www.kimi.com (basic chat over Connect
-            RPC). It's marked beta until it survives live smoke tests with real
-            accounts.
-          </p>
+      <div class="section-head section-head-row" data-reveal>
+        <div>
+          <h2>One capture away from live</h2>
         </div>
+        <p class="lede">
+          Implemented and wire-tested, each waiting on a live session to graduate.
+        </p>
+      </div>
+      <div class="doc-prose" data-reveal>
+        <p>
+          <strong>Kimi</strong> is implemented and wire-tested against an audited
+          reference, in two flavors: the classic <code>refresh_token</code> flow on
+          kimi.moonshot.cn (full features: conversations, files, agents) and the
+          newer <code>kimi-auth</code> JWT on www.kimi.com (basic chat over Connect
+          RPC). It’s marked beta until it survives live smoke tests with real
+          accounts. Beside it sit <strong>ChatGPT, GitHub Copilot, Gemini and
+          Grok</strong>, implemented and wire-tested, each waiting on a live
+          session to graduate.
+        </p>
       </div>
     </div>
   </section>
@@ -131,25 +146,41 @@ const research = 'https://github.com/aibridge/aibridge/tree/main/research/provid
   <!-- roadmap -->
   <section class="section">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Roadmap</p>
-        <h2>Names in the jar, not connected</h2>
-        <div class="doc-prose">
-          <p>
-            Claude and Perplexity — both accept <em>sign in with Google</em>, and
-            both now have a fully decoded wire spec in research, but no adapter in
-            the CLI yet. Alongside them: LMArena, Meta, Tencent and Vibes, still
-            earlier in the queue. Each one starts as written research: capture
-            strategy, WAF behavior, session shape, expiry cadence. It lands in the
-            CLI only when it holds a live session, and not before. Nothing in this
-            list connects today.
-          </p>
+      <div class="section-head section-head-row" data-reveal>
+        <div>
+          <h2>Names in the jar, not connected</h2>
         </div>
+        <p class="lede">
+          Each one starts as written research and lands only when it holds a live
+          session, and not before.
+        </p>
       </div>
-      <p class="p-foot">
+      <div class="doc-prose" data-reveal>
+        <p>
+          Claude and Perplexity both accept <em>sign in with Google</em>, and both
+          now have a fully decoded wire spec in research, but no adapter in the CLI
+          yet. Alongside them: LMArena, Meta, Tencent and Vibes, still earlier in
+          the queue. Each one starts as written research: capture strategy, WAF
+          behavior, session shape, expiry cadence. Nothing in this list connects
+          today.
+        </p>
+      </div>
+      <div class="chip-river" data-reveal>
+        <ul class="strip-row jar-chips">
+          {
+            jar.map((name) => (
+              <li class="strip-chip is-someday">
+                <img src={logoSrc(name)} alt="" width="16" height="16" loading="lazy" />
+                <span>{name}</span>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+      <p class="p-foot" data-reveal>
         Follow along or open notes of your own in
-        <a href={research}>research/providers/</a> · general docs in
-        <a href={b('/docs')}>/docs</a> · source at <a href={REPO}>GitHub</a>.
+        <a href={research}>research/providers/</a>. General docs in
+        <a href={b('/docs')}>/docs</a>. Source at <a href={REPO}>GitHub</a>.
       </p>
     </div>
   </section>

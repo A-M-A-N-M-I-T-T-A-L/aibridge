@@ -64,7 +64,9 @@ tests/              vitest + msw/node; every adapter has wire-format tests
                     tests/tui.test.ts renders the real Ink app against a fake terminal
                     (offline — AIBRIDGE_HOME points at an empty temp dir)
 research/providers/ reverse-engineered wire specs — SOURCE OF TRUTH per provider
-website/            Astro marketing site (3 pages; amber/green theme, base path /aibridge/)
+website/            Astro marketing site — "Terminal" theme (near-black ground, green
+                    signal, Martian Mono), shadcn/Radix React islands under
+                    src/components/{ui,site,assistant}; base path /aibridge/
 ```
 
 ### Provider contract (src/core/types.ts)
@@ -233,10 +235,10 @@ research/providers/discovery.md and the two new specs.
    login via MSA). Registry id `copilotweb`, tests on the grok fake-socket pattern.
    First probe = their `GET /c/api/config` bootstrap to fingerprint our fetch vs
    Cloudflare.
-7. **Website assistant: a local-first upstream**. The assistant currently probes
-   127.0.0.1:8787 then falls back to the public keyless text.pollinations.ai. Now
-   that `--from-chrome` makes a local gateway one login away, document that pairing —
-   the ideal served-site flow is `aibridge serve` + assistant on the gateway.
+7. ~~**Website assistant: a local-first upstream**~~ DONE (2026-11-01): the
+   assistant probes 127.0.0.1:8787 and falls back to the public keyless
+   text.pollinations.ai, and the docs page now carries an "assistant" section
+   documenting the `aibridge serve` + assistant-on-the-gateway pairing.
 
 ## Git state
 

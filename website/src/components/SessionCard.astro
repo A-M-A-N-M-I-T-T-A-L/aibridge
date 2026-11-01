@@ -1,61 +1,60 @@
 ---
-// The signature element: a session log that types itself once on load (~2s),
-// then leaves a blinking amber cursor. With prefers-reduced-motion (or without
-// JS) the final state is already in the markup and stays static.
+// The session at size: one real run of the CLI, typed once when it enters the
+// view, then a caret that beats five times and holds. The lines are the
+// product's own output (src/cli.ts); with prefers-reduced-motion, or without
+// JS, the final state is already in the markup and stays static.
 ---
 
 <div class="session-card">
   <div class="sc-head">
-    <span class="sc-title">aibridge — session log</span>
-    <span class="sc-port">port 8787</span>
+    <span class="sc-title">~/.aibridge/sessions.json</span>
+    <span class="sc-port">127.0.0.1:8787</span>
   </div>
   <div class="sc-body" data-sc-body>
-    <div class="sc-line">$ aibridge login qwen</div>
-    <div class="sc-line is-dim">→ opening browser…</div>
-    <div class="sc-line">← session captured · jwt :: 60d valid · cookie jar x4<span
-        class="sc-cursor"
-        aria-hidden="true"></span></div>
+    <div class="sc-line"><span class="sign">$ </span>aibridge login qwen</div>
+    <div class="sc-line is-dim">Waiting for you to complete the login (auto-detects when done)…</div>
+    <div class="sc-line is-dim">Session captured. Validating…</div>
+    <div class="sc-line"><span class="sign">$ </span>aibridge status</div>
+    <div class="sc-line is-dim">✓ qwen session works.</div>
+    <div class="sc-line"><span class="sign">$ </span>aibridge serve --port 8787</div>
+    <div class="sc-line is-dim">aibridge gateway at http://127.0.0.1:8787</div>
+    <div class="sc-line is-dim">OPENAI_BASE_URL=http://127.0.0.1:8787/v1<span class="caret" aria-hidden="true"></span></div>
   </div>
-  <p class="sc-status" data-sc-status>◉&nbsp; session live — serving on 127.0.0.1:8787</p>
+  <p class="sc-status" data-sc-status>● session live, serving on 127.0.0.1:8787</p>
 </div>
-<p class="sc-caption">fig. 01 — capture and serve, as written to the session log.</p>
 
-<script>
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const body = document.querySelector('[data-sc-body]');
+<script is:inline>
+  (function () {
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var body = document.querySelector('[data-sc-body]');
+    if (!(body instanceof HTMLElement) || reduce) return;
 
-  if (body instanceof HTMLElement && !reduce) {
-    const status = document.querySelector('[data-sc-status]');
+    var status = document.querySelector('[data-sc-status]');
     if (status instanceof HTMLElement) status.style.visibility = 'hidden';
 
-    const lines = Array.from(body.querySelectorAll('.sc-line'));
-    const full = lines.map((l) => l.textContent ?? '');
+    var lines = Array.prototype.slice.call(body.querySelectorAll('.sc-line'));
+    var full = lines.map(function (l) { return l.textContent || ''; });
+    var caret = body.querySelector('.caret');
 
-    const cursor = document.createElement('span');
-    cursor.className = 'sc-cursor';
-    cursor.setAttribute('aria-hidden', 'true');
+    /* clear, then retype across every line in about 1.8s */
+    lines.forEach(function (l) { l.textContent = ''; });
 
-    // Clear, then retype across all three lines in ~2s total.
-    lines.forEach((l) => {
-      l.textContent = '';
-    });
+    var total = full.reduce(function (n, s) { return n + s.length; }, 1);
+    var charDelay = Math.max(8, Math.floor(1800 / Math.max(total, 1)));
+    var li = 0;
+    var ci = 0;
 
-    const total = full.reduce((n, s) => n + s.length, 0);
-    const charDelay = Math.max(8, Math.floor(1800 / Math.max(total, 1)));
-    let li = 0;
-    let ci = 0;
-
-    const tick = () => {
+    function tick() {
       if (li >= lines.length) {
-        const last = lines[lines.length - 1];
-        if (last) last.appendChild(cursor);
+        var last = lines[lines.length - 1];
+        if (last && caret) last.appendChild(caret);
         if (status instanceof HTMLElement) status.style.visibility = '';
         return;
       }
       ci += 1;
-      const line = lines[li];
+      var line = lines[li];
       line.textContent = full[li].slice(0, ci);
-      line.appendChild(cursor);
+      if (caret) line.appendChild(caret);
       if (ci >= full[li].length) {
         li += 1;
         ci = 0;
@@ -63,8 +62,8 @@
       } else {
         window.setTimeout(tick, charDelay);
       }
-    };
+    }
 
     window.setTimeout(tick, 350);
-  }
+  })();
 </script>

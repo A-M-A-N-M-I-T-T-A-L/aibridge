@@ -1,2 +1,8 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#171C28"/><text x="32" y="45" font-family="system-ui,'Segoe UI',sans-serif" font-size="32" font-weight="700" fill="#FFFFFF" text-anchor="middle">Z</text></svg>
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30" role="img" aria-label="Z.ai">
+  <rect x="1.49" y="1.49" width="27.02" height="27.02" rx="6.8" fill="#2D2D2D"/>
+  <g fill="#FFFFFF">
+    <path d="M15.47 7.1l-1.3 1.85c-.2.29-.54.47-.9.47h-7.1V7.09C6.16 7.1 15.47 7.1 15.47 7.1z"/>
+    <polygon points="24.3,7.1 13.14,22.91 5.7,22.91 16.86,7.1"/>
+    <path d="M14.53 22.91l1.31-1.86c.2-.29.54-.47.9-.47h7.09v2.33H14.53z"/>
+  </g>
+</svg>

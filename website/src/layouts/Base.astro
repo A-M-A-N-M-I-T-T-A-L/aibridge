@@ -1,9 +1,5 @@
 ---
-import '@fontsource-variable/bricolage-grotesque';
-import '@fontsource/spline-sans-mono/400.css';
-import '@fontsource/spline-sans-mono/500.css';
-import '@fontsource/ibm-plex-mono/400.css';
-import '@fontsource/ibm-plex-mono/500.css';
+import '../fonts/martian-mono.css';
 import '../styles/tailwind.css';
 import '../styles/global.css';
 import { b } from '../lib/base.js';
@@ -18,8 +14,8 @@ interface Props {
 }
 
 const {
-  title = 'aibridge — log in once, serve your chat accounts as an OpenAI API',
-  description = 'aibridge captures the session of the AI chat sites you already use — Qwen, Z.ai, DeepSeek — and serves them from a local, OpenAI-compatible gateway on 127.0.0.1:8787.',
+  title = 'aibridge, log in once and serve your chat accounts as an OpenAI API',
+  description = 'aibridge captures the session of the AI chat sites you already use (Qwen, Z.ai, DeepSeek) and serves them from a local, OpenAI-compatible gateway on 127.0.0.1:8787.',
   active = '' as Props['active'],
 } = Astro.props;
 
@@ -28,17 +24,41 @@ const providers = b('/providers');
 ---
 
 <!doctype html>
+<!-- DIRECTION CONTRACT, "Terminal"
+     THESIS: the page is a shell session, not a marketing page; the one picture
+     is printed in the product’s own glyphs.
+     OWN-WORLD: one near-black ground with a green cast, pale phosphor ink, one
+     bright phosphor signal, every glyph Martian Mono, square corners, hairline
+     rules, no shadow and no glow.
+     STORY: log in once, watch the capture, serve it as a local OpenAI API.
+     FIRST VIEWPORT: the head and the install well beside the glyph field.
+     FORM: the signal marks the live wire, focus, the current tab and a prompt
+     glyph; everything else is ink, a muted step, or a hairline.
+     FINISH: the glyph field resolves out of noise, the session types itself,
+     the caret beats five times and holds, all gated behind html.js and still
+     for prefers-reduced-motion. -->
 <html lang="en" class="dark">
   <head>
+    <!-- the document's own clip: no utility, island or component can reopen a
+         horizontal scroll, and sticky keeps working (clip, never hidden) -->
+    <style is:global>
+      html,
+      body {
+        overflow-x: clip;
+      }
+    </style>
     <meta charset="utf-8" />
+    <!-- .js gates every entrance animation; content is never hidden without JS -->
+    <script is:inline>document.documentElement.classList.add('js');</script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#101014" />
+    <meta name="theme-color" content="#0e1411" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23101014'/%3E%3Ctext x='32' y='44' font-family='Menlo,Consolas,monospace' font-size='28' font-weight='600' fill='%23f4c03e' text-anchor='middle'%3Eab%3C/text%3E%3C/svg%3E"
+      href={b('/logos/aibridge.svg')}
+      type="image/svg+xml"
     />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -50,14 +70,18 @@ const providers = b('/providers');
 
     <header class="topbar">
       <div class="wrap topbar-row">
-        <a class="wordmark" href={b('/')}>
-          aibridge<span class="cursor" aria-hidden="true"></span>
+        <a class="wordmark" href={b('/')} aria-label="aibridge, home">
+          <img class="wm-tile" src={b('/logos/aibridge.svg')} alt="" width="20" height="20" />
+          aibridge<span class="caret" aria-hidden="true"></span>
         </a>
         <nav class="topnav" aria-label="Site">
           <a href={providers} class:list={[active === 'providers' && 'is-active']}>Providers</a>
           <a href={`${docs}#quickstart`} class="nav-quick">Quickstart</a>
           <a href={docs} class:list={[active === 'docs' && 'is-active']}>Docs</a>
           <a href={REPO}>GitHub</a>
+          <a class="nav-cmd" href={`${docs}#quickstart`}>
+            <span class="sign" aria-hidden="true">$</span>npm i -g aibridge
+          </a>
         </nav>
       </div>
     </header>
@@ -70,7 +94,7 @@ const providers = b('/providers');
       <div class="wrap foot-grid">
         <div>
           <p class="foot-mark">aibridge</p>
-          <p>MIT license · Node ≥ 20 · sessions stay on your machine.</p>
+          <p>MIT license. Node ≥ 20. Sessions stay on your machine.</p>
           <p>Not affiliated with, or endorsed by, any provider listed here.</p>
         </div>
         <div>
@@ -84,15 +108,73 @@ const providers = b('/providers');
         <div class="foot-note">
           <p class="foot-label">Research first</p>
           <p>
-            Every provider ships from written field notes — capture behavior, WAF
-            quirks, session shape — before it ships as code. The live set is whatever
+            Every provider ships from written field notes, capture behavior and
+            WAF quirks before it ships as code. The live set is whatever
             <code>aibridge models</code> prints today.
           </p>
-          <p><a href={docs}>Read the docs →</a></p>
         </div>
       </div>
     </footer>
 
     <Assistant client:load />
+
+    <!-- scroll reveal: groups stagger their children via --rd; everything lands
+         instantly for reduced-motion or missing IntersectionObserver -->
+    <script is:inline>
+      (function () {
+        var els = Array.prototype.slice.call(document.querySelectorAll('[data-reveal]'));
+        if (!els.length) return;
+        var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var showAll = function () {
+          els.forEach(function (el) { el.classList.add('is-in'); });
+        };
+        if (reduce || !('IntersectionObserver' in window)) { showAll(); return; }
+        document.querySelectorAll('[data-reveal-group]').forEach(function (group) {
+          Array.prototype.slice.call(group.querySelectorAll('[data-reveal]')).forEach(function (el, i) {
+            el.style.setProperty('--rd', Math.min(i * 70, 350) + 'ms');
+          });
+        });
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-in');
+              io.unobserve(entry.target);
+            }
+          });
+        }, { rootMargin: '0px 0px -12% 0px', threshold: 0.08 });
+        els.forEach(function (el) { io.observe(el); });
+      })();
+    </script>
+
+    <!-- a loop that can pause: anything moving past five seconds holds still
+         until it is seen, stops on hover and focus, and carries the control -->
+    <script is:inline>
+      (function () {
+        if (!('IntersectionObserver' in window)) {
+          document.querySelectorAll('[data-loop]').forEach(function (el) { el.classList.add('is-running'); });
+          return;
+        }
+        document.querySelectorAll('[data-loop]').forEach(function (el) {
+          var btn = el.querySelector('[data-loop-toggle]');
+          var state = { seen: false, hover: false, focus: false, held: false };
+          var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          var sync = function () {
+            var run = state.seen && !state.hover && !state.focus && !state.held && !reduce;
+            el.classList.toggle('is-running', run);
+            if (btn) btn.setAttribute('aria-pressed', String(!run));
+          };
+          if (btn) {
+            btn.addEventListener('click', function () { state.held = !state.held; sync(); });
+          }
+          [['pointerenter', 'hover', true], ['pointerleave', 'hover', false], ['focusin', 'focus', true], ['focusout', 'focus', false]].forEach(function (pair) {
+            el.addEventListener(pair[0], function () { state[pair[1]] = pair[2]; sync(); });
+          });
+          new IntersectionObserver(function (entries) {
+            state.seen = entries[0].isIntersecting;
+            sync();
+          }, { rootMargin: '120px' }).observe(el);
+        });
+      })();
+    </script>
   </body>
 </html>

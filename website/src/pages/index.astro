@@ -1,219 +1,214 @@
 ---
 import Base from '../layouts/Base.astro';
 import SessionCard from '../components/SessionCard.astro';
-import FlightStrip from '../components/FlightStrip.astro';
-import LogoStrip from '../components/LogoStrip.astro';
-import ProviderTable from '../components/ProviderTable.astro';
-import CodeTabs from '../components/CodeTabs.astro';
-import CopyButton from '../components/CopyButton.astro';
+import FlightTicker from '../components/site/FlightTicker';
+import ProviderField from '../components/site/ProviderField';
+import ProviderTable from '../components/site/ProviderTable';
+import CodeTabs from '../components/site/CodeTabs';
+import CopyButton from '../components/site/CopyButton';
+import FaqAccordion, { type FaqItem } from '../components/site/FaqAccordion';
+import GlyphField from '../components/GlyphField.astro';
 import { b } from '../lib/base.js';
 
 const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
+
+const finePrint: FaqItem[] = [
+  {
+    question: 'Affiliated with them?',
+    html: `<p><strong>No.</strong> aibridge is an independent open-source tool, not affiliated with, endorsed by, or connected to Qwen, Z.ai, DeepSeek or any other provider it may support. It captures sessions you already hold and stays meant for personal use; what counts as fair use is defined by each provider’s terms of service, read them before automating anything.</p>`,
+  },
+  {
+    question: 'Where do sessions live?',
+    html: `<p>Locally, in <code>~/.aibridge</code>, your home directory, nothing cloud-side. Know what that means: <strong>captured cookies and tokens sit on disk</strong> in that folder, which makes it the most sensitive directory on your machine after your password manager. Don’t commit it, don’t share it, and run <code>aibridge logout &lt;provider&gt;</code> when a capture shouldn’t exist anymore.</p>`,
+  },
+  {
+    question: 'Why not a cloud relay?',
+    html: `<p>Because your traffic reaching the provider from your machine, with your session, is the whole point. No account to create, no relay to trust, no middleman server. The gateway binds to <code>127.0.0.1</code> and stays there.</p>`,
+  },
+  {
+    question: 'What can call it?',
+    html: `<p>Node.js ≥ 20 on macOS, Windows or Linux. Anything that can reach a URL: the openai SDK for Python or JS, curl, LangChain, agents, IDE plugins. Point a base URL at the gateway and pass any string as the key (<code>aibridge</code> is conventional).</p>`,
+  },
+];
 ---
 
 <Base>
-  <!-- hero -->
+  <!-- hero: the head and the action beside the glyph field -->
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow">OpenAI-compatible · captured locally · node ≥ 20</p>
-        <h1 id="hero-title">Log in once. Every chat you use becomes an OpenAI API.</h1>
+        <h1 id="hero-title">
+          Log in once.
+          <span class="hero-second">Every chat you use becomes an OpenAI API.</span>
+        </h1>
         <p class="lede">
-          aibridge opens the browser window you already trust, watches the session
-          your account issues, and serves Qwen, Z.ai GLM, DeepSeek, LongCat, MiMo and
-          Kimi from a local gateway. Point any OpenAI SDK at 127.0.0.1:8787 — the
-          calls come from your own accounts, on your machine.
+          aibridge opens the browser window you already trust, captures the session your
+          account issues, and serves Qwen, Z.ai GLM, DeepSeek, LongCat, MiMo and Kimi from a
+          local gateway on 127.0.0.1:8787.
         </p>
         <div class="install">
           <span class="sign" aria-hidden="true">$</span>
           <code id="install-cmd">npm i -g aibridge</code>
-          <CopyButton label="copy" text="npm i -g aibridge" />
+          <CopyButton client:load label="copy" text="npm i -g aibridge" />
         </div>
         <div class="hero-links">
-          <a href={b('/docs')}>read the docs →</a>
-          <a href={b('/providers')}>provider field notes →</a>
+          <a href={b('/docs')}>read the docs</a>
+          <a href={b('/providers')}>provider field notes</a>
         </div>
       </div>
-      <div>
-        <SessionCard />
+      <div class="session-figure">
+        <GlyphField />
       </div>
+    </div>
+
+    <!-- figures as a tool's output, under the hero's own fold -->
+    <div class="wrap">
+      <dl class="figures" data-reveal>
+        <div>
+          <dt class="stat-num">56</dt>
+          <dd class="stat-note">model ids, as <code>aibridge models</code> prints them</dd>
+        </div>
+        <div>
+          <dt class="stat-num">14</dt>
+          <dd class="stat-note">providers on the registry</dd>
+        </div>
+        <div>
+          <dt class="stat-num">5</dt>
+          <dd class="stat-note">of them live, as the table below marks</dd>
+        </div>
+        <div>
+          <dt class="stat-num">8</dt>
+          <dd class="stat-note">commands, no config file</dd>
+        </div>
+      </dl>
     </div>
   </section>
 
-  <FlightStrip />
-
-  <LogoStrip />
-
-  <!-- sequence -->
-  <section class="section">
+  <!-- the session at size -->
+  <section class="section" aria-labelledby="session-title">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Sequence</p>
-        <h2>Three steps. One browser window.</h2>
+      <div class="section-head section-head-row" data-reveal>
+        <div>
+          <h2 id="session-title">Three steps. One browser window.</h2>
+        </div>
         <p class="lede">
-          No daemon accounts, no cloud tokens — a login, a capture, a port.
+          No daemon accounts, no cloud tokens: a login, a capture, a port.
         </p>
       </div>
-      <ol class="steps">
-        <li>
-          <span class="num" aria-hidden="true">01</span>
-          <div>
-            <h3>Open the login window</h3>
-            <p>
-              <strong><code>aibridge login qwen</code></strong> launches a real
-              browser; you sign in like a person. <strong><code>zai</code></strong>
-              even serves a guest GLM session if you skip the account entirely.
-            </p>
-          </div>
-        </li>
-        <li>
-          <span class="num" aria-hidden="true">02</span>
-          <div>
-            <h3>Let the capture finish</h3>
-            <p>
-              When the chat UI loads, aibridge picks up the cookie jar and the JWT,
-              and writes the session to <code>~/.aibridge</code>. Live models are
-              whatever your account actually sees —
-              <strong><code>aibridge models</code></strong> prints the list.
-            </p>
-          </div>
-        </li>
-        <li>
-          <span class="num" aria-hidden="true">03</span>
-          <div>
-            <h3>Serve the port</h3>
-            <p>
-              <strong><code>aibridge serve --port 8787</code></strong> exposes
-              <code>POST /v1/chat/completions</code> and <code>GET /v1/models</code> —
-              OpenAI shapes end to end, SSE included, so nothing downstream changes a
-              line.
-            </p>
-          </div>
-        </li>
-      </ol>
+      <div class="split-session" data-reveal>
+        <SessionCard />
+        <div class="path" role="img" aria-label="The path of one call: the browser signs in, the provider serves, the gateway reshapes it, and your app speaks OpenAI.">
+<span class="node">+----------+</span>   <span class="node">+----------+</span>
+<span class="node">| browser  |</span><span class="wire-line">&gt;</span><span class="node">| provider |</span><span class="wire-line">&gt;</span>
+<span class="node">+----------+</span>   <span class="node">+----------+</span>
+      ^                          |
+      |   session captured        |
+      <span class="wire-line">+--------------------------+</span>
+      |                          |
+      <span class="wire-line">|</span>    <span class="node">+---------+</span>   <span class="node">+---------+</span>
+      <span class="wire-line">+---&gt;</span>  <span class="node">| gateway |</span><span class="wire-line">&gt;</span><span class="node">| your app |</span>
+           <span class="node">+---------+</span>   <span class="node">+---------+</span>
+                |
+                <span class="wire-line">v</span>
+           127.0.0.1:8787
+        </div>
+      </div>
+      <FlightTicker />
     </div>
   </section>
 
   <!-- providers -->
   <section class="section" aria-labelledby="providers-title">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Coverage</p>
-        <h2 id="providers-title">Providers on the wire</h2>
+      <div class="section-head section-head-row" data-reveal>
+        <div>
+          <h2 id="providers-title">Providers on the wire</h2>
+        </div>
         <p class="lede">
           Five providers connect today (two of them with no login at all) and Kimi is
           in beta; the rest are tracked upstream as field notes. Roadmap rows are
-          capturing research, not promises — they don't link anywhere on purpose.
+          capturing research, not promises, and don’t link anywhere on purpose.
         </p>
       </div>
-      <ProviderTable />
-      <p class="p-foot">
-        Per-provider capture docs live in the repo —
+      <div data-reveal>
+        <ProviderTable />
+      </div>
+      <div class="chip-river" data-reveal>
+        <ProviderField />
+      </div>
+      <p class="p-foot" data-reveal>
+        Per-provider capture docs live in the repo:
         <a href={research}>research/providers/*.md</a>.
       </p>
     </div>
   </section>
 
   <!-- interop -->
-  <section class="section">
+  <section class="section" aria-labelledby="interop-title">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Interoperability</p>
-        <h2>Use it from anything that speaks OpenAI</h2>
+      <div class="section-head section-head-row" data-reveal>
+        <div>
+          <h2 id="interop-title">Use it from anything that speaks OpenAI</h2>
+        </div>
         <p class="lede">
-          The gateway speaks exactly the shapes your tools already expect — streamed
+          The gateway speaks exactly the shapes your tools already expect, streamed
           or not, curl or SDK. The JSON on the wire is the plain OpenAI dialect.
         </p>
       </div>
-      <CodeTabs />
+      <div data-reveal>
+        <CodeTabs client:visible />
+      </div>
     </div>
   </section>
 
   <!-- expiry -->
-  <section class="section">
+  <section class="section" aria-labelledby="expiry-title">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Expiry</p>
-        <h2>Sessions die. The browser knows the way back.</h2>
-        <div class="doc-prose">
-          <p>
-            Chat sites rotate tokens on their own clock — DeepSeek's web session is
-            famously short-lived, others slip a <code>401</code> mid-conversation.
-            When a session expires, aibridge invalidates it, re-opens the provider's
-            login window, and picks the gateway back up from the same port. Your
-            tools keep calling localhost; the reauth is ours, not theirs.
-          </p>
-        </div>
+      <div class="section-head" data-reveal>
+        <h2 id="expiry-title">Sessions die. The browser knows the way back.</h2>
       </div>
-      <p class="reauth">
-        <span class="stage is-hot">401</span>
-        <span class="arw" aria-hidden="true">→</span>
-        <span class="stage">invalidate</span>
-        <span class="arw" aria-hidden="true">→</span>
-        <span class="stage">login window</span>
-        <span class="arw" aria-hidden="true">→</span>
-        <span class="stage">resume</span>
-      </p>
+      <div class="doc-prose" data-reveal>
+        <p>
+          Chat sites rotate tokens on their own clock. DeepSeek’s web session is
+          famously short-lived, others slip a <code>401</code> mid-conversation. When a
+          session expires, aibridge invalidates it, re-opens the provider’s login
+          window, and picks the gateway back up from the same port. Your tools keep
+          calling localhost; the reauth is ours, not theirs.
+        </p>
+      </div>
+      <div class="stages auto" data-reveal role="img" aria-label="Four stages: a 401, then invalidate, then the provider login window, then resume serving">
+        <span class="stage" style="--sd: 0ms">401</span>
+        <span class="sep" aria-hidden="true">&gt;</span>
+        <span class="stage" style="--sd: 1600ms">invalidate</span>
+        <span class="sep" aria-hidden="true">&gt;</span>
+        <span class="stage" style="--sd: 3200ms">login window</span>
+        <span class="sep" aria-hidden="true">&gt;</span>
+        <span class="stage" style="--sd: 4800ms">resume</span>
+      </div>
     </div>
   </section>
 
   <!-- fine print -->
-  <section class="section">
+  <section class="section" aria-labelledby="fine-title">
     <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Fine print</p>
-        <h2>Details worth reading</h2>
+      <div class="section-head" data-reveal>
+        <h2 id="fine-title">Details worth reading</h2>
       </div>
-      <div class="faq">
-        <details>
-          <summary>Is aibridge affiliated with any of these providers?</summary>
-          <div class="faq-body">
-            <p>
-              <strong>No.</strong> aibridge is an independent open-source tool,
-              not affiliated with, endorsed by, or connected to Qwen, Z.ai, DeepSeek
-              or any other provider it may support. It captures sessions you already
-              hold and stays meant for personal use; what counts as fair use is
-              defined by each provider's terms of service — read them before
-              automating anything.
-            </p>
-          </div>
-        </details>
-        <details>
-          <summary>Where do my sessions live?</summary>
-          <div class="faq-body">
-            <p>
-              Locally, in <code>~/.aibridge</code> — your home directory, nothing
-              cloud-side. Know what that means: <strong>captured cookies and tokens
-              sit on disk</strong> in that folder, which makes it the most sensitive
-              directory on your machine after your password manager. Don't commit it,
-              don't share it, and run <code>aibridge logout &lt;provider&gt;</code>
-              when a capture shouldn't exist anymore.
-            </p>
-          </div>
-        </details>
-        <details>
-          <summary>Why a local gateway instead of a cloud relay?</summary>
-          <div class="faq-body">
-            <p>
-              Because your traffic reaching the provider from your machine, with your
-              session, is the whole point. No account to create, no relay to trust,
-              no middleman server. The gateway binds to <code>127.0.0.1</code> and
-              stays there.
-            </p>
-          </div>
-        </details>
-        <details>
-          <summary>What does it run on, and what can call it?</summary>
-          <div class="faq-body">
-            <p>
-              Node.js ≥ 20 on macOS, Windows or Linux. Anything that can reach a URL:
-              the openai SDK for Python or JS, curl, LangChain, agents, IDE plugins —
-              point a base URL at the gateway and pass any string as the key
-              (<code>aibridge</code> is conventional).
-            </p>
-          </div>
-        </details>
+      <FaqAccordion client:visible items={finePrint} />
+    </div>
+  </section>
+
+  <!-- close: the hero's action again, in the form the job takes -->
+  <section class="section close" aria-label="Install aibridge">
+    <div class="wrap close-row" data-reveal>
+      <div class="install">
+        <span class="sign" aria-hidden="true">$</span>
+        <code>npm i -g aibridge</code>
+        <CopyButton client:load label="copy" text="npm i -g aibridge" />
       </div>
+      <p class="close-note">
+        Node ≥ 20. macOS, Windows, Linux. Sessions stay on your machine.
+      </p>
     </div>
   </section>
 </Base>

@@ -10,7 +10,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 import { AssistantText } from "./renderer";
 import {
   OFFLINE_NOTE,
@@ -39,8 +39,8 @@ interface Msg {
 
 const PANEL_CLASSES =
   "top-auto left-auto bottom-3 right-3 translate-x-0 translate-y-0 " +
-  "flex flex-col gap-0 p-0 rounded-lg border-hairline bg-panel outline-none " +
-  "shadow-none text-left " +
+  "flex flex-col gap-0 p-0 rounded-none border-rule bg-paper-2 outline-none " +
+  "text-left " +
   "w-[min(calc(100vw-24px),420px)] h-[min(82svh,600px)] " +
   "sm:bottom-6 sm:right-6 sm:min-h-[420px] sm:h-[min(80vh,600px)] " +
   "duration-150";
@@ -147,18 +147,18 @@ export default function Assistant() {
         acc += delta;
         patchLast({ content: acc });
       }
-      if (acc === "") patchLast({ content: "the upstream returned no text — try again" });
+      if (acc === "") patchLast({ content: "the upstream returned no text, try again" });
     } catch (err) {
       if (err instanceof StreamAborted) {
         patchLast({ content: acc, note: false });
       } else if (acc === "") {
-        /* nothing streamed at all — neither upstream helped, degrade honestly */
+        /* nothing streamed at all, neither upstream helped, degrade honestly */
         upstreamRef.current = { state: "none" };
         setUpstream({ state: "none" });
         patchLast({ content: OFFLINE_NOTE, note: true });
       } else {
         patchLast({
-          content: `${acc}\n— stream broke mid-answer (${String(err).slice(0, 140)}); what's above is partial.`,
+          content: `${acc}\nstream broke mid-answer (${String(err).slice(0, 140)}); what's above is partial.`,
         });
       }
     } finally {
@@ -203,17 +203,17 @@ export default function Assistant() {
 
   const status =
     upstream === null
-      ? { label: "scanning…", dot: "bg-dim animate-pulse", aria: "scanning for an upstream" }
+      ? { label: "scanning…", dot: "bg-dim", aria: "scanning for an upstream" }
       : upstream.state === "local"
         ? {
             label: `local gateway · ${upstream.model}`,
-            dot: "bg-[#7fd4b0]",
+            dot: "bg-signal",
             aria: "local aibridge gateway is answering",
           }
         : upstream.state === "fallback"
           ? {
               label: "public fallback",
-              dot: "bg-amber animate-pulse",
+              dot: "bg-ink-2",
               aria: "using the public fallback model",
             }
           : { label: "no model in reach", dot: "bg-dim", aria: "no upstream available" };
@@ -225,17 +225,26 @@ export default function Assistant() {
         setOpen(next);
       }}
     >
-      {/* floating action button */}
+      {/* the entry point: a square signal block, no glow */}
       <div data-abr-fab>
         <DialogTrigger asChild>
           <Button
             aria-label="Open the aibridge assistant"
             title="aibridge assistant"
             className={cn(
-              "fixed bottom-5 right-5 z-40 flex size-12 items-center justify-center rounded-lg border border-[#5b4c1c] bg-amber p-0 font-mono text-[15px] text-[#101014] hover:bg-amber/90 focus-visible:border-amber hover:text-[#101014]",
+              "fixed bottom-5 right-5 z-40 size-12 rounded-none border border-rule-2 bg-signal p-0 text-base text-signal-ink",
+              "transition-colors duration-150",
+              "hover:bg-signal hover:text-signal-ink",
+              "focus-visible:outline-signal focus-visible:outline-2 focus-visible:outline-offset-2",
             )}
           >
-            <span aria-hidden="true">◆</span>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-none border border-signal/30"
+            />
+            <span aria-hidden="true" className="relative">
+              ◆
+            </span>
           </Button>
         </DialogTrigger>
       </div>
@@ -247,18 +256,18 @@ export default function Assistant() {
         className={PANEL_CLASSES}
       >
         {/* header */}
-        <div className="flex items-center gap-2 border-b border-hairline px-4 py-3">
-          <DialogTitle className="font-mono text-[12px] font-medium tracking-[0.09em] uppercase text-ink">
+        <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
+          <DialogTitle className="font-mono text-sm font-medium text-ink">
             aibridge assistant
           </DialogTitle>
           <span
             aria-hidden="true"
-            className={cn("ml-1 inline-block size-2 rounded-full", status.dot)}
+            className={cn("ml-1 inline-block size-2 rounded-none", status.dot)}
           />
           <span aria-live="polite" className="sr-only">
             {status.aria}
           </span>
-          <span className="ml-auto min-w-0 truncate pl-3 font-mono text-[10.5px] tracking-[0.05em] uppercase text-dim">
+          <span className="ml-auto min-w-0 truncate pl-3 font-mono text-sm text-dim">
             {status.label}
           </span>
           <DialogClose asChild>
@@ -266,7 +275,7 @@ export default function Assistant() {
               variant="ghost"
               size="icon-sm"
               aria-label="Close assistant"
-              className="text-dim hover:text-ink focus-visible:text-ink"
+              className="text-dim hover:text-ink focus-visible:text-ink rounded-none"
             >
               <span aria-hidden="true" className="font-mono text-base leading-none">
                 ×
@@ -280,8 +289,8 @@ export default function Assistant() {
           <div role="log" aria-label="Assistant transcript">
             {messages.length === 0 ? (
               <div className="mt-2 mb-4 flex flex-col items-start gap-2">
-                <p className="mb-1 font-mono text-[11px] tracking-[0.09em] uppercase text-dim">
-                  ask me anything about aibridge —
+                <p className="mb-1 font-mono text-sm text-dim">
+                  ask me anything about aibridge.
                 </p>
                 {SUGGESTIONS.map((s) => (
                   <button
@@ -289,7 +298,7 @@ export default function Assistant() {
                     type="button"
                     onClick={() => send(s)}
                     disabled={busy}
-                    className="w-fit rounded-md border border-hairline px-3 py-1.5 text-left font-mono text-[12px] text-dim transition-colors hover:border-dim hover:text-ink disabled:opacity-50"
+                    className="w-fit rounded-none border border-rule px-3 py-1.5 text-left font-mono text-sm text-dim transition-colors hover:border-rule-2 hover:text-ink disabled:opacity-50"
                   >
                     {s}
                   </button>
@@ -301,7 +310,7 @@ export default function Assistant() {
                   m.role === "user" ? (
                     <div
                       key={m.id}
-                      className="max-w-[88%] self-end rounded-md border border-amber/25 bg-amber/10 px-3 py-2 text-[13px] leading-[1.6] text-ink"
+                      className="max-w-[88%] self-end rounded-none border border-rule bg-paper-3 px-3 py-2 text-sm leading-[1.6] text-ink"
                     >
                       {m.content}
                     </div>
@@ -309,7 +318,7 @@ export default function Assistant() {
                     <div
                       key={m.id}
                       className={cn(
-                        "max-w-[94%] self-start border-l-2 border-l-amber/50 py-1 pl-3 pr-1",
+                        "max-w-[94%] self-start border-l-2 border-l-signal py-1 pl-3 pr-1",
                         m.content === "" && busy && "text-dim",
                       )}
                     >
@@ -326,7 +335,7 @@ export default function Assistant() {
                           size="sm"
                           onClick={() => void onRetry()}
                           disabled={busy}
-                          className="mt-2 h-7 border-hairline bg-transparent px-2.5 font-mono text-[11px] tracking-[0.08em] uppercase text-amber hover:bg-transparent hover:text-ink focus-visible:text-amber"
+                          className="mt-2 h-8 rounded-none border-rule bg-transparent px-2.5 font-mono text-sm text-signal hover:bg-transparent hover:text-ink focus-visible:text-signal"
                         >
                           retry
                         </Button>
@@ -342,7 +351,7 @@ export default function Assistant() {
         {/* composer */}
         <form
           onSubmit={onSubmit}
-          className="flex items-center gap-2 border-t border-hairline px-3 py-3"
+          className="flex items-center gap-2 border-t border-rule px-3 py-3"
         >
           <Input
             ref={inputRef}
@@ -352,7 +361,7 @@ export default function Assistant() {
             aria-label="Message the aibridge assistant"
             autoComplete="off"
             spellCheck={false}
-            className="h-9 flex-1 border-hairline bg-transparent font-mono text-[13px] text-ink selection:bg-amber/20 md:text-[13px]"
+            className="h-10 flex-1 rounded-none border-rule bg-transparent font-mono text-sm text-ink selection:bg-signal/20"
           />
           {busy ? (
             <Button
@@ -360,7 +369,7 @@ export default function Assistant() {
               onClick={stop}
               size="icon"
               aria-label="Stop the assistant"
-              className="size-9 rounded-md border border-[#5b4c1c] bg-amber text-[#101014] hover:bg-amber/90 hover:text-[#101014]"
+              className="size-10 rounded-none border border-rule-2 bg-signal text-signal-ink hover:bg-signal hover:text-signal-ink"
             >
               <Square aria-hidden="true" className="size-3.5" />
             </Button>
@@ -370,7 +379,7 @@ export default function Assistant() {
               size="icon"
               aria-label="Send message"
               disabled={draft.trim() === ""}
-              className="size-9 rounded-md bg-amber text-[#101014] hover:bg-amber/90 hover:text-[#101014] disabled:border-hairline disabled:bg-panel disabled:text-dim focus-visible:border-amber"
+              className="size-10 rounded-none bg-signal text-signal-ink hover:bg-signal disabled:border-rule disabled:bg-paper-2 disabled:text-dim focus-visible:outline-signal focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               <ArrowUp aria-hidden="true" className="size-4" />
             </Button>

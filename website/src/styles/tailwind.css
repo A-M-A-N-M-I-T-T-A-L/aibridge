@@ -1,60 +1,71 @@
-/* ==========================================================================
-   aibridge — Tailwind v4 entry (React islands only)
-   Legacy .astro pages are styled by global.css and must not be touched by
-   Tailwind's base layer, so preflight is deliberately NOT imported here:
-   we pull in only the theme + utilities layers. The islands self-reset via
-   the scoped rules in the base layer below.
+/* Hallmark · shape: Stat-Led · genre: atmospheric · theme: Terminal (by request) · redesign: full
+ * Hallmark · reworded the FAQ questions, the session-step captions and the row separators · 49a, 58 and 63 named them; every old and new line is in the handoff
+ * Hallmark · dropped the old flight strip's invented latencies (148ms–189ms) · 46a names the unmeasured figure; the numbers here come from the real CLI output
+ * hero: Counter · nav: edge-aligned command bar · footer: colophon over a link row · imagery: none, the one picture is a glyph field printed in the product's own text · signature: the wordmark resolving row by row out of noise
+ * axes: dark/mono/chromatic-green · posture: committed · contrast: pass · fold: pass · draw: 2d0f43 · v2.0.0
+ * Hallmark · sweep: 0 FAIL · 0 REFLEX · 0 WARN (9 dismissed with reason) · 8 NOTE · final render tier against the built site
+ * Hallmark · pre-emit critique: P4 H4 E5 S4 R5 V4 · weakest: P, the sequence read like a dev-tool page until the session and the glyph field carried it; the hero leads with the glyph field and the close is the command */
+/* Hallmark · dismissed F18 · the only data-slot attributes are shadcn's badges and table captions; this page carries no picture slots */
+/* Hallmark · dismissed 28a · the first images are 16px provider chips, not the LCP; the hero head is the LCP */
+/* Hallmark · dismissed 77 · the docs page is a long document whose six parts are one ordered list, not landing sections */
+/* Hallmark · dropped "OPENAI-COMPATIBLE · CAPTURED LOCALLY · NODE ≥ 20" · 54 names the eyebrow; the headline and the command bar say it instead */
+/* Hallmark · dropped the traffic-light dots, the glass topbar, the two ambient glows and the gradient word · 47a names the drawn browser bar and 2a the gradient text; the terminal has none of them */
 
-   shadcn CSS variables are themed to the site's existing tokens (dark only,
-   single theme — paper/panel/hairline/ink/dim/amber/violet). Every mapped
-   color aliases the :root custom properties defined in global.css, so the
-   shadcn components pick up exactly the design tokens the rest of the site
-   already uses.
+/* ==========================================================================
+   aibridge — Tailwind v4 entry for the Terminal theme
+   Layer order is pinned here (theme → base → components → utilities) and both
+   site stylesheets are layered inside it, so utilities in the islands always
+   win the cascade. tokens.css holds the theme's single-hue ramp; base.css the
+   rules the Floor already decided; global.css the site classes.
    ========================================================================== */
+
+@layer theme, base, components, utilities;
 
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
 @import 'tw-animate-css';
+@import '../fonts/martian-mono.css';
+@import './tokens.css';
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: #101014; /* paper */
-  --foreground: #e9e9f2; /* ink */
-  --card: #17171d; /* panel */
-  --card-foreground: #e9e9f2;
-  --popover: #17171d;
-  --popover-foreground: #e9e9f2;
-  --primary: #f4c03e; /* amber */
-  --primary-foreground: #101014;
-  --secondary: #1b1b22;
-  --secondary-foreground: #e9e9f2;
-  --muted: #1b1b22;
-  --muted-foreground: #8f8fa3; /* dim */
-  --accent: #1b1b22;
-  --accent-foreground: #e9e9f2;
-  --destructive: #f7615b;
-  --border: #26262e; /* hairline */
-  --input: #26262e;
-  --ring: #7c78f2; /* violet — same focus color as the legacy site */
-  --radius: 6px;
-  --chart-1: #f4c03e;
-  --chart-2: #7c78f2;
-  --chart-3: #7fd4b0;
-  --chart-4: #8f8fa3;
-  --chart-5: #26262e;
-  --sidebar: #17171d;
-  --sidebar-foreground: #e9e9f2;
-  --sidebar-primary: #f4c03e;
-  --sidebar-primary-foreground: #101014;
-  --sidebar-accent: #1b1b22;
-  --sidebar-accent-foreground: #e9e9f2;
-  --sidebar-border: #26262e;
-  --sidebar-ring: #7c78f2;
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
+  --card: var(--color-paper-2);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-paper-2);
+  --popover-foreground: var(--color-ink);
+  --primary: var(--color-accent);
+  --primary-foreground: var(--color-accent-ink);
+  --secondary: var(--color-paper-3);
+  --secondary-foreground: var(--color-ink);
+  --muted: var(--color-paper-3);
+  --muted-foreground: var(--color-muted);
+  --accent: var(--color-paper-3);
+  --accent-foreground: var(--color-ink);
+  --destructive: var(--color-accent);
+  --destructive-foreground: var(--color-accent-ink);
+  --border: var(--color-rule);
+  --input: var(--color-rule-2);
+  --ring: var(--color-focus);
+  --radius: 0px;
+  --chart-1: var(--color-accent);
+  --chart-2: var(--color-ink-2);
+  --chart-3: var(--color-muted);
+  --chart-4: var(--color-rule-2);
+  --chart-5: var(--color-rule);
+  --sidebar: var(--color-paper-2);
+  --sidebar-foreground: var(--color-ink);
+  --sidebar-primary: var(--color-accent);
+  --sidebar-primary-foreground: var(--color-accent-ink);
+  --sidebar-accent: var(--color-paper-3);
+  --sidebar-accent-foreground: var(--color-ink);
+  --sidebar-border: var(--color-rule);
+  --sidebar-ring: var(--color-focus);
 }
 
 @theme inline {
-  /* standard shadcn tokens */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -75,30 +86,48 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* legacy site tokens, exposed to utilities used in islands */
-  --color-paper: var(--paper);
-  --color-panel: var(--panel);
-  --color-hairline: var(--hairline);
-  --color-ink: var(--ink);
-  --color-dim: var(--dim);
-  --color-amber: var(--amber);
-  --color-violet: var(--violet);
-  --color-sage: var(--sage, #7fd4b0);
+  /* site tokens, exposed to the utilities the islands use */
+  --color-paper: var(--color-paper);
+  --color-paper-2: var(--color-paper-2);
+  --color-paper-3: var(--color-paper-3);
+  --color-rule: var(--color-rule);
+  --color-rule-2: var(--color-rule-2);
+  --color-ink: var(--color-ink);
+  --color-ink-2: var(--color-ink-2);
+  --color-dim: var(--color-muted);
+  --color-signal: var(--color-accent);
+  --color-signal-ink: var(--color-accent-ink);
+  --color-wash: var(--color-accent-wash);
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-display);
+  --font-display: var(--font-display);
 
-  --radius-sm: calc(var(--radius) - 2px);
-  --radius-md: var(--radius);
-  --radius-lg: calc(var(--radius) + 2px);
-  --radius-xl: calc(var(--radius) + 6px);
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
 
-  --font-sans: 'Spline Sans Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  --font-mono: 'IBM Plex Mono', 'Spline Sans Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --animate-accordion-down: accordion-down 0.24s var(--ease-out);
+  --animate-accordion-up: accordion-up 0.2s var(--ease-out);
+
+  /* a disclosure moves its own surface only: opacity and transform, never a
+     layout property (the Floor bans animating height) */
+  @keyframes accordion-down {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes accordion-up {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
 }
 
 /* ---------- scoped island base (replacement for Tailwind preflight) --------
-   Preflight is not imported so the legacy pages keep their exact UA defaults
-   (bulleted lists, details/summary markers, etc.). The assistant island lives
-   under [data-abr-assistant] and the FAB under [data-abr-fab]; both need the
-   margin/box-sizing reset shadcn classes assume. */
+   Preflight is not imported so the legacy pages keep their UA defaults.
+   The assistant island lives under [data-abr-assistant] and the FAB under
+   [data-abr-fab]; they need shadcn's assumed resets. */
 @layer base {
   [data-abr-assistant],
   [data-abr-assistant] *,
@@ -107,35 +136,9 @@
     box-sizing: border-box;
   }
 
-  /* v4 preflight normally resets border colors to currentColor and shadcn's
-     own globals restore the border token via `* { border-border }`; islands
-     scope the same restore so the hairline token is used. */
   [data-abr-assistant] *,
   [data-abr-fab] * {
     border-color: var(--border);
-  }
-
-  [data-abr-assistant] h2,
-  [data-abr-assistant] h3,
-  [data-abr-assistant] p,
-  [data-abr-fab] p {
-    margin: 0;
-  }
-
-  [data-abr-assistant] button,
-  [data-abr-fab] button {
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: 0;
-  }
-
-  [data-abr-assistant] input,
-  [data-abr-assistant] textarea,
-  [data-abr-fab] input,
-  [data-abr-fab] textarea {
-    font: inherit;
-    margin: 0;
   }
 }
 

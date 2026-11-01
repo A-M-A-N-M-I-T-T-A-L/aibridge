@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 
 /**
- * Hand-rolled inline renderer for assistant replies — `code` ticks and
+ * Hand-rolled inline renderer for assistant replies: `code` ticks and
  * **bold** only; single newlines are preserved because the container is
  * whitespace-pre-wrap. No markdown dependency on purpose.
  */
@@ -19,7 +19,7 @@ function renderInline(text: string): ReactNode[] {
     if (m.index > last) nodes.push(text.slice(last, m.index));
     if (m[1] !== undefined) {
       nodes.push(
-        <code key={`c${key++}`} className="text-amber">
+        <code key={`c${key++}`} className="text-signal">
           {m[1].slice(1, -1)}
         </code>,
       );
@@ -41,14 +41,14 @@ export function AssistantText({ text, streaming }: { text: string; streaming?: b
   // keep the single newlines honest
   const lines = text.split("\n");
   return (
-    <div className="whitespace-pre-wrap break-words text-[13px] leading-[1.65] text-ink">
+    <div className="whitespace-pre-wrap break-words text-sm leading-[1.65] text-ink">
       {lines.map((line, i) => (
         <Fragment key={i}>
           {i > 0 ? "\n" : null}
           {renderInline(line)}
         </Fragment>
       ))}
-      {streaming ? <span className="cursor" aria-hidden="true" /> : null}
+      {streaming ? <span className="caret" aria-hidden="true" /> : null}
     </div>
   );
 }
