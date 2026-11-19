@@ -12,7 +12,24 @@
 
 export * from "./core/types.js";
 export * from "./core/errors.js";
-export * from "./core/registry.js";export {
+export * from "./core/registry.js";
+export * from "./core/architecture-types.js";
+export * from "./core/service-interfaces.js";
+export * from "./core/normalizer.js";
+export * from "./core/pipeline.js";
+export * from "./core/stream-translator.js";
+export * from "./observability/index.js";
+export * from "./config/index.js";
+export * from "./tools/index.js";
+export * from "./sessions/index.js";
+export * from "./media/index.js";
+export * from "./auth/index.js";
+export * from "./router/index.js";
+export * from "./orchestrator/index.js";
+export * from "./conformance/index.js";
+export * from "./control/events.js";
+export { createDaemon, type DaemonHandle, type DaemonOptions } from "./daemon/index.js";
+export {
   loadSession,
   saveSession,
   removeSession,

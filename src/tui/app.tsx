@@ -4,7 +4,7 @@ import { getProvider, providers } from "../core/registry.js";
 import { listSessions, loadSession, saveSession, sessionOverview } from "../core/session-store.js";
 import { interactiveLogin } from "../core/login.js";
 import { setCopilotPromptSink } from "../providers/copilot.js";
-import type { GatewayHandle } from "../gateway/server.js";
+import type { DaemonHandle } from "../daemon/index.js";
 import { brandFor, TUI } from "./theme.js";
 import { ChatScreen } from "./chat.js";
 import { LoginScreen } from "./login.js";
@@ -24,7 +24,7 @@ export function App(): ReactNode {
   const [sel, setSel] = useState(0);
   const [saved, setSaved] = useState<string[]>([]);
   const [probe, setProbe] = useState<Record<string, Probe>>({});
-  const [gateway, setGateway] = useState<GatewayHandle | null>(null);
+  const [gateway, setGateway] = useState<DaemonHandle | null>(null);
   const gatewayRef = { current: gateway };
   void gatewayRef;
 
@@ -127,6 +127,7 @@ export function App(): ReactNode {
       else if (input === "l") setView("login");
       else if (input === "s") setView("serve");
       else if (input === "r") void refresh();
+      else if (input === "R") void startLogin(IDS[sel] ?? IDS[0]!); // one-key re-auth
       else if (input === "q") exit();
     } else if (view === "login") {
       if (key.return && !loginRunning) void startLogin(IDS[sel] ?? IDS[0]!);
@@ -178,7 +179,7 @@ export function App(): ReactNode {
   );
 }
 
-function Header({ saved, gateway, view }: { saved: number; gateway: GatewayHandle | null; view: View }) {
+function Header({ saved, gateway, view }: { saved: number; gateway: DaemonHandle | null; view: View }) {
   return (
     <Box paddingX={1} justifyContent="space-between">
       <Box gap={1}>
@@ -193,7 +194,11 @@ function Header({ saved, gateway, view }: { saved: number; gateway: GatewayHandl
       </Box>
       <Box gap={1}>
         {gateway ? (
-          <Text color={TUI.ok}>{gateway.url}/v1</Text>
+          <>
+            <Text color={TUI.ok}>{gateway.url}/v1</Text>
+            <Text dimColor>·</Text>
+            <Text color={TUI.dim}>dashboard {gateway.url}/ui</Text>
+          </>
         ) : (
           <Text dimColor>{view === "serve" ? "" : "gateway off"}</Text>
         )}
@@ -260,7 +265,7 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
 function Footer({ view, selected }: { view: View; selected: string }): ReactNode {
   const pairs: [string, string][] =
     view === "dashboard"
-      ? [["↑↓", "select"], ["⏎", `chat with ${selected}`], ["l", "login"], ["s", "serve"], ["r", "re-probe"], ["q", "quit"]]
+      ? [["↑↓", "select"], ["⏎", `chat with ${selected}`], ["l", "login"], ["R", "re-auth"], ["s", "serve"], ["r", "re-probe"], ["q", "quit"]]
       : view === "login"
         ? [["↑↓", "provider"], ["⏎", "start login"], ["esc", "back"], ["q", "quit"]]
         : view === "serve"

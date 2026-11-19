@@ -1,0 +1,254 @@
+/**
+ * Core chat pipeline (ARCHITECTURE.md §5 and the appendix in §19).
+ *
+ * normalize → attachments → tools → sessions → orchestrator → router →
+ * adapter → stream parser → OpenAI deltas → record.
+ *
+ * Every stage is an injectable service so the TUI, gateway and tests can run
+ * the same code path with different backing stores.
+ */
+import { randomUUID } from "node:crypto";
+import type { ChatRequest, PreparedRequest, SessionHandle, ControlEvent, ProviderAdapter, TurnRecord } from "./architecture-types.js";
+import type { NormalizedDelta, PipelineServices, RouteTarget, CommitResult } from "./service-interfaces.js";
+import { eventsToDeltas } from "./provider-events.js";
+import { getProvider, resolveTarget, listModels } from "./registry.js";
+import { loadSession } from "./session-store.js";
+import { legacyToAdapter, authToCredential } from "../providers/adapter-bridge.js";
+import { mapToBridgeError, BridgeError } from "../observability/errors.js";
+import { metrics, metricKeys } from "../observability/metrics.js";
+
+/** Minimal router used when no rate-limit-aware router is injected. */
+export async function fallbackRoute(request: ChatRequest, signal?: AbortSignal): Promise<RouteTarget> {
+  const target = resolveTarget(request.model);
+  if (!target) {
+    throw new BridgeError("UNKNOWN_MODEL", `Unknown model '${request.model}'. Run "aibridge models".`);
+  }
+  const provider = target.provider;
+  const auth = (await loadSession(provider.id)) ?? (provider.captureNoBrowser ? await provider.captureNoBrowser() : null);
+  if (!auth) throw new BridgeError("AUTH_EXPIRED", `No session for '${provider.id}'.`, { providerId: provider.id });
+  return {
+    providerId: provider.id,
+    accountId: `${provider.id}:default`,
+    model: target.model,
+    adapter: legacyToAdapter(provider) as ProviderAdapter,
+    credential: authToCredential(auth),
+    capabilities: capabilitiesOf(provider.id),
+  };
+}
+
+function capabilitiesOf(id: string): ProviderAdapter["capabilities"] {
+  // Import lazily to keep the fallback self-contained.
+  return legacyToAdapter(getProvider(id)!).capabilities;
+}
+
+function emit(services: PipelineServices, event: ControlEvent): void {
+  services.eventBus?.(event);
+}
+
+/** Build the outbound text for a request that bypasses the tool emulator. */
+function simpleOutbound(request: ChatRequest): PreparedRequest {
+  const text = request.messages
+    .map((m) => `[${m.role}]\n${m.content}`)
+    .join("\n\n");
+  return {
+    ...request,
+    providerId: "",
+    providerModel: "",
+    toolIds: new Map(),
+    externalToolNames: new Set(),
+    messages: [{ role: "user", content: text }],
+  } as PreparedRequest;
+}
+
+export interface PipelineResult {
+  target: RouteTarget;
+  session?: SessionHandle;
+  finishReason: NormalizedDelta["finishReason"];
+}
+
+/**
+ * Run one chat request. Yields normalized deltas; the caller decides whether
+ * to serialize them as SSE or accumulate them into a completion object.
+ */
+export async function* handleChat(
+  request: ChatRequest,
+  services: PipelineServices = {},
+): AsyncGenerator<NormalizedDelta, PipelineResult> {
+  const started = Date.now();
+  const requestId = request.id || `chatcmpl-${randomUUID()}`;
+  let target: RouteTarget | undefined;
+  let session: SessionHandle | undefined;
+  let firstTokenAt: number | undefined;
+  let finishReason: NormalizedDelta["finishReason"] = "stop";
+  let assistantText = "";
+  let lastUsage: NormalizedDelta["usage"];
+
+  emit(services, { type: "request.started", at: Date.now(), requestId, data: { model: request.model } });
+  metrics.inc(metricKeys.requests());
+
+  try {
+    // Model alias / swarm routing is handled by the orchestrator or router.
+    if (services.orchestrator && /^(swarm|orchestrator)\//.test(request.model)) {
+      const run = services.orchestrator;
+      for await (const delta of run.run(request.model, request, services)) {
+        if (!firstTokenAt && (delta.content || delta.reasoning)) {
+          firstTokenAt = Date.now();
+          metrics.observe(metricKeys.firstToken(), firstTokenAt - started);
+        }
+        emit(services, { type: "request.chunk", at: Date.now(), requestId, data: { content: delta.content } });
+        yield delta;
+      }
+      return { target: {} as RouteTarget, finishReason: "stop" };
+    }
+
+    const media = services.attachments
+      ? await services.attachments.prepare(request)
+      : { request, uploads: [] };
+    target = services.router
+      ? await services.router.select(media.request, undefined)
+      : await fallbackRoute(media.request);
+
+    const prepared: PreparedRequest = services.tools
+      ? services.tools.prepare(media.request, { providerId: target.providerId, model: target.model })
+      : simpleOutbound(media.request);
+    prepared.providerId = target.providerId;
+    prepared.providerModel = target.model;
+    prepared.accountId = target.accountId;
+
+    if (services.sessions) {
+      session = await services.sessions.resolve(prepared, target.accountId, target.capabilities);
+    } else {
+      const conv = await target.adapter.createConversation(target.credential, {
+        model: target.model,
+        ...(request.reasoningOutput ? { thinking: true } : {}),
+      });
+      session = {
+        sessionId: `s_${randomUUID()}`,
+        providerId: target.providerId,
+        accountId: target.accountId,
+        conversationId: conv.id,
+        action: "NEW",
+        outbound: {
+          text: prepared.messages.map((m) => m.content).join("\n\n"),
+          messages: prepared.messages,
+        },
+        turns: [],
+      };
+    }
+
+    const outbound = session.outbound;
+    if (media.uploads.length) {
+      outbound.attachments = [...(outbound.attachments ?? []), ...media.uploads];
+    }
+    if (request.reasoningOutput) {
+      outbound.flags = { ...outbound.flags, think: true, ...(request.extras?.webSearch ? { search: true } : {}) };
+    }
+
+    const controller = new AbortController();
+    if (request.signal) {
+      if (request.signal.aborted) controller.abort();
+      else request.signal.addEventListener("abort", () => controller.abort(), { once: true });
+    }
+    const events = target.adapter.sendMessage(target.credential, {
+      id: session.conversationId,
+      providerId: target.providerId,
+      accountId: target.accountId,
+      model: target.model,
+    }, outbound, controller.signal);
+
+    const conversation = {
+      id: session.conversationId,
+      providerId: target.providerId,
+      accountId: target.accountId,
+      model: target.model,
+    };
+    const resend = (messages: import("./architecture-types.js").InternalMessage[]) =>
+      target!.adapter.sendMessage(target!.credential, conversation, { ...outbound, messages }, controller.signal);
+
+    const parsed = services.tools && prepared.profile
+      ? services.tools.parseStream(events, prepared.profile, prepared, resend)
+      : eventsToDeltas(events);
+
+    for await (const delta of parsed) {
+      if (delta.files?.length && services.attachments?.materialize) {
+        const local: NonNullable<NormalizedDelta["files"]> = [];
+        for (const ref of delta.files) {
+          try { local.push(await services.attachments.materialize(ref)); }
+          catch { local.push(ref); }
+        }
+        delta.files = local;
+      }
+      if (!firstTokenAt && (delta.content || delta.reasoning)) {
+        firstTokenAt = Date.now();
+        metrics.observe(metricKeys.firstToken(target.providerId), firstTokenAt - started);
+      }
+      if (delta.finishReason) finishReason = delta.finishReason;
+      if (delta.usage) lastUsage = delta.usage;
+      if (delta.content) {
+        assistantText += delta.content;
+        metrics.inc(metricKeys.tokensTotal, delta.content.length);
+      }
+      if (delta.toolCalls?.length) metrics.inc(metricKeys.toolCalls, delta.toolCalls.length);
+      emit(services, {
+        type: delta.toolCalls?.length ? "tool.call" : "request.chunk",
+        at: Date.now(),
+        requestId,
+        providerId: target.providerId,
+        accountId: target.accountId,
+        data: { ...(delta.content ? { content: delta.content } : {}), ...(delta.toolCalls ? { calls: delta.toolCalls } : {}) },
+      });
+      yield delta;
+    }
+
+    if (services.sessions && session) {
+      const activeSession = session;
+      const lastIdx = activeSession.turns.at(-1)?.idx ?? -1;
+      const newTurns: TurnRecord[] = (activeSession.outbound.messages ?? []).map((m, i) => ({
+        idx: lastIdx + i + 1,
+        role: m.role,
+        content: m.content,
+        cumulativeHash: "",
+      }));
+      newTurns.push({
+        idx: lastIdx + (activeSession.outbound.messages?.length ?? 0) + 1,
+        role: "assistant",
+        content: assistantText,
+        cumulativeHash: "",
+      });
+      await services.sessions.commit(session, { turns: newTurns, usage: lastUsage });
+    }
+    services.router?.onSuccess(target);
+    emit(services, {
+      type: "request.finished",
+      at: Date.now(),
+      requestId,
+      providerId: target.providerId,
+      accountId: target.accountId,
+      data: { finishReason, durationMs: Date.now() - started },
+    });
+    return { target, session, finishReason };
+  } catch (err) {
+    const error = mapToBridgeError(err, {
+      providerId: target?.providerId,
+      accountId: target?.accountId,
+      requestId,
+    });
+    metrics.inc(metricKeys.errors(error.code));
+    if (error.code === "AUTH_EXPIRED") metrics.inc(metricKeys.authFailures);
+    if (target) services.router?.onFailure(target, err);
+    services.onError?.(error, target);
+    emit(services, {
+      type: error.code === "AUTH_EXPIRED" ? "auth.expired" : "log",
+      at: Date.now(),
+      requestId,
+      providerId: target?.providerId,
+      data: { level: "error", code: error.code, message: error.message },
+    });
+    throw error;
+  }
+}
+
+/** List models for the control plane. */
+export function availableModels(): ReturnType<typeof listModels> {
+  return listModels();
+}

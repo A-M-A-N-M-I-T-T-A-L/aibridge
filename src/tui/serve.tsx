@@ -1,17 +1,17 @@
 import { useCallback, useState } from "react";
 import { Box, Text, useInput } from "ink";
-import { createGateway, type GatewayHandle } from "../gateway/server.js";
+import { createDaemon, type DaemonHandle } from "../daemon/index.js";
 import { TUI } from "./theme.js";
 import { Spinner } from "./spinner.js";
 
 interface Props {
   areaRows: number;
   onBack: () => void;
-  onGateway: (g: GatewayHandle | null) => void;
+  onGateway: (g: DaemonHandle | null) => void;
 }
 
 export function ServeScreen({ onBack, onGateway }: Props) {
-  const [gw, setGw] = useState<GatewayHandle | null>(null);
+  const [gw, setGw] = useState<DaemonHandle | null>(null);
   const [lines, setLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -33,17 +33,21 @@ export function ServeScreen({ onBack, onGateway }: Props) {
     }
     setBusy(true);
     try {
-      const g = createGateway({
+      const g = await createDaemon({
         port: 8787,
         host: "127.0.0.1",
-        autoReauth: true,
+        logLevel: "info",
         logRequests: true,
         onLog: (l) => setLines((prev) => [...prev.slice(-60), l]),
       });
       await g.start();
       setGw(g);
       onGateway(g);
-      setLines((prev) => [...prev.slice(-60), `${g.url}/v1 — OPENAI_BASE_URL ready`]);
+      setLines((prev) => [
+        ...prev.slice(-60),
+        `${g.url}/v1 — OPENAI_BASE_URL ready`,
+        `${g.url}/ui — web dashboard (token: ${g.context.sessionToken.slice(0, 8)}…)`,
+      ]);
     } catch (e) {
       setError((e as Error).message);
     }

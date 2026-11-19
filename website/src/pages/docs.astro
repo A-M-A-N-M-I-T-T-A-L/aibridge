@@ -15,13 +15,19 @@ aibridge serve --port 8787
 aibridge call zai/glm-4.7 -p "ping"`;
 
 /* prebuilt highlight spans, injected into the wire-shape window as HTML */
-const wireShape = `<span class="t-dim"># streamed chunk</span>
+const wireShape = `<span class="t-dim"># streamed chunk — content + reasoning</span>
 data: {"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
        "model":"zai/glm-4.7",
-       "choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":null}]}
+       "choices":[{"index":0,"delta":{"content":"pong","reasoning_content":"…"},"finish_reason":null}]}
 
-<span class="t-dim"># when no session is held for that provider</span>
-<span class="t-signal">401</span> {"error":{"message":"No session for 'zai'. Run: aibridge login zai",
+<span class="t-dim"># final chunk + usage + generated-file metadata</span>
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],
+       "usage":{"prompt_tokens":12,"completion_tokens":4},
+       "x_webbridge":{"files":[{"id":"bl_…","name":"chart.png"}]}}
+data: [DONE]
+
+<span class="t-dim"># typed error with a recovery action the UI turns into a button</span>
+<span class="t-signal">401</span> {"error":{"message":"Session expired. Re-authenticate.",
                    "type":"aibridge_login_required","code":"login_required"}}`;
 
 const cliRows = [
@@ -54,6 +60,35 @@ const cliRows = [
     name: 'aibridge doctor',
     html: `Checks your Node version, browser reachability, and per-provider capture health. Run this first when anything looks wrong.`,
   },
+  {
+    name: 'aibridge start [--no-ui]',
+    html: `Starts the full daemon: OpenAI API, control REST/WS API, and the bundled web dashboard. <code>--no-ui</code> runs headless.`,
+  },
+  {
+    name: 'aibridge open',
+    html: `Prints (and tries to open) the dashboard URL, <code>http://127.0.0.1:8787/ui</code>.`,
+  },
+];
+
+const archRows = [
+  { name: 'core / pipeline', html: `<code>normalize → attachments → tools → sessions → router → adapter → stream → record</code>. Every stage is injectable; the TUI, CLI and gateway share one path.` },
+  { name: 'tools', html: `Emulated function calling: a text protocol in the prompt, a streaming state machine out, JSON repair + schema validation, and hidden corrective turns.` },
+  { name: 'sessions', html: `Stateless OpenAI requests mapped onto stateful chats with cumulative prefix hashes. Continue, fork, replay-tail, edit, revert and compaction.` },
+  { name: 'media', html: `Images and files in (SHA-256 upload cache, vision fallback); generated files out (content-addressed blob store, <code>/files/:id</code>, <code>x_webbridge.files[]</code>).` },
+  { name: 'auth', html: `Encrypted credential vault, state machine (ACTIVE/REFRESHING/EXPIRED/CHALLENGED), silent refresh, cookie rotation, keepalive and one-click re-auth.` },
+  { name: 'router', html: `Per-account token buckets + concurrency semaphores, AIMD limit learning, circuit breakers, session affinity, jitter, failover and model aliases.` },
+  { name: 'orchestrator', html: `Opt-in <code>swarm/auto</code>: planner → DAG → parallel workers → synthesizer. L1 balancing is always on; L3 is experimental.` },
+];
+
+const controlRows = [
+  { name: 'GET /api/providers', html: `Adapter list with declared capabilities (vision, files, reasoning, context window).` },
+  { name: 'GET /api/accounts · POST · PATCH · DELETE', html: `Account pool health, auth state, one-key re-auth and enable/disable.` },
+  { name: 'GET /api/sessions · DELETE · export', html: `Inspect stateful sessions, export as JSON or Markdown, delete.` },
+  { name: 'GET /events (WebSocket)', html: `Live <code>request.started</code>, <code>request.chunk</code>, <code>tool.call</code>, <code>rate.limited</code>, <code>auth.expired</code> events with replay for late clients.` },
+  { name: 'GET /ui', html: `The bundled dashboard: Overview, Providers, Accounts, Sessions, Live Traffic, Runs, Files, Playground, Settings, Logs, Connect.` },
+  { name: 'GET/PUT /api/config · POST /api/keys', html: `Zod-validated config, hot reload, API key generation.` },
+  { name: 'GET /api/logs · /api/metrics', html: `Redacted structured logs with request IDs; counters, gauges, latency histograms (Prometheus text available).` },
+  { name: 'POST /capture', html: `Allowlisted, pairing-token-protected endpoint for a future browser extension.` },
 ];
 
 const gwRows = [
@@ -64,6 +99,10 @@ const gwRows = [
   {
     name: 'GET /v1/models',
     html: `Your captured providers’ models as an OpenAI <code>object: "list"</code>, ids shaped <code>provider/model</code>.`,
+  },
+  {
+    name: 'GET /health · GET /ui',
+    html: `Liveness probe and the bundled web dashboard. The daemon also exposes <code>/events</code> (WebSocket) and <code>/api/*</code> (control plane).`,
   },
 ];
 
@@ -107,6 +146,10 @@ const troubleshooting: FaqItem[] = [
         <a href="#quickstart">quickstart</a>
         <a href="#cli">cli</a>
         <a href="#gateway">gateway</a>
+        <a href="#architecture">architecture</a>
+        <a href="#tools">tools</a>
+        <a href="#control">control plane</a>
+        <a href="#configuration">configuration</a>
         <a href="#providers">providers</a>
         <a href="#troubleshooting">troubleshooting</a>
         <a href="#security">security</a>
@@ -204,6 +247,134 @@ qwen/qwen3-coder-plus
                 <span class="code-label"><span class="sign">$</span>POST /v1/chat/completions</span>
               </div>
               <pre><code><Fragment set:html={wireShape} /></code></pre>
+            </div>
+          </section>
+        </li>
+
+        <!-- architecture -->
+        <li class="doc-part">
+          <section class="section" id="architecture" aria-labelledby="arch-title">
+            <div class="section-head" data-reveal>
+              <h2 id="arch-title">The pipeline behind one request</h2>
+              <p class="lede">
+                Adapters are the only code that knows a website’s endpoints. Everything
+                else — tools, sessions, streaming, routing — is shared by every provider.
+              </p>
+            </div>
+            <div data-reveal>
+              <DocsTable
+                caption="Core services and what each one owns."
+                head={['service', 'responsibility']}
+                rows={archRows}
+              />
+            </div>
+            <div class="code mt-5" data-reveal>
+              <div class="code-head">
+                <span class="code-label"><span class="sign">$</span>pipeline</span>
+              </div>
+              <pre><code><span class="t-dim">// every stage is injectable and testable offline</span>
+normalize  → attachments  → tools  → sessions  → router
+          → adapter  → stream translator  → record
+<span class="t-signal">IN </span> OpenAI request          <span class="t-signal">OUT</span> OpenAI chunks / completion</code></pre>
+            </div>
+          </section>
+        </li>
+
+        <!-- tools -->
+        <li class="doc-part">
+          <section class="section" id="tools" aria-labelledby="tools-title">
+            <div class="section-head" data-reveal>
+              <h2 id="tools-title">Tool calling on a text-only chat</h2>
+              <p class="lede">
+                A web chat only exchanges text, so the bridge teaches the model a small protocol
+                and translates it back into <code>delta.tool_calls</code>. Malformed calls are repaired
+                or retried with a hidden corrective turn — the harness never sees the scar.
+              </p>
+            </div>
+            <div class="code" data-reveal>
+              <div class="code-head">
+                <span class="code-label"><span class="sign">$</span>wire protocol</span>
+              </div>
+              <pre><code><span class="t-dim"># what the model emits</span>
+&lt;tool_call&gt;
+&lbrace;"name":"read_file","arguments":&lbrace;"path":"/tmp/a"&rbrace;&rbrace;
+&lt;/tool_call&gt;
+
+<span class="t-dim"># what the harness receives</span>
+&lbrace;"choices":[&lbrace;"delta":&lbrace;"tool_calls":[&lbrace;"index":0,"id":"call_…",
+  "type":"function","function":&lbrace;"name":"read_file","arguments":"&lbrace;\\"path\\":\\"/tmp/a\\"&rbrace;"&rbrace;&rbrace;]&rbrace;&rbrace;],
+ "finish_reason":"tool_calls"}</code></pre>
+            </div>
+            <div class="doc-prose mt-5" data-reveal>
+              <p>
+                The parser holds back at most the length of the opening tag, streams arguments
+                incrementally, tolerates markdown fences, repairs trailing commas and coerces
+                obvious type mismatches against the tool’s JSON Schema. <code>tool_choice</code>
+                supports <code>none</code>, <code>auto</code>, <code>required</code> and named tools;
+                oversized tool sets fall back to one-line descriptions plus a built-in
+                <code>describe_tool</code> meta-tool the bridge resolves itself.
+              </p>
+            </div>
+          </section>
+        </li>
+
+        <!-- control plane -->
+        <li class="doc-part">
+          <section class="section" id="control" aria-labelledby="ctl-title">
+            <div class="section-head" data-reveal>
+              <h2 id="ctl-title">One control plane, two interfaces</h2>
+              <p class="lede">
+                The terminal dashboard and the web dashboard are thin clients of the same REST/WS
+                API. Features land once and appear in both. The web UI lives at
+                <code>http://127.0.0.1:8787/ui</code> after <code>aibridge serve</code>.
+              </p>
+            </div>
+            <div data-reveal>
+              <DocsTable
+                caption="Control API surface served by the daemon."
+                head={['endpoint', 'behavior']}
+                rows={controlRows}
+              />
+            </div>
+            <div class="callout mt-5" data-reveal>
+              <span class="ca-icon" aria-hidden="true">#</span>
+              <p>
+                <strong>Local by design.</strong> The daemon binds to <code>127.0.0.1</code>.
+                Control routes require a per-session token and reject non-loopback hosts;
+                <code>/v1</code> accepts an optional generated API key. Set
+                <code>server.apiKeys</code> in the config to require it.
+              </p>
+            </div>
+          </section>
+        </li>
+
+        <!-- config -->
+        <li class="doc-part">
+          <section class="section" id="configuration" aria-labelledby="cfg-title">
+            <div class="section-head" data-reveal>
+              <h2 id="cfg-title">Configuration, with defaults for everything</h2>
+            </div>
+            <div class="doc-prose" data-reveal>
+              <p>
+                <code>~/.aibridge/config.yaml</code> (or <code>WEBBRIDGE_HOME</code>) is validated
+                with Zod and hot-reloaded. A missing file is a fully valid default config. Both YAML
+                and JSON are accepted.
+              </p>
+            </div>
+            <div class="code mt-5" data-reveal>
+              <div class="code-head">
+                <span class="code-label"><span class="sign">$</span>~/.aibridge/config.yaml</span>
+              </div>
+              <pre><code><span class="t-dim"># every field has a default</span>
+server:   &lbrace; host: 127.0.0.1, port: 4141, apiKeys: [] &rbrace;
+session:  &lbrace; ttlMinutes: 120, maxPerAccount: 8, keepRemoteHistory: false &rbrace;
+tools:    &lbrace; defaultProfile: xml-json, maxRepairRetries: 2, streamArguments: true &rbrace;
+reasoning:&lbrace; output: reasoning_content &rbrace;   <span class="t-dim"># reasoning_content | inline | hidden</span>
+limits:   &lbrace; default: &lbrace; rpm: 20, concurrency: 2 &rbrace;, jitterMs: [150, 900] &rbrace;
+routing:  &lbrace; failover: &lbrace; enabled: false, groups: ["coder"] &rbrace; &rbrace;
+orchestrator: &lbrace; enabled: false, maxNodes: 8 &rbrace;
+auth:     &lbrace; captureMethod: managed-browser, keepalive: true &rbrace;
+privacy:  &lbrace; logPrompts: false, redact: ["authorization", "cookie", "set-cookie"] &rbrace;</code></pre>
             </div>
           </section>
         </li>
@@ -310,6 +481,10 @@ qwen/qwen3-coder-plus
       <a href="#quickstart">quickstart</a>
       <a href="#cli">cli</a>
       <a href="#gateway">gateway</a>
+      <a href="#architecture">architecture</a>
+      <a href="#tools">tools</a>
+      <a href="#control">control plane</a>
+      <a href="#configuration">configuration</a>
       <a href="#providers">providers</a>
       <a href="#troubleshooting">troubleshooting</a>
       <a href="#security">security</a>

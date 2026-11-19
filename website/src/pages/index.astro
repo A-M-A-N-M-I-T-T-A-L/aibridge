@@ -161,6 +161,42 @@ const finePrint: FaqItem[] = [
     </div>
   </section>
 
+  <!-- control plane -->
+  <section class="section" aria-labelledby="dashboard-title">
+    <div class="wrap">
+      <div class="section-head section-head-row" data-reveal>
+        <div>
+          <h2 id="dashboard-title">One daemon. A whole control plane.</h2>
+        </div>
+        <p class="lede">
+          <code>aibridge serve</code> now ships a web dashboard alongside the OpenAI API —
+          accounts, sessions, live traffic, a prompt playground and copyable harness
+          snippets, all offline at <code>127.0.0.1:8787/ui</code>.
+        </p>
+      </div>
+      <div class="grid g2" data-reveal>
+        <div class="callout">
+          <span class="ca-icon" aria-hidden="true">#</span>
+          <p>
+            <strong>Agent-ready, not just chat.</strong> Tool-call emulation, stateful
+            sessions with edit/revert, image and file handling, and rate-limit-aware
+            routing run behind the same endpoint. See the
+            <a href={b('/docs#architecture')}>architecture</a> and
+            <a href={b('/docs#control')}>control API</a>.
+          </p>
+        </div>
+        <div class="callout is-warn">
+          <span class="ca-icon" aria-hidden="true">#</span>
+          <p>
+            <strong>Local-first.</strong> The daemon binds to loopback, control routes
+            need a per-session token, and the dashboard has no CDN calls. Prompts go to
+            the provider sites you chose — never through a bridge service.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- expiry -->
   <section class="section" aria-labelledby="expiry-title">
     <div class="wrap">

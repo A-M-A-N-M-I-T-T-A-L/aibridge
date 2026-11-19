@@ -56,6 +56,58 @@ Running `aibridge` (or `aibridge tui`) opens a terminal dashboard:
 
 Everything also exists as classic commands (below) for scripts.
 
+## The daemon and the web dashboard
+
+`aibridge serve` now starts the **whole control plane**, not just the OpenAI
+endpoint:
+
+```
+http://127.0.0.1:8787/v1/chat/completions   OpenAI-compatible API
+http://127.0.0.1:8787/v1/models             model catalog
+http://127.0.0.1:8787/ui                    web dashboard (offline, self-contained)
+http://127.0.0.1:8787/events                WebSocket event stream
+http://127.0.0.1:8787/api/*                 control REST API
+```
+
+The dashboard has Overview, Providers, Accounts (add / re-auth), Sessions,
+Live Traffic, Orchestrator Runs, Files, Playground, Settings, Logs and a
+"Connect your tools" panel with copyable snippets. It is a single HTML file
+bundled into the package — no CDN, no build step, works offline. Try the
+Playground with `longcat/longcat-chat`; it needs no login.
+
+Both UIs are thin clients of the same control API. Control routes require a
+per-session token (printed at startup and embedded in `/ui`); the daemon binds
+to `127.0.0.1` and rejects non-loopback hosts. Set `server.apiKeys` in the
+config to require a bearer key on `/v1` (`POST /api/keys` generates one).
+
+## Architecture
+
+`ARCHITECTURE.md` describes the full `webbridge` design. This repo implements it
+as bounded modules under `src/` (rather than a pnpm monorepo, so the existing
+adapters and tests keep working):
+
+- **Provider-agnostic core** (`src/core/`): normalize → attachments → tools →
+  sessions → router → adapter → stream translator → record.
+- **Tool-call emulation** (`src/tools/`): a text protocol in the prompt, a
+  hold-back streaming parser, JSON repair + Ajv validation, tiered rendering
+  and hidden corrective turns — so a text-only web chat behaves like a
+  function-calling model.
+- **Sessions** (`src/sessions/`): stateless OpenAI requests mapped onto stateful
+  chats with cumulative prefix hashes; continue / fork / replay-tail, edit,
+  revert, and bridge-level compaction.
+- **Media** (`src/media/`): image/file inputs with a SHA-256 upload cache, and
+  generated files served locally with `x_webbridge.files[]` metadata.
+- **Reliability** (`src/auth/`, `src/router/`): encrypted credential vault,
+  auth state machine with silent refresh, and a limiter with AIMD tuning,
+  circuit breakers, affinity, jitter and failover / model aliases.
+- **Control plane** (`src/control/`, `src/daemon/`): REST + WebSocket, typed
+  errors with recovery actions, structured logs and metrics.
+- **Orchestrator** (`src/orchestrator/`, opt-in): `swarm/auto` planner → DAG →
+  parallel workers → synthesizer, and `swarm/hedge` L2 speculation.
+
+Configuration lives at `~/.aibridge/config.yaml` (or `WEBBRIDGE_HOME`), is
+Zod-validated, fully defaulted, and hot-reloaded. See `ARCHITECTURE.md` §15.
+
 ## Why
 
 - Most AI web chats are free; their APIs are not.
@@ -133,7 +185,9 @@ aibridge login [provider]     # capture a session (browser, --chrome, or anonymo
 aibridge list                 # providers + status
 aibridge status               # saved sessions + validity probes
 aibridge models [provider]    # model catalog
-aibridge serve [--port 8787] [--log-requests] [--auto-reauth]
+aibridge serve [--port 8787] [--log-requests] [--generate-key]
+aibridge start [--no-ui]      # daemon alias (4141 by default, headless flag)
+aibridge open                 # print / open the web dashboard URL
 aibridge call <target> -p "prompt"
 aibridge logout [provider]
 aibridge doctor               # environment checks

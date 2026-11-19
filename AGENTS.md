@@ -4,6 +4,9 @@
 > must be able to resume work from here without re-explaining the project.
 > Wire-format details live in `research/providers/*.md` — they are the source of
 > truth for every adapter; never guess a wire format.
+>
+> `ARCHITECTURE.md` is the design for the `webbridge` control plane; `TASK.md`
+> tracks its implementation phase-by-phase. Update `TASK.md` when work lands.
 
 ---
 
@@ -33,6 +36,9 @@ npm test               # vitest run — 146 tests / 17 files, all offline (msw +
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # TUI (primary UI): node dist/cli.js
+node dist/cli.js serve # daemon: OpenAI API + control REST/WS + dashboard at /ui
+node dist/cli.js start # daemon alias (--no-ui for headless)
+node dist/cli.js open  # print/open the dashboard URL
 npm run dev            # tsup --watch
 npx vitest             # watch mode
 ```
@@ -46,6 +52,9 @@ with `.js`.
 ```
 src/
   core/
+    architecture-types.ts  ProviderAdapter / ProviderCapabilities / ProviderEvent / Credential / ChatRequest
+    service-interfaces.ts  injectable service contracts (tools / sessions / router / attachments)
+    normalizer.ts, pipeline.ts, stream-translator.ts, provider-events.ts   §5 pipeline
     types.ts        ProviderDefinition / AuthData / ChatChunk / ChatOptions / BrowserPage
     registry.ts     provider registry (15 providers), resolveTarget("zai/glm-4.7")
     session-store.ts  sessions.json under ~/.aibridge (env: AIBRIDGE_HOME)
@@ -57,6 +66,17 @@ src/
   providers/        one file per provider — see status table below.
                     deepseek/pow.ts vendored wasm PoW solver (assets/deepseek-pow.wasm)
   gateway/          fastify server: POST /v1/chat/completions (stream + not), GET /v1/models
+  tools/            tool-call emulation: profiles, prompt renderer, streaming parser, repair + Ajv
+  sessions/         prefix hashing + stateful session manager (CONTINUE/FORK/NEW/REPLAY-TAIL, compaction)
+  media/            attachments + content-addressed blob store (x_webbridge.files[])
+  auth/             AES-256-GCM vault + auth state machine (refresh, keepalive, cookie rotation)
+  router/           token bucket + semaphore, AIMD, circuit breaker, affinity, failover, aliases
+  orchestrator/     opt-in swarm/auto (planner → DAG → workers → synthesizer) and swarm/hedge (L2)
+  observability/    typed BridgeError + recovery action, structured logger, metrics registry
+  config/           Zod config + dependency-free YAML subset + hot reload (config.yaml)
+  control/          REST + WS event bus + self-contained dashboard HTML served at /ui
+  daemon/           createDaemon(): wires pipeline + OpenAI endpoints + control plane
+  conformance/      scripted agent loop, fixture scrubber, capability matrix
   tui/              Ink TUI: app.tsx shell + chat.tsx (primary chat surface), login/serve/theme
   cli.ts            commander CLI — ALSO carries the header-size boot shim (gotchas §)
   index.ts          public API surface

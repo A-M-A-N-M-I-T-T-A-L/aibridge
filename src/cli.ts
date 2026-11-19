@@ -19,6 +19,7 @@ import { interactiveLogin } from "./core/login.js";
 import { parseCookieString } from "./core/cookies.js";
 import { readChromeCookies, relaunchCommand } from "./core/chrome-cookies.js";
 import { createGateway } from "./gateway/server.js";
+import { createDaemon } from "./daemon/index.js";
 import { AuthExpiredError, NotLoggedInError, UnknownProviderError, AibridgeError } from "./core/errors.js";
 import { setCopilotPromptSink } from "./providers/copilot.js";
 import { VERSION } from "./version.js";
@@ -263,33 +264,65 @@ program
 
 program
   .command("serve")
-  .description("run OpenAI-compatible gateway (POST /v1/chat/completions)")
+  .description("run the daemon: OpenAI API + control plane + web dashboard")
   .option("-p, --port <n>", "port", "8787")
   .option("-H, --host <addr>", "host", "127.0.0.1")
   .option("--auto-reauth", "reopen the browser automatically when a session expires")
   .option("--log-requests", "log one metadata line per request (no message content)")
+  .option("--generate-key", "generate an API key on first run and require it on /v1")
+  .action(async (opts) => startDaemon(opts));
+
+program
+  .command("start")
+  .description("start the daemon (alias of serve, with --no-ui for headless)")
+  .option("-p, --port <n>", "port", "4141")
+  .option("-H, --host <addr>", "host", "127.0.0.1")
+  .option("--no-ui", "headless mode (API only, no dashboard)")
+  .option("--generate-key", "generate an API key on first run")
+  .action(async (opts) => startDaemon({ ...opts, port: opts.noUi ? opts.port : "8787" }));
+
+program
+  .command("open")
+  .description("print / open the web dashboard URL")
+  .option("-p, --port <n>", "port", "8787")
   .action(async (opts) => {
-    const gw = createGateway({
-      port: parseInt(opts.port, 10),
-      host: opts.host,
-      autoReauth: Boolean(opts.autoReauth),
-      logRequests: Boolean(opts.logRequests),
-      onLog: (line) => p.log.info(line),
-    });
-    const s = p.spinner();
-    s.start("starting gateway…");
-    await gw.start();
-    s.stop(`aibridge gateway at ${gw.url}  (OPENAI_BASE_URL=${gw.url}/v1)`);
-    p.log.info(`examples:
-  curl ${gw.url}/v1/chat/completions -H 'content-type: application/json' \\
-       -d '{"model":"zai/glm-4.7","stream":true,"messages":[{"role":"user","content":"hi"}]}'
-  OPENAI_BASE_URL=${gw.url}/v1 python -c "..."`);
-    process.on("SIGINT", async () => {
-      p.log.info("shutting down…");
-      await gw.close().catch(() => {});
-      process.exit(0);
-    });
+    const url = `http://127.0.0.1:${opts.port}/ui`;
+    p.log.info(`web dashboard: ${url}`);
+    p.log.info("Start it with `aibridge serve` if it isn't running.");
+    try {
+      const { spawn } = await import("node:child_process");
+      const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+      const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+      spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+    } catch { /* printing the URL is enough */ }
   });
+
+async function startDaemon(opts: { port: string; host?: string; logRequests?: boolean; generateKey?: boolean }) {
+  const daemon = await createDaemon({
+    port: parseInt(opts.port, 10),
+    host: opts.host ?? "127.0.0.1",
+    logLevel: "info",
+    logRequests: Boolean(opts.logRequests),
+    generateKey: Boolean(opts.generateKey),
+    onLog: (line) => p.log.info(line),
+  });
+  const s = p.spinner();
+  s.start("starting webbridge daemon…");
+  await daemon.start();
+  s.stop(`webbridge at ${daemon.url}  (OPENAI_BASE_URL=${daemon.url}/v1)`);
+  p.log.info(`dashboard: ${daemon.url}/ui   control token: ${daemon.context.sessionToken.slice(0, 12)}…`);
+  p.log.info(`examples:
+  curl ${daemon.url}/v1/chat/completions -H 'content-type: application/json' \\
+       -d '{"model":"longcat/longcat-chat","stream":true,"messages":[{"role":"user","content":"hi"}]}'
+  OPENAI_BASE_URL=${daemon.url}/v1 python -c "..."`);
+  const shutdown = async () => {
+    p.log.info("shutting down…");
+    await daemon.close().catch(() => {});
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
 
 program
   .command("call")
