@@ -1,0 +1,343 @@
+# Testing `aibridge` / `webbridge`
+
+A visual, copy-pasteable guide to testing all three surfaces of this project:
+
+1. **Terminal** — the automated suite, the Ink TUI, and the CLI/gateway.
+2. **Web dashboard** — the control plane served by the daemon at `/ui`.
+3. **Marketing/docs website** — the Astro site, including its in-page assistant.
+
+> All commands below run from the repo root (`D:\projects\websession_as_api`)
+> in PowerShell unless stated otherwise. Node ≥ 20.10 is required.
+
+---
+
+## 0. One-time setup
+
+```powershell
+npm install
+npx tsc --noEmit        # typecheck — must be silent
+npm test                # offline suite
+npm run build           # tsup → dist/ + smoke import
+```
+
+The **fastest full check** before touching anything else:
+
+```powershell
+npx tsc --noEmit; npm test; npm run build
+```
+
+Expected: `tsc` prints nothing, `npm test` reports **211 passed / 28 files**,
+`npm run build` ends with `index ok: …`.
+
+**Tip — keep test state isolated.** Everything (sessions, config, vault, blobs,
+stateful sessions) lives under one home directory. Point it at a scratch folder
+so you never touch your real browser sessions:
+
+```powershell
+$env:AIBRIDGE_HOME = 'C:\Users\HP\AppData\Local\Temp\aibridge-test-home'
+New-Item -ItemType Directory -Force -Path $env:AIBRIDGE_HOME | Out-Null
+```
+
+Set that once per terminal session before running any CLI/daemon command.
+
+---
+
+## 1. Terminal testing
+
+### 1.1 The automated suite
+
+```powershell
+npm test                         # everything (vitest, offline, msw + fake terminal)
+npx vitest tests/longcat.test.ts # one provider's wire-format tests
+npx vitest --watch               # watch mode while developing
+npx tsc --noEmit                 # strict typecheck
+```
+
+Tests are grouped by subsystem: `tests/tools.test.ts` (tool-call emulation),
+`tests/sessions.test.ts` (prefix hashing / fork / compaction),
+`tests/router.test.ts` (limiter / circuit breaker), `tests/control.test.ts`
+(real daemon via Fastify `inject`), `tests/orchestrator.test.ts`,
+`tests/conformance.test.ts` (agent loop + chaos), and one `tests/<provider>.test.ts`
+per adapter.
+
+### 1.2 The Ink TUI
+
+```powershell
+npm run build      # the TUI runs from dist/
+npm run cli        # or: node dist/cli.js tui
+```
+
+![The Ink TUI dashboard](docs/images/tui-dashboard.png)
+
+What to check:
+
+| Key | Action | Expected |
+|---|---|---|
+| `↑` / `↓` | move selection | highlight changes between providers |
+| `⏎` | enter chat with selected provider | streaming chat view opens |
+| `l` | login view | browser-capture feed appears |
+| `R` | one-key re-auth | starts re-capture for the selected provider |
+| `s` | serve view | daemon starts; URL + dashboard URL printed |
+| `r` | re-probe all sessions | statuses refresh (`✓ ready`, `✗ expired`, …) |
+| `q` / `Ctrl+C` | quit | process exits cleanly |
+
+In **chat**, type `/model <id>` to switch models, `/clear` to reset, `/back`
+to return to the dashboard. Press `Enter` to send, `Ctrl+C` to abort a stream.
+
+### 1.3 CLI smoke test (anonymous longcat — no login needed)
+
+```powershell
+$env:AIBRIDGE_HOME = 'C:\Users\HP\AppData\Local\Temp\aibridge-test-home'
+node dist/cli.js login longcat
+node dist/cli.js models longcat
+node dist/cli.js status
+node dist/cli.js call longcat -p "Say hi in one short sentence"
+```
+
+`login longcat` must print `✓ longcat: session captured (no login required)`.
+`models` prints `longcat/longcat-chat` and `longcat/longcat-thinking`.
+
+> LongCat is IP-rate-limited. If `call` prints
+> `IP-level rate limit … 操作太快啦`, that is the provider, not the bridge —
+> wait 1–5 minutes and retry. See §5.
+
+### 1.4 Gateway with curl
+
+Start the daemon on the default port (8787):
+
+```powershell
+node dist/cli.js serve --port 8787 --log-requests
+```
+
+Then, in a second terminal:
+
+```powershell
+# model catalog
+curl http://127.0.0.1:8787/v1/models
+
+# non-streaming completion
+curl http://127.0.0.1:8787/v1/chat/completions `
+  -H 'content-type: application/json' `
+  -d '{"model":"longcat/longcat-chat","stream":false,"messages":[{"role":"user","content":"hi"}]}'
+
+# streaming completion
+curl http://127.0.0.1:8787/v1/chat/completions -N `
+  -H 'content-type: application/json' `
+  -d '{"model":"longcat/longcat-chat","stream":true,"messages":[{"role":"user","content":"hi"}],"stream_options":{"include_usage":true}}'
+```
+
+Expected wire shape (streaming):
+
+```
+data: {"id":"chatcmpl-…","object":"chat.completion.chunk",…,"delta":{"role":"assistant"}}
+
+data: {…,"delta":{"content":"Hel"}}
+data: {…,"delta":{"content":"lo"}}
+data: {…,"delta":{},"finish_reason":"stop"}
+data: {…,"usage":{"prompt_tokens":…},"x_webbridge":{"usage_estimated":…}}
+data: [DONE]
+```
+
+With tools in the request, deltas carry `delta.tool_calls` and the final
+`finish_reason` is `tool_calls`. Reasoning streams in `delta.reasoning_content`
+(or inside `<think>` tags if `reasoning.output: inline`).
+
+---
+
+## 2. Web dashboard testing
+
+The dashboard is bundled into the daemon — no separate dev server, no CDN.
+
+```powershell
+node dist/cli.js serve --port 8787
+```
+
+Watch the startup lines — they print the control token:
+
+```
+dashboard: http://127.0.0.1:8787/ui   control token: 13baec16-f96…
+```
+
+Open **http://127.0.0.1:8787/ui**.
+
+![Dashboard overview](docs/images/dashboard-overview.png)
+
+### 2.1 Walkthrough checklist
+
+| Tab | What to verify |
+|---|---|
+| **overview** | daemon `● online`; account / session / request counters; live event stream fills with `request.started`, `request.finished`, `log` events over WebSocket |
+| **providers** | all 14 adapters, declared capabilities (reasoning mode, vision), ready/beta status |
+
+![Dashboard providers](docs/images/dashboard-providers.png)
+
+| Tab | What to verify |
+|---|---|
+| **accounts** | saved sessions listed; "Add account (manual capture)" adds one; re-auth / delete buttons work |
+| **sessions** | stateful sessions appear after a chat; export JSON/Markdown opens a new tab; delete removes them |
+| **live traffic** | request/reasoning/tool-call events stream in while a chat runs |
+| **orchestrator runs** | after `swarm/auto`, a DAG with plan → workers → synthesize appears |
+| **files** | generated files show with a local `/files/:id` link |
+| **playground** | send a prompt, watch tokens arrive live |
+| **settings** | config JSON renders; "Generate API key" returns a `wb-local-…` key |
+| **logs** | redacted structured records with request IDs |
+| **connect your tools** | base URL + API key + curl / opencode snippets are copyable |
+
+### 2.2 Playground test (the main end-to-end check)
+
+![Dashboard playground](docs/images/dashboard-playground.png)
+
+1. Model: `longcat/longcat-chat` (default).
+2. Prompt: `Say hello in one sentence.`
+3. Leave **stream** checked; optionally check **thinking** to exercise the
+   `reasoning_content` channel.
+4. Click **Send**. Tokens should appear in the `response` panel; reasoning appears
+   in amber, tool calls in blue; the event stream on Overview ticks.
+
+If the upstream is rate-limited, the panel now shows the typed error instead
+of staying blank:
+
+```
+[error] [longcat] IP-level rate limit: "操作太快啦…". Back off >60 s …
+```
+
+### 2.3 Control API directly
+
+Every control route needs the `x-webbridge-token` header:
+
+```powershell
+$token = '<token printed at startup>'
+$h = @{ 'x-webbridge-token' = $token }
+Invoke-RestMethod http://127.0.0.1:8787/api/providers -Headers $h
+Invoke-RestMethod http://127.0.0.1:8787/api/sessions  -Headers $h
+Invoke-RestMethod http://127.0.0.1:8787/api/metrics   -Headers $h
+Invoke-RestMethod 'http://127.0.0.1:8787/api/metrics?format=prom' -Headers $h
+```
+
+`GET /api/providers` without the token must return **401**. The `/files/:id`
+route is deliberately public-but-unguessable and localhost-only.
+
+---
+
+## 3. Marketing / docs website testing
+
+```powershell
+cd website
+npm install
+npm run check     # astro check (types)
+npm run build     # static build → website/dist
+npm run preview -- --port 4321
+```
+
+Because it is a GitHub Pages project site, pages live under the base path:
+
+| Page | URL |
+|---|---|
+| Home | http://localhost:4321/aibridge/ |
+| Docs | http://localhost:4321/aibridge/docs |
+| Providers | http://localhost:4321/aibridge/providers |
+
+For interactive development use `npm run dev` and the same `/aibridge/` paths.
+
+![Marketing home page](docs/images/site-home.png)
+
+![Docs page](docs/images/site-docs.png)
+
+The docs page now includes dedicated **architecture**, **tools**, **control
+plane** and **configuration** sections:
+
+![Docs architecture section](docs/images/site-docs-architecture.png)
+
+![Providers page](docs/images/site-providers.png)
+
+### 3.1 The in-page assistant
+
+There is a green `◆` button in the bottom-right corner of every page. Click it:
+
+![Assistant panel](docs/images/site-assistant.png)
+
+It probes `http://127.0.0.1:8787/v1/models` first. Two cases to test:
+
+- **Local gateway running on 8787** → header shows `local gateway · <model>`
+  and answers come from your captured sessions.
+- **No gateway** → header shows `public fallback` (keyless Pollinations), so the
+  page stays useful offline. It never sends page content anywhere.
+
+Suggested prompts: *"How do I log in to Qwen?"*, *"Which providers work without
+login?"*, *"Show me a curl example"*.
+
+> The assistant only probes port **8787**. If your daemon is on another port,
+> it will fall back even though the daemon is up.
+
+---
+
+## 4. End-to-end acceptance checklist
+
+| # | Check | Pass criterion |
+|---|---|---|
+| 1 | `npx tsc --noEmit` | no output |
+| 2 | `npm test` | 211 passed / 28 files |
+| 3 | `npm run build` | `index ok: …` |
+| 4 | TUI opens | provider list renders; keys work |
+| 5 | `login longcat` | session captured without a browser |
+| 6 | `GET /v1/models` | includes `longcat/longcat-chat` |
+| 7 | Non-streaming completion | one `chat.completion` JSON with `choices[0].message.content` |
+| 8 | Streaming completion | role chunk → content chunks → finish → usage → `[DONE]` |
+| 9 | Tool-call request | `delta.tool_calls` + `finish_reason: "tool_calls"` |
+| 10 | Dashboard `/ui` | loads with zero console errors; all tabs populated |
+| 11 | Control API without token | 401 |
+| 12 | Website build + preview | 3 pages built; `/aibridge/` base path works |
+| 13 | Assistant panel | opens and reports local gateway or public fallback |
+
+---
+
+## 5. Known gotchas while testing
+
+- **LongCat rate limits are aggressive.** A live call may return HTTP 200 with
+  `{"code":429}`; the bridge converts it to a typed `RATE_LIMITED` error with a
+  `wait` recovery action. Back off 1–5 minutes; never run parallel longcat calls.
+- **Google-family sessions rotate (~40 min).** Re-export the Cookie header
+  (`F12 → Network → first request → Cookie:`) and run
+  `aibridge login gemini --cookie "…"`.
+- **Chrome cookie DB is locked while Chrome runs.** Use
+  `--from-chrome` (CDP) with Chrome started using `--remote-debugging-port=9222`.
+- **Node header overflow on Google pages.** The CLI/TUI boot shim re-execs with
+  `--max-http-header-size=65536`; library consumers must set that flag themselves.
+- **PowerShell gotchas.** No `head`/`tail` — use `Select-Object`. Quote cookie
+  values with single quotes (`$` interpolates in double quotes). Write complex
+  `node -e` scripts to a `.cjs` file instead of fighting the shell.
+- **Ink whitespace.** A bare space between JSX elements on one line blanks the
+  TUI; `tests/tui.test.ts` guards against this regression.
+
+---
+
+## 6. Command quick reference
+
+```powershell
+# verify
+npx tsc --noEmit
+npm test
+npm run build
+
+# terminal
+npm run cli
+node dist/cli.js login longcat
+node dist/cli.js models
+node dist/cli.js call longcat -p "hi"
+node dist/cli.js serve --port 8787 --log-requests
+node dist/cli.js start --no-ui --port 4141
+node dist/cli.js open
+
+# dashboard
+# http://127.0.0.1:8787/ui   (token printed by `serve`)
+
+# website
+cd website
+npm run check
+npm run build
+npm run preview -- --port 4321
+# http://localhost:4321/aibridge/
+```
+
+The phase-by-phase implementation status lives in [`TASK.md`](TASK.md); the
+architecture being implemented is [`ARCHITECTURE.md`](ARCHITECTURE.md).
