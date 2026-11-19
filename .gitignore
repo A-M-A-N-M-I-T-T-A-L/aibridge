@@ -29,6 +29,7 @@ website/dist/
 
 # browser QA artifacts
 .playwright-mcp/
+.hallmark/
 
 # scratch probe scripts + reference clones (source-verified specs live in research/, safe to delete)
 .tmp-*

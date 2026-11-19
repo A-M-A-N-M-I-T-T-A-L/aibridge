@@ -13,8 +13,8 @@ const buttonVariants = cva(
           "bg-destructive text-signal-ink hover:bg-destructive/90 focus-visible:ring-destructive/20",
         outline: "border bg-background  hover:bg-accent hover:text-accent-foreground",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+        ghost: "bg-transparent hover:bg-accent hover:text-accent-foreground",
+        link: "bg-transparent text-primary underline-offset-4 hover:underline",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",

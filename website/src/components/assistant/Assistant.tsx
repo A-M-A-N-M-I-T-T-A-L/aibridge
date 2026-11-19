@@ -38,11 +38,12 @@ interface Msg {
 }
 
 const PANEL_CLASSES =
-  "top-auto left-auto bottom-3 right-3 translate-x-0 translate-y-0 " +
+  "top-auto left-auto translate-x-0 translate-y-0 " +
+  "bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] " +
   "flex flex-col gap-0 p-0 rounded-none border-rule bg-paper-2 outline-none " +
   "text-left " +
-  "w-[min(calc(100vw-24px),420px)] h-[min(82svh,600px)] " +
-  "sm:bottom-6 sm:right-6 sm:min-h-[420px] sm:h-[min(80vh,600px)] " +
+  "w-[min(calc(100%_-_1.5rem),420px)] max-w-[min(calc(100%_-_1.5rem),420px)] " +
+  "h-[min(calc(100svh_-_1.5rem_-_var(--abp-kb,0px)),600px)] " +
   "duration-150";
 
 let nextId = 1;
@@ -64,12 +65,32 @@ export default function Assistant() {
   upstreamRef.current = upstream;
   messagesRef.current = messages;
 
-  /* focus the input once the panel animation has placed it */
+  /* focus the input once the panel animation has placed it (0.24s slide-up) */
   useEffect(() => {
     if (!open) return;
-    const t = window.setTimeout(() => inputRef.current?.focus(), 30);
+    const t = window.setTimeout(() => inputRef.current?.focus(), 240);
     return () => window.clearTimeout(t);
   }, [open]);
+
+  /* phones: lift the panel above the on-screen keyboard. The keyboard does
+     not resize 100svh, so the visible gap (window minus visual viewport)
+     becomes --abp-kb, which the panel geometry subtracts. */
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty("--abp-kb", `${kb}px`);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+      document.documentElement.style.removeProperty("--abp-kb");
+    };
+  }, []);
 
   /* probe the local gateway when the panel first opens */
   useEffect(() => {
@@ -232,8 +253,8 @@ export default function Assistant() {
             aria-label="Open the aibridge assistant"
             title="aibridge assistant"
             className={cn(
-              "fixed bottom-5 right-5 z-40 size-12 rounded-none border border-rule-2 bg-signal p-0 text-base text-signal-ink",
-              "transition-colors duration-150",
+              "fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-40 size-12 rounded-none border border-rule-2 bg-signal p-0 text-base text-signal-ink",
+              "transition-colors duration-150 active:translate-y-px",
               "hover:bg-signal hover:text-signal-ink",
               "focus-visible:outline-signal focus-visible:outline-2 focus-visible:outline-offset-2",
             )}
@@ -273,9 +294,9 @@ export default function Assistant() {
           <DialogClose asChild>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label="Close assistant"
-              className="text-dim hover:text-ink focus-visible:text-ink rounded-none"
+              className="size-10 text-dim hover:text-ink focus-visible:text-ink rounded-none"
             >
               <span aria-hidden="true" className="font-mono text-base leading-none">
                 ×
@@ -285,7 +306,7 @@ export default function Assistant() {
         </div>
 
         {/* transcript */}
-        <div ref={scrollRef} className="abp-scrollpane min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <div ref={scrollRef} className="abp-scrollpane min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
           <div role="log" aria-label="Assistant transcript">
             {messages.length === 0 ? (
               <div className="mt-2 mb-4 flex flex-col items-start gap-2">
@@ -298,7 +319,7 @@ export default function Assistant() {
                     type="button"
                     onClick={() => send(s)}
                     disabled={busy}
-                    className="w-fit rounded-none border border-rule px-3 py-1.5 text-left font-mono text-sm text-dim transition-colors hover:border-rule-2 hover:text-ink disabled:opacity-50"
+                    className="w-fit rounded-none border border-rule bg-transparent px-3 py-1.5 text-left font-mono text-sm text-dim transition-colors hover:border-rule-2 hover:text-ink disabled:opacity-50"
                   >
                     {s}
                   </button>
@@ -310,7 +331,7 @@ export default function Assistant() {
                   m.role === "user" ? (
                     <div
                       key={m.id}
-                      className="max-w-[88%] self-end rounded-none border border-rule bg-paper-3 px-3 py-2 text-sm leading-[1.6] text-ink"
+                      className="max-w-[88%] self-end rounded-none border border-rule bg-paper-3 px-3 py-2 text-sm leading-[1.6] text-ink animate-msg-in"
                     >
                       {m.content}
                     </div>
@@ -318,7 +339,7 @@ export default function Assistant() {
                     <div
                       key={m.id}
                       className={cn(
-                        "max-w-[94%] self-start border-l-2 border-l-signal py-1 pl-3 pr-1",
+                        "max-w-[94%] self-start border-l-2 border-l-signal py-1 pl-3 pr-1 animate-msg-in",
                         m.content === "" && busy && "text-dim",
                       )}
                     >
@@ -361,7 +382,7 @@ export default function Assistant() {
             aria-label="Message the aibridge assistant"
             autoComplete="off"
             spellCheck={false}
-            className="h-10 flex-1 rounded-none border-rule bg-transparent font-mono text-sm text-ink selection:bg-signal/20"
+            className="h-10 flex-1 rounded-none border-rule bg-transparent font-mono text-base text-ink selection:bg-signal/20 sm:text-sm"
           />
           {busy ? (
             <Button

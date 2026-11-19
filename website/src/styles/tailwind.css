@@ -122,6 +122,44 @@
     from { opacity: 1; }
     to { opacity: 0; }
   }
+
+  /* the assistant panel: a panel that slides up from the FAB corner and
+     fades, never a centred zoom (the centred zoom is the shadcn default and
+     fought the corner anchoring, so the open/close motion jammed) */
+  @keyframes dialog-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes dialog-out {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: translateY(8px); }
+  }
+
+  --animate-dialog-in: dialog-in 0.24s var(--ease-out) both;
+  --animate-dialog-out: dialog-out 0.16s var(--ease-out) both;
+
+  /* a message bubble enters from the edge it belongs to */
+  @keyframes msg-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  --animate-msg-in: msg-in 0.22s var(--ease-out) both;
+
+  /* the scrim: opacity only, so the panel reads as arriving over the page */
+  @keyframes overlay-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes overlay-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+
+  --animate-overlay-in: overlay-in 0.22s var(--ease-out) both;
+  --animate-overlay-out: overlay-out 0.18s var(--ease-out) both;
 }
 
 /* ---------- scoped island base (replacement for Tailwind preflight) --------
@@ -157,3 +195,5 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+

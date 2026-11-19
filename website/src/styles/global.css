@@ -250,6 +250,22 @@
     border-bottom-color: var(--color-accent);
   }
 
+  /* mid widths: the command pill leaves first, then Quickstart, so the
+     command bar never crushes or overflows between phone and desktop
+     (the old rule only hid both at 640px — everything between 641px and
+     ~840px broke the bar) */
+  @media (max-width: 52rem) {
+    .topnav .nav-cmd {
+      display: none;
+    }
+  }
+
+  @media (max-width: 44rem) {
+    .topnav a.nav-quick {
+      display: none;
+    }
+  }
+
   /* the job's own action, carried in the nav: the install command */
   .nav-cmd {
     display: inline-flex;
@@ -765,12 +781,20 @@
     font-size: var(--text-sm);
     color: var(--color-ink);
     white-space: nowrap;
-    transition: border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+    transition: border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out),
+      transform var(--dur-micro) var(--ease-out);
   }
 
   .strip-chip:hover {
     border-color: var(--color-rule-2);
     color: var(--color-accent);
+    transform: translateY(-1px);
+  }
+
+  /* a research chip warms to its own colour when the pointer lands on it */
+  .strip-chip.is-someday:hover img {
+    opacity: 1;
+    filter: none;
   }
 
   .strip-chip img {
@@ -911,6 +935,20 @@
     scrollbar-color: var(--color-rule) transparent;
   }
 
+  /* a row reads as the pressed key when the pointer rests on it: one tone
+     up, no shadow — quiet enough that roadmap rows keep their dim name */
+  table[data-slot='table'] tbody tr {
+    transition: background-color var(--dur-micro) var(--ease-out);
+  }
+
+  table[data-slot='table'] tbody tr:hover {
+    background: var(--color-paper-2);
+  }
+
+  table[data-slot='table'] tbody tr:hover td.is-dim {
+    color: var(--color-ink-2);
+  }
+
   .p-foot {
     margin-top: var(--space-md);
     font-size: var(--text-sm);
@@ -960,6 +998,7 @@
 
   .code-label .sign {
     color: var(--color-accent);
+    margin-right: var(--space-2xs);
   }
 
   .code-copy {
@@ -1034,6 +1073,13 @@
     7%, 100% { color: var(--color-muted); border-color: var(--color-rule); background: transparent; }
   }
 
+  /* the walked pipeline is ambient too: it holds on hover and focus, the
+     same rule the wire readout obeys */
+  .js .stages.auto:hover .stage,
+  .js .stages.auto:focus-within .stage {
+    animation-play-state: paused;
+  }
+
   /* ---------- faq ---------- */
   .faq {
     max-width: none;
@@ -1068,7 +1114,9 @@
 
   .toc-aside {
     position: sticky;
-    top: var(--space-4xl);
+    /* the sticky sidebar clears the 64px topbar with a hair to breathe;
+       --space-4xl (144px) pushed it absurdly low on long docs */
+    top: calc(var(--space-2xl) + var(--space-xs));
     display: none;
     flex-direction: column;
     gap: var(--space-2xs);
@@ -1283,6 +1331,28 @@
     transform: none;
   }
 
+  /* the page heads on docs/providers: the same reveal, but the head sets its
+     own hand-off (--d) instead of a group stagger */
+  .js [data-rise] {
+    opacity: 0;
+    transform: translateY(var(--space-sm));
+    transition: opacity var(--dur-long) var(--ease-out) var(--d, 0ms),
+      transform var(--dur-long) var(--ease-out) var(--d, 0ms);
+  }
+
+  .js [data-rise].is-in {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* anchors glide to their section (docs TOC, page-head links); the old
+     base block already cuts it for reduced motion */
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
   /* ---------- responsive ---------- */
   @media (max-width: 60rem) {
     .split-session > * {
@@ -1349,11 +1419,6 @@
       gap: var(--space-sm);
     }
 
-    .topnav a.nav-quick,
-    .topnav .nav-cmd {
-      display: none;
-    }
-
     .install {
       flex-wrap: wrap;
     }
@@ -1391,6 +1456,12 @@
   /* ---------- reduced motion: states stay, travel goes ---------- */
   @media (prefers-reduced-motion: reduce) {
     .js [data-reveal] {
+      opacity: 1;
+      transform: none;
+      transition: none;
+    }
+
+    .js [data-rise] {
       opacity: 1;
       transform: none;
       transition: none;

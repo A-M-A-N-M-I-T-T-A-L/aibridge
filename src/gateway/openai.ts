@@ -3,6 +3,7 @@
 import type { ChatChunk } from "../core/types.js";
 
 export interface OpenAiChunkDelta {
+  role?: "assistant";
   content?: string;
   reasoning_content?: string;
 }
@@ -17,7 +18,7 @@ export function chunkPayload(
   return {
     id,
     object: "chat.completion.chunk",
-    created: Math.floor(Date.parse("2025-01-01T00:00:00Z") / 1000) /* fixed base; replaced by server */,
+    created: Math.floor(Date.now() / 1000),
     model,
     choices: [
       {

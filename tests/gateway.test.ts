@@ -114,3 +114,36 @@ describe("gateway request log (opt-in)", () => {
     expect(resolveTarget("gwx/m1")?.provider.id).toBe("gwx");
   });
 });
+
+describe("gateway browser integration", () => {
+  it("reflects loopback origins for CORS, preflights, and streams an OpenAI-shaped first chunk", async () => {
+    if (!gw.fastify.server.listening) await gw.start();
+    const addr = gw.fastify.server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${addr.port}`;
+    const origin = "http://localhost:4322";
+
+    const ok = await fetch(`${base}/v1/models`, { headers: { origin } });
+    expect(ok.headers.get("access-control-allow-origin")).toBe(origin);
+    expect(ok.headers.get("vary")).toContain("Origin");
+
+    const denied = await fetch(`${base}/v1/models`, { headers: { origin: "https://evil.example" } });
+    expect(denied.headers.get("access-control-allow-origin")).toBeNull();
+
+    const preflight = await fetch(`${base}/v1/models`, {
+      method: "OPTIONS",
+      headers: { origin, "access-control-request-method": "GET" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(origin);
+
+    const stream = await fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ model: "gwx/m1", messages: [{ role: "user", content: "hi" }], stream: true }),
+    });
+    expect(stream.headers.get("access-control-allow-origin")).toBe(origin);
+    const first = JSON.parse((await stream.text()).split("\n\n")[0]!.slice(6));
+    expect(first.choices[0].delta).toEqual({ role: "assistant" });
+    expect(first.created).toBeGreaterThan(1735689600);
+  });
+});

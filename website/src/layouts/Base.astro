@@ -122,7 +122,7 @@ const providers = b('/providers');
          instantly for reduced-motion or missing IntersectionObserver -->
     <script is:inline>
       (function () {
-        var els = Array.prototype.slice.call(document.querySelectorAll('[data-reveal]'));
+        var els = Array.prototype.slice.call(document.querySelectorAll('[data-reveal], [data-rise]'));
         if (!els.length) return;
         var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         var showAll = function () {

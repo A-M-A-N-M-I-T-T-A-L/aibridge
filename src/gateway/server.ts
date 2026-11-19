@@ -52,6 +52,34 @@ function openaiError(reply: ErrorReply, status: number, message: string, code: s
 }
 
 /**
+ * Browser callers (the docs site's assistant, local dev servers) need CORS,
+ * but the gateway holds live sessions: reflect only loopback origins and the
+ * published site. A random website must never be able to spend a user's
+ * captured sessions.
+ */
+function corsHeaders(origin: string | undefined): Record<string, string> {
+  if (!origin) return {};
+  let allowed = origin === "https://aibridge.github.io";
+  if (!allowed) {
+    try {
+      const u = new URL(origin);
+      allowed =
+        u.protocol === "http:" &&
+        (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]");
+    } catch {
+      allowed = false;
+    }
+  }
+  if (!allowed) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "content-type, authorization",
+    vary: "Origin",
+  };
+}
+
+/**
  * Count total request message characters for the log line — metadata only,
  * never the content itself.
  */
@@ -66,6 +94,15 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
   const host = opts.host ?? "127.0.0.1";
   const fastify = Fastify({ logger: opts.logger ?? false });
   const url = `http://${host}:${port}`;
+
+  fastify.addHook("onRequest", async (request, reply) => {
+    const headers = corsHeaders(request.headers.origin);
+    for (const [name, value] of Object.entries(headers)) reply.header(name, value);
+    if (request.method === "OPTIONS" && Object.keys(headers).length > 0) {
+      reply.header("access-control-max-age", "600");
+      return reply.code(204).send();
+    }
+  });
 
   /** Request log line sink (opt-in, injectable for tests). */
   const logReq = (line: string, ms: number): void => {
@@ -167,13 +204,14 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
         "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-cache",
         connection: "keep-alive",
+        ...corsHeaders(request.headers.origin),
       });
       const id = `chatcmpl-${crypto.randomUUID()}`;
       const write = (obj: unknown) => reply.raw.write(`data: ${JSON.stringify(obj)}\n\n`);
       let streamed = 0;
       let streamErr: string | undefined;
 
-      write(chunkPayload(id, body.model, { rolenever: "assistant" } as never));
+      write(chunkPayload(id, body.model, { role: "assistant" }));
       try {
         for await (const c of target.provider.chat(auth, body.messages as ChatMessage[], {
           model: target.model,
