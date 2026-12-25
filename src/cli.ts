@@ -17,7 +17,8 @@ import { providers, providerIds, getProvider, listModels } from "./core/registry
 import { loadSession, removeSession, listSessions, sessionOverview, saveSession } from "./core/session-store.js";
 import { interactiveLogin } from "./core/login.js";
 import { parseCookieString } from "./core/cookies.js";
-import { readChromeCookies, relaunchCommand } from "./core/chrome-cookies.js";
+import { sessionHome } from "./core/config.js";
+import { captureFromRunningBrowser } from "./core/browser-capture.js";
 import { createGateway } from "./gateway/server.js";
 import { createDaemon } from "./daemon/index.js";
 import { AuthExpiredError, NotLoggedInError, UnknownProviderError, AibridgeError } from "./core/errors.js";
@@ -65,44 +66,36 @@ async function openLogin(providerId: string, opts: { headless?: boolean; cookie?
   s.start(`Launching browser for ${provider.name}…`);
   try {
     if (opts.fromChrome !== undefined) {
-      // Read the LIVE cookie jar of a debug-enabled Chrome over CDP. Works for
-      // httpOnly + app-bound (Google) cookies, where a cookie-DB read cannot.
+      // Drive a throwaway tab in the running browser over CDP and call the
+      // provider's own capture(page) — captures localStorage tokens as well as
+      // httpOnly cookies. Works with Chrome, Brave and Chromium; cookies are
+      // decrypted in-process so app-bound (v20) Google cookies work too.
       // `--from-chrome` with no value arrives as boolean `true` → default port.
       const port =
         opts.fromChrome === true || opts.fromChrome === undefined ? undefined : Number(opts.fromChrome);
-      const origin = new URL(provider.loginUrl).origin;
-      s.message(`Reading cookies from your running Chrome (${origin})…`);
-      let cap;
+      s.message(`Reading session from your running browser (${provider.loginUrl})…`);
+      let captured;
       try {
-        cap = await readChromeCookies(origin, port);
+        captured = await captureFromRunningBrowser(provider, port);
       } catch (err) {
-        const hint = err instanceof Error && err.name === "CdpUnavailableError"
-          ? (err as Error).message
-          : `${(err as Error).message}\n  Relaunch Chrome with: ${relaunchCommand()}`;
-        s.stop(`Could not read Chrome cookies`);
+        // CdpUnavailableError already carries the relaunch instructions;
+        // provider capture errors (e.g. "not signed in") do not need them.
+        const hint = (err as Error).message;
+        s.stop(`Could not capture from the running browser`);
         p.log.error(hint);
         process.exitCode = 1;
         return;
       }
-      if (!Object.keys(cap.cookies).length) {
-        s.stop(`Chrome has no cookies for ${origin} — sign in there first, then retry.`);
-        process.exitCode = 1;
-        return;
-      }
-      const auth = {
-        provider: providerId,
-        origin,
-        cookies: cap.cookies,
-        headers: { "user-agent": cap.userAgent },
-        capturedAt: new Date().toISOString(),
-      };
+      const auth = captured.auth;
       await saveSession(auth);
-      s.stop(`Captured ${Object.keys(cap.cookies).length} cookies from Chrome. Validating…`);
+      s.stop(
+        `Captured ${captured.cookieCount} cookies${auth.token ? " + token" : ""} from the browser. Validating…`,
+      );
       try {
         await provider.validate(auth);
-        s.stop(`✓ ${providerId}: live Chrome session works (${Object.keys(cap.cookies).length} cookies).`);
+        s.stop(`✓ ${providerId}: live browser session works (${captured.cookieCount} cookies).`);
       } catch (err) {
-        s.stop(`⚠ captured ${Object.keys(cap.cookies).length} cookies but the probe failed: ${(err as Error).message}`);
+        s.stop(`⚠ captured a session for ${providerId} but the probe failed: ${(err as Error).message}`);
       }
       p.outro(`Saved ~/.aibridge (${providerId}). Try: aibridge call ${providerId}`);
       return;
@@ -145,7 +138,7 @@ program
   .option("--headless", "login headless (only if session exists in browser profile)")
   .option("--chrome", "reuse your real Chrome profile (existing Google SSO = one click; close Chrome first)")
   .option("--cookie <string>", "skip the browser; pass a raw Cookie header string")
-  .option("--from-chrome [port]", "read cookies from a running Chrome over CDP (no browser copy); needs Chrome started with --remote-debugging-port")
+  .option("--from-chrome [port]", "capture from a running Chrome/Brave/Chromium over CDP (needs --remote-debugging-port)")
   .option("--timeout <seconds>", "max wait for login detection (default 900s)")
   .option("--keep-open", "don't close the browser after capture (debug)")
   .action(async (providerId: string | undefined, opts) => {
@@ -188,9 +181,9 @@ program
         }
       }
       if (opts.all) {
-        for (const id of ["qwen", "zai", "deepseek"]) {
-          if (getProvider(id)?.beta) continue;
-          await openLogin(id, {});
+        for (const pr of Object.values(providers)) {
+          if (pr.beta || pr.anonymous || typeof pr.captureNoBrowser === "function") continue;
+          await openLogin(pr.id, {});
         }
         return;
       }
@@ -212,10 +205,10 @@ program
       ["id", "name", "status", "models"],
     ];
     for (const pr of Object.values(providers)) {
-      rows.push([pr.id, pr.name, saved.has(pr.id) ? "session saved" : pr.beta ? "not implemented" : "not logged in", String(pr.models.length)]);
+      rows.push([pr.id, pr.name, saved.has(pr.id) ? "session saved" : pr.beta ? "beta — not logged in" : "not logged in", String(pr.models.length)]);
     }
     const groups = Object.values(providers).reduce<Record<string, (string | number)[][]>>((acc, pr) => {
-      acc[pr.id] = [["", pr.name, saved.has(pr.id) ? "✓ session saved" : pr.beta ? "(beta — coming)" : "— not logged in", pr.models.join(", ")]];
+      acc[pr.id] = [["", pr.name, saved.has(pr.id) ? "✓ session saved" : pr.beta ? "(beta — not logged in)" : "— not logged in", pr.models.join(", ")]];
       return acc;
     }, {});
     for (const [id, [row]] of Object.entries(groups)) {
@@ -279,7 +272,8 @@ program
   .option("-H, --host <addr>", "host", "127.0.0.1")
   .option("--no-ui", "headless mode (API only, no dashboard)")
   .option("--generate-key", "generate an API key on first run")
-  .action(async (opts) => startDaemon({ ...opts, port: opts.noUi ? opts.port : "8787" }));
+  // Commander's `--no-ui` surfaces as `ui: false`.
+  .action(async (opts) => startDaemon({ ...opts, port: opts.port, noUi: opts.ui === false }));
 
 program
   .command("open")
@@ -297,20 +291,25 @@ program
     } catch { /* printing the URL is enough */ }
   });
 
-async function startDaemon(opts: { port: string; host?: string; logRequests?: boolean; generateKey?: boolean }) {
+async function startDaemon(opts: { port: string; host?: string; logRequests?: boolean; generateKey?: boolean; noUi?: boolean }) {
   const daemon = await createDaemon({
     port: parseInt(opts.port, 10),
     host: opts.host ?? "127.0.0.1",
     logLevel: "info",
     logRequests: Boolean(opts.logRequests),
     generateKey: Boolean(opts.generateKey),
+    noUi: Boolean(opts.noUi),
     onLog: (line) => p.log.info(line),
   });
   const s = p.spinner();
   s.start("starting webbridge daemon…");
   await daemon.start();
   s.stop(`webbridge at ${daemon.url}  (OPENAI_BASE_URL=${daemon.url}/v1)`);
-  p.log.info(`dashboard: ${daemon.url}/ui   control token: ${daemon.context.sessionToken.slice(0, 12)}…`);
+  p.log.info(
+    opts.noUi
+      ? `headless mode: dashboard disabled (API + control REST/WS only)`
+      : `dashboard: ${daemon.url}/ui   control token: ${daemon.context.sessionToken.slice(0, 12)}…`,
+  );
   p.log.info(`examples:
   curl ${daemon.url}/v1/chat/completions -H 'content-type: application/json' \\
        -d '{"model":"longcat/longcat-chat","stream":true,"messages":[{"role":"user","content":"hi"}]}'
@@ -384,7 +383,7 @@ program
   .action(async () => {
     p.log.info(`aibridge doctor
   - node: ${process.version}
-  - home: WEBSESSION_HOME=${process.env.WEBSESSION_HOME ?? "(default)"}
+  - home: ${sessionHome()}${process.env.AIBRIDGE_HOME ? ` (AIBRIDGE_HOME=${process.env.AIBRIDGE_HOME})` : process.env.WEBSESSION_HOME ? ` (WEBSESSION_HOME=${process.env.WEBSESSION_HOME})` : " (default ~/.aibridge)"}
   - providers: ${providerIds().join(", ")}`);
     const overview = await sessionOverview();
     if (!overview.length) p.log.warn("no sessions saved yet");

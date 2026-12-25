@@ -304,6 +304,7 @@ export const copilotProvider: ProviderDefinition = {
   models: ["gpt-5", "o4-mini", "claude-sonnet-4-5", "gemini-2.5-pro"],
   defaultModel: "gpt-5",
   anonymous: true,
+  beta: true,
   notes:
     "OAuth device flow (no browser): `aibridge login copilot` prints a code to authorize on github.com/login/device. " +
     "Needs an active Copilot subscription on the GitHub account. Model catalog refreshes live at validate; " +

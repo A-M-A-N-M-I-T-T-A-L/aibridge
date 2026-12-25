@@ -47,13 +47,20 @@ beforeAll(() => {
     http.post(`${QWEN_ORIGIN}/api/v2/chats/new`, () =>
       HttpResponse.json({ success: true, data: { id: "chat-1" } }),
     ),
-    http.post(`${QWEN_ORIGIN}/api/v2/chat/completions`, ({ request }) => {
+    http.post(`${QWEN_ORIGIN}/api/v2/chat/completions`, async ({ request }) => {
       const url = new URL(request.url);
       if (url.searchParams.get("chat_id") !== "chat-1") {
         return new HttpResponse("missing chat_id", { status: 500 });
       }
       const ct = request.headers.get("version");
       if (ct !== "0.2.91") return new HttpResponse("bad version header", { status: 400 });
+      const body = (await request.json().catch(() => ({}))) as { model?: string };
+      if (body.model === "waf-test") {
+        return HttpResponse.json({
+          ret: ["FAIL_SYS_USER_VALIDATE", "RGV587_ERROR::SM::blocked"],
+          data: {},
+        });
+      }
       return new HttpResponse(QWEN_SSE, {
         headers: { "content-type": "text/event-stream" },
       });
@@ -64,7 +71,12 @@ beforeAll(() => {
         { status: 200 },
       ),
     ),
-    http.get(`${QWEN_ORIGIN}/api/v1/auths/`, () => HttpResponse.json({ email: "me@x.com" })),
+    http.get(`${QWEN_ORIGIN}/api/v1/auths/`, ({ request }) => {
+      if ((request.headers.get("authorization") ?? "").includes("bad.jwt.token")) {
+        return HttpResponse.json({ success: false, data: { code: "Unauthorized" } });
+      }
+      return HttpResponse.json({ email: "me@x.com" });
+    }),
   );
 });
 afterAll(() => server.close());
@@ -82,6 +94,16 @@ describe("qwen provider (msw e2e)", () => {
 
   it("validates sessions via /api/v1/auths/", async () => {
     await expect(qwenProvider.validate(fakeQwenAuth)).resolves.toBeUndefined();
+  });
+
+  it("rejects an auths envelope that says the session is unauthorized", async () => {
+    await expect(qwenProvider.validate({ ...fakeQwenAuth, token: "bad.jwt.token" })).rejects.toThrow(/Unauthorized/);
+  });
+
+  it("surfaces an HTTP 200 WAF JSON rejection instead of an empty stream", async () => {
+    await expect(
+      collect(qwenProvider.chat(fakeQwenAuth, [{ role: "user", content: "hi" }], { model: "waf-test" })),
+    ).rejects.toThrow(/FAIL_SYS_USER_VALIDATE/);
   });
 });
 

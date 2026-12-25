@@ -10,6 +10,7 @@ export function DASHBOARD_HTML(token: string): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
 <title>webbridge · control plane</title>
 <style>
   :root {
@@ -210,10 +211,19 @@ export function DASHBOARD_HTML(token: string): string {
     [].forEach.call(document.querySelectorAll('#nav a'),function(x){x.classList.toggle('on',x===a);});
     document.getElementById('title').textContent=titles[id]; document.getElementById('lede').textContent=leads[id];
     if(id==='providers') loadProviders(); if(id==='accounts') loadAccounts(); if(id==='sessions') loadSessions();
+    if(id==='traffic') renderTraffic();
     if(id==='files') loadFiles(); if(id==='settings') loadConfig(); if(id==='logs') loadLogs(); if(id==='runs') loadRuns();
     if(id==='connect') loadConnect();
   });
 
+  var traffic=[];
+  function renderTraffic(){
+    var el=document.getElementById('traffic-body');
+    if(!traffic.length){ el.textContent='Waiting for requests…'; return; }
+    el.innerHTML=traffic.map(function(t){
+      return '<div class="ev"><span class="t">'+new Date(t.at).toLocaleTimeString()+'</span> '+esc(t.type)+(t.providerId?' · '+esc(t.providerId):'')+(t.data&&t.data.model?' · '+esc(t.data.model):'')+(t.data&&t.data.message?' · '+esc(t.data.message):'')+'</div>';
+    }).join('');
+  }
   function loadStats(){
     api('/api/accounts').then(function(d){
       var acc=(d.accounts||[]).length; document.getElementById('s-accounts').textContent=acc;
@@ -270,12 +280,14 @@ export function DASHBOARD_HTML(token: string): string {
   }
   function loadConnect(){
     api('/api/config').then(function(d){
-      var port=(d.config&&d.config.server&&d.config.server.port)||4141;
       var keys=(d.config&&d.config.server&&d.config.server.apiKeys)||[];
-      var base='http://127.0.0.1:'+port+'/v1'; var key=keys[0]||'aibridge';
+      var base=location.origin+'/v1'; var key=keys[0]||'';
       document.getElementById('base-url').value=base; document.getElementById('api-key').value=key;
+      var authLine=key?'  -H "authorization: Bearer '+key+'" \\\\n':'';
       document.getElementById('snippets').textContent=
-        'curl '+base+'/chat/completions \\\\n  -H "content-type: application/json" \\\\n  -H "authorization: Bearer '+key+'" \\\\n  -d \\'{"model":"longcat/longcat-chat","messages":[{"role":"user","content":"hi"}],"stream":true}\\'\\n\\n# opencode / Cline / Aider\\nOPENAI_BASE_URL='+base+'\\nOPENAI_API_KEY='+key;
+        'curl '+base+'/chat/completions \\\\n  -H "content-type: application/json" \\\\n'+authLine+
+        '  -d \\'{"model":"longcat/longcat-chat","messages":[{"role":"user","content":"hi"}],"stream":true}\\'\\n\\n'+
+        '# opencode / Cline / Aider\\nOPENAI_BASE_URL='+base+(key?'\\nOPENAI_API_KEY='+key:'');
     });
   }
 
@@ -297,7 +309,11 @@ export function DASHBOARD_HTML(token: string): string {
   });
   document.getElementById('reload-config').addEventListener('click',function(){ loadConfig(); toast('config reloaded'); });
   document.getElementById('new-key').addEventListener('click',function(){
-    api('/api/keys',{method:'POST'}).then(function(d){ document.getElementById('new-key-value').textContent=d.key||''; toast('API key generated'); });
+    api('/api/keys',{method:'POST'}).then(function(d){
+      document.getElementById('new-key-value').textContent=d.key||'';
+      if(d.key){ document.getElementById('api-key').value=d.key; }
+      toast('API key generated');
+    });
   });
 
   var controller=null;
@@ -349,11 +365,14 @@ export function DASHBOARD_HTML(token: string): string {
       var line=document.createElement('div'); line.className='ev';
       line.innerHTML='<span class="t">'+new Date(e.at).toLocaleTimeString()+'</span> '+esc(e.type)+(e.providerId?' · '+esc(e.providerId):'')+(e.data&&e.data.message?' · '+esc(e.data.message):'');
       events.insertBefore(line,events.firstChild); while(events.children.length>60) events.removeChild(events.lastChild);
+      if(/^(request\\.|tool\\.|route\\.|auth\\.expired|provider\\.degraded)/.test(e.type)){
+        traffic.unshift(e); if(traffic.length>100) traffic.pop(); renderTraffic();
+      }
       if(e.type==='request.finished'||e.type==='request.started') loadStats();
     };
     ws.onclose=function(){ setTimeout(connectWS,2000); };
   }
-  loadStats(); connectWS();
+  loadStats(); loadConnect(); connectWS();
 })();
 </script>
 </body>

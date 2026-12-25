@@ -17,13 +17,16 @@ npx aibridge
 # 1a) capture a session (opens a browser; you log in; aibridge takes it from there)
 npx aibridge login qwen
 
-# 1b) already signed into Chrome? read the cookies straight out of it over CDP.
-#     Works for httpOnly and app-bound (Google) cookies, for every provider at once.
-#     Chrome must have been started with the debugger open:
+# 1b) already signed in? read the session straight out of a running Chrome / Brave /
+#     Chromium over CDP. Works for httpOnly and app-bound (Google) cookies, and
+#     drives a throwaway tab through the provider's own capture(). The browser must
+#     have been started with the debugger open (Brave works the same way):
 "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
+# or: "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --remote-debugging-port=9222
 
 npx aibridge login gemini --from-chrome        # port defaults to 9222
 npx aibridge login chatgpt --from-chrome 9333   # explicit port
+# the tab must already be signed in — signed-out tabs are rejected, never saved
 
 # 2) one-shot chat from the terminal
 npx aibridge call qwen -p "Explain quaternions in one paragraph"
@@ -36,7 +39,7 @@ npx aibridge serve --port 8787
 curl http://localhost:8787/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{
-    "model": "zai/glm-4.7",
+    "model": "longcat/longcat-chat",
     "stream": true,
     "messages": [{ "role": "user", "content": "hi" }]
   }'
@@ -82,9 +85,11 @@ config to require a bearer key on `/v1` (`POST /api/keys` generates one).
 
 ## Architecture
 
-`ARCHITECTURE.md` describes the full `webbridge` design. This repo implements it
-as bounded modules under `src/` (rather than a pnpm monorepo, so the existing
-adapters and tests keep working):
+`ARCHITECTURE.md` describes the full design (working name `webbridge`). This
+repo implements it as bounded modules under `src/` (rather than a pnpm monorepo,
+so the existing adapters and tests keep working). The wire-extension key
+(`x_webbridge`) and legacy env vars (`WEBBRIDGE_HOME`, `WEBBRIDGE_KEY`) keep
+their original names for compatibility:
 
 - **Provider-agnostic core** (`src/core/`): normalize → attachments → tools →
   sessions → router → adapter → stream translator → record.
@@ -119,23 +124,30 @@ Zod-validated, fully defaulted, and hot-reloaded. See `ARCHITECTURE.md` §15.
 | provider | models (examples) | login |
 |---|---|---|
 | **longcat** (longcat.chat) | longcat-chat, longcat-thinking | **none** (anonymous, live-verified) |
-| **mimo** (aistudio.xiaomimimo.com) | mimo-v2.5-pro, mimo-v2.5 | browser (AI Studio cookies; send one web chat first) |
-| **zai** (chat.z.ai) | glm-4.7 (guest), GLM-5.x on login | optional (guest token works) |
-| **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner | browser (~24 h token) + wasm PoW |
-| **qwen** (chat.qwen.ai) | qwen3.8-max, qwen3.7-plus, … | browser (localStorage JWT) |
+| **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner | browser (~24 h token) + wasm PoW (live-verified) |
+| **qwen** (chat.qwen.ai) | qwen3.8-max, qwen3.7-plus, … | browser (localStorage JWT); WAF captcha may block plain HTTP calls |
+| **zai** (chat.z.ai) | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id); chat endpoint expects a browser-minted captcha token |
+| **mimo** (aistudio.xiaomimimo.com) — *beta* | mimo-v2.5-pro, mimo-v2.5 | browser (AI Studio cookies; send one web chat first) |
 | **kimi** (kimi.com) — *beta* | kimi, kimi-search, kimi-research, kimi-k2-thinking | browser (refresh_token / kimi-auth) |
-| **grok** (grok.com) — *beta* | grok-chat-fast/auto/expert/heavy | cookie export: F12 → Network → first request → copy `Cookie:` → `aibridge login grok --cookie "…"` |
-| **gemini** (gemini.google.com) — *beta* | Gemini models via the web app | same cookie export (see note below) |
-| **chatgpt** (chatgpt.com) — *beta* | gpt-5.x via the web app | same cookie export (needs a fresh `cf_clearance`; call within ~15 min) |
+| **grok** (grok.com) — *beta* | grok-chat-fast/auto/expert/heavy | browser login (`--from-chrome`) or cookie export (`--cookie "…"`) |
+| **gemini** (gemini.google.com) — *beta* | gemini-flash, gemini-pro | browser login (`--from-chrome`) or cookie export (live-verified) |
+| **chatgpt** (chatgpt.com) — *beta* | auto, gpt-5.x, t-mini | browser login (`--from-chrome`) or cookie export (needs fresh `cf_clearance`; chat requires Sentinel Turnstile) |
 | **copilot** (GitHub Copilot) — *beta* | gpt-5.x via Copilot | none — GitHub device code shown in your terminal |
-| lmarena, meta, vibes, tencent | — | landing now (see `research/`) |
+| claude, perplexity | — | research-only specs in `research/providers/` (not registered yet) |
+| lmarena, meta, vibes, tencent | — | stubs / landing now (see `research/`) |
 
-**Cookie exports** (grok/gemini/chatgpt): Google-family sessions rotate their
-tokens every ~40 minutes, so re-export when `aibridge status` says a session
-expired. Playwright snapshot logins don't work against modern Google profiles
-(app-bound cookie encryption) — the header export is the deterministic path.
+14 providers are registered (4 live + 6 beta + 4 stubs); claude and perplexity
+have complete wire specs but no adapter yet.
 
-Model names resolve flexibly: `zai/glm-4.7`, bare `qwen`, or any unique model
+**Cookie exports & `--from-chrome`** (grok/gemini/chatgpt): Google-family
+sessions rotate their tokens every ~40 minutes, so re-capture when
+`aibridge status` says a session expired. `aibridge login <provider> --from-chrome`
+drives a throwaway tab in your running Chrome/Brave over CDP and works with
+app-bound (`v20`) cookies; `aibridge login <provider> --cookie "<Cookie header>"`
+is the manual fallback. Playwright snapshot logins don't work against modern
+Google profiles (app-bound cookie encryption).
+
+Model names resolve flexibly: `zai/glm-5.4`, bare `qwen`, or any unique model
 string. `GET /v1/models` lists everything with provider prefixes.
 
 ## How it works
@@ -143,8 +155,10 @@ string. `GET /v1/models` lists everything with provider prefixes.
 1. **Capture** — `aibridge login <provider>` opens the real website in a
    browser; you log in normally; the provider adapter polls `isLoggedIn()`
    and extracts cookies/tokens (`capture()`) from the browser context.
-   `--chrome` reuses your real Chrome profile (Google SSO one click away) —
-   close Chrome first, the profile allows one process at a time.
+   `--from-chrome [port]` skips the launch and attaches to your already-running
+   Chrome/Brave/Chromium over CDP (the only path that works with Google's
+   app-bound cookies). `--chrome` reuses a real Chrome profile — close Chrome
+   first, the profile allows one process at a time.
    Anonymous providers skip the browser entirely and mint device tokens
    (`captureNoBrowser()`). httpOnly cookies are merged from the browser jar
    after capture, so sessions that hide tokens behind `HttpOnly` work too.
@@ -181,16 +195,17 @@ const app = await createGateway({ port: 8787 });
 
 ```
 aibridge                      # TUI (default)
-aibridge login [provider]     # capture a session (browser, --chrome, or anonymous)
+aibridge login [provider]     # capture a session (browser, --chrome, --from-chrome [port], --cookie, or anonymous)
 aibridge list                 # providers + status
 aibridge status               # saved sessions + validity probes
 aibridge models [provider]    # model catalog
-aibridge serve [--port 8787] [--log-requests] [--generate-key]
-aibridge start [--no-ui]      # daemon alias (4141 by default, headless flag)
-aibridge open                 # print / open the web dashboard URL
+aibridge serve [--port 8787] [--host 127.0.0.1] [--auto-reauth] [--log-requests] [--generate-key]
+aibridge start [--port 4141] [--no-ui] [--generate-key]   # daemon alias, headless flag
+aibridge open [--port 8787]   # print / open the web dashboard URL
 aibridge call <target> -p "prompt"
 aibridge logout [provider]
 aibridge doctor               # environment checks
+aibridge tui                  # interactive TUI (same as running aibridge with no args)
 ```
 
 ## Fair use
@@ -204,7 +219,7 @@ official one; this project exists for personal interoperability.
 ## Development
 
 ```bash
-npm test            # offline tests (msw replays captured wire formats)
+npm test            # 221 offline tests / 29 files (msw replays captured wire formats)
 npx tsc --noEmit    # typecheck
 npm run build       # tsup → dist/ (ESM + types)
 ```

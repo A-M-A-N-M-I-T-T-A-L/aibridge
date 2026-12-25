@@ -32,7 +32,7 @@ npm package name `websession` was reserved for this project; publishing still pe
 
 ```bash
 npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run — 146 tests / 17 files, all offline (msw + fake-terminal TUI)
+npm test               # vitest run — 221 tests / 29 files, all offline (msw + fake-terminal TUI + fake-CDP capture)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # TUI (primary UI): node dist/cli.js
@@ -56,7 +56,7 @@ src/
     service-interfaces.ts  injectable service contracts (tools / sessions / router / attachments)
     normalizer.ts, pipeline.ts, stream-translator.ts, provider-events.ts   §5 pipeline
     types.ts        ProviderDefinition / AuthData / ChatChunk / ChatOptions / BrowserPage
-    registry.ts     provider registry (15 providers), resolveTarget("zai/glm-4.7")
+    registry.ts     provider registry (14 providers), resolveTarget("zai/glm-5.4")
     session-store.ts  sessions.json under ~/.aibridge (env: AIBRIDGE_HOME)
     cookies.ts, http.ts (auth-aware fetch wrapper), sse.ts (sseEvents/lineEvents)
     errors.ts       AibridgeError / AuthExpiredError / NotLoggedInError / ProviderRequestError
@@ -118,20 +118,20 @@ Playwright is imported **dynamically** only when a GUI login actually runs.
 5. `npx tsc --noEmit && npm test && npm run build`.
 6. Update the status tables here and in README.md; commit.
 
-## Provider status (2026-10-30)
+## Provider status (2026-12-25)
 
 | provider | status | session / auth | tests | research |
 |---|---|---|---|---|
-| qwen | ✅ implemented | localStorage JWT → cookie | 4 (msw) | research/providers/qwen.md |
-| zai | ✅ implemented | anonymous-ish token + 2-layer HMAC `x-signature` | 8 (msw) | research/providers/zai.md |
-| deepseek | ✅ implemented | anonymous device token + wasm PoW | 5 (msw+pow) | research/providers/deepseek.md |
-| longcat | ✅ implemented (live-verified 2026-10-26) | anonymous, no session at all (`anonymous`) | 6 (msw) | research/providers/longcat.md |
-| kimi | ⚠️ implemented, **beta** (code-verified vs audited fork + kimi2api reasoning channel; live smoke pending) | refresh_token OR kimi-auth JWT | 16 (msw) | research/providers/kimi.md |
-| mimo | ⚠️ implemented, **beta** (v2 AI Studio protocol; code-verified vs wtz44/mimo-free-api) | aistudio browser cookies (serviceToken httpOnly) | 9 (msw) | research/providers/mimo.md §8 |
-| grok | ⚠️ implemented, **beta** (WSS mgw gateway, injectable fake socket; not live-tested) | `sso` + `sso-rw` + cf_clearance cookies; uid from /api/auth/session | 11 (msw) | research/providers/grok.md |
-| gemini | ⚠️ implemented, **beta** (live wire fully decoded incl. framing fix; chat stream live-pending — sessions rotate ~40 min, see gotchas) | manual Cookie-header export (`--cookie`) | 20 (msw) | research/providers/gemini.md |
-| chatgpt | ⚠️ implemented, **beta** (ChatGPT backend wire; not live-tested) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
-| copilot | ⚠️ implemented, **beta** — GitHub Copilot device flow (live BLOCKED this machine: user has no Copilot seat; pivot = consumer copilot.com, see below) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
+| qwen | ✅ implemented, validate live-verified; **chat blocked upstream** by Aliyun WAF `FAIL_SYS_USER_VALIDATE` captcha (also hits the real web UI on this machine) | localStorage JWT → cookie; SPA `version` header `0.3.74` | 6 (msw) | research/providers/qwen.md |
+| zai | ✅ implemented, validate live-verified; **chat blocked upstream** by `FRONTEND_CAPTCHA_REQUIRED` (browser-minted captcha token) | token + 2-layer HMAC `x-signature` + signed query + `x-device-id` | 8 (msw) | research/providers/zai.md |
+| deepseek | ✅ implemented (live chat verified 2026-12-25, stream + non-stream) | anonymous device token + wasm PoW | 6 (msw+pow) | research/providers/deepseek.md |
+| longcat | ✅ implemented (live-verified 2026-10-26 / 2026-12-25) | anonymous, no session at all (`anonymous`) | 6 (msw) | research/providers/longcat.md |
+| kimi | ⚠️ implemented, **beta** (code-verified vs audited fork + kimi2api reasoning channel; live smoke pending — no Kimi login in the test Brave profile, `--from-chrome` fails cleanly) | refresh_token OR kimi-auth JWT | 20 (msw) | research/providers/kimi.md |
+| mimo | ⚠️ implemented, **beta** (v2 AI Studio protocol; code-verified vs wtz44/mimo-free-api; live smoke pending — saved session expired, no cookies in test Brave profile) | aistudio browser cookies (serviceToken httpOnly) | 9 (msw) | research/providers/mimo.md §8 |
+| grok | ⚠️ implemented, **beta** (WSS mgw gateway, injectable fake socket; live smoke pending — not signed in in the test Brave profile) | `sso` + `sso-rw` + cf_clearance cookies; uid from /api/auth/session | 11 (msw) | research/providers/grok.md |
+| gemini | ✅ implemented, **beta** (live chat verified 2026-12-25: stream + non-stream, via `--from-chrome`; sessions rotate ~40 min) | browser login via `--from-chrome` or manual Cookie-header export (`--cookie`) | 20 (msw) | research/providers/gemini.md |
+| chatgpt | ⚠️ implemented, **beta** (validate live-verified 2026-12-25; chat blocked by Sentinel Turnstile XOR-VM token, see research §5.3) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
+| copilot | ⚠️ implemented, **beta** — GitHub Copilot device flow (start tested live: prints code + waits; completion needs a GitHub Copilot seat) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
 | copilotweb | 📋 RESEARCH ONLY (not built) — consumer Copilot at copilot.com/copilot.microsoft.com: WS chat + Sec-MS-GEC + 2 solvable PoW challenges | MSA cookie jar (live capture pending) | — | research/providers/copilot-web.md |
 | claude | 📋 RESEARCH ONLY (not built) — spec complete: Anthropic-shaped SSE from `chat_conversations/{id}/completion`; Google OAuth leg documented (`/api/auth/verify_google`) | `sessionKey` + `lastActiveOrg` cookies; org via `GET /api/organizations` | — | research/providers/claude.md |
 | perplexity | 📋 RESEARCH ONLY (not built) — spec complete: `POST /rest/sse/perplexity_ask`, next-auth cookies, anonymous mode does NOT exist | `__Secure-next-auth.session-token` + `next-auth.csrf-token` | — | research/providers/perplexity.md |
@@ -157,10 +157,18 @@ research/providers/discovery.md and the two new specs.
   tests/gemini.test.ts.
 - **gemini sessions rotate in ~40 min**: Google invalidates static exports by
   rotating `__Secure-1PSIDTS`/`1PSIDRTS`/`3PSID*`/`SIDCC*` server-side. A saved
-  cookie session stops authenticating within the hour → user re-exports the Cookie
-  header from their own Chrome (F12 → Network → first document row → request headers
-  → `Cookie:`). `login gemini --cookie "<value>"` is THE deterministic capture path
-  on this machine; the same recipe applies to grok/chatgpt/copilotweb.
+  cookie session stops authenticating within the hour → re-capture from the
+  running browser (`aibridge login gemini --from-chrome`) or re-export the Cookie
+  header (F12 → Network → first document row → request headers → `Cookie:`).
+  `login gemini --cookie "<value>"` still works as the manual fallback; the same
+  recipe applies to grok/chatgpt/copilotweb.
+- **Raw CDP beats Playwright for a running browser**: `playwright.connectOverCDP`
+  times out against this machine's Brave (115 restored targets). `src/core/browser-capture.ts`
+  talks raw CDP over `ws`: `PUT /json/new?about:blank` → drive the provider's own
+  `capture(page)` → merge `Storage.getCookies` jar → `/json/close/<id>`. It also
+  polls `provider.isLoggedIn(page, null)` up to 10 s before saving, so signed-out
+  tabs fail cleanly instead of persisting bogus sessions. Brave exe paths live in
+  `braveExecutablePaths()` next to Chrome's in `chrome-cookies.ts`.
 - **Google v20 app-bound cookies defeat clones**: every Google session cookie in the
   user's profile is `v20(APP-BOUND)` — byte-identical profile copies decrypt to
   garbage. Playwright `launchPersistentContext` on the REAL `User Data` dir ALSO hangs
@@ -205,11 +213,16 @@ research/providers/discovery.md and the two new specs.
   `DevTools remote debugging requires a non-default data directory`). Pointing a
   debug instance at the same profile dir is also a two-writers-one-SQLite-file
   corruption risk, and a junction/symlink to `User Data` is not clearly safe.
-  ⇒ `aibridge login <p> --from-chrome` (src/core/chrome-cookies.ts) speaks CDP to a
-  Chrome the USER started with the flag; it decrypts cookies inside Chrome so it is
-  the only path that works for Google's app-bound (`v20`) cookies on this machine.
-  Verified end-to-end: launch → attach to a page target → `Storage.getCookies` /
-  `Network.getCookies({urls})` → byte-identical round trip (`.tmp-fromchrome-e2e.cjs`).
+  ⇒ `aibridge login <p> --from-chrome` (src/core/browser-capture.ts +
+  src/core/chrome-cookies.ts) speaks raw CDP to a Chrome/Brave the USER started
+  with the flag; it decrypts cookies inside the browser so it is the only path
+  that works for Google's app-bound (`v20`) cookies on this machine. Verified
+  end-to-end against Brave on its real default profile (2026-12-25).
+- **Astro islands only hydrate with a `client:*` directive**: docs `CopyButton`s
+  for quickstart/models were static and dead until given `client:load`. And the
+  website assistant's `send()` must sync `messagesRef.current` before calling
+  `respond()` — React state updates are batched, so the request previously went
+  out without the newest user turn. Both fixed 2026-12-25.
 - **PowerShell gotchas**: double-quoted here-strings interpolate `${...}` (mangles
   embedded JS); cookie values contain `$` → single-quote them; `||` inside
   `node -e "..."` is parsed by PowerShell → write scratch scripts to .cjs files
@@ -226,13 +239,11 @@ research/providers/discovery.md and the two new specs.
 
 ## Remaining TODOs (in priority order)
 
-1. **Live smoke tests for the Google-login providers** (user-gated) — now ONE
-   unlock away instead of ten manual cookie exports: the user starts Chrome with
-   `--remote-debugging-port=9222`, then for each provider
+1. **Live smoke tests** (user-gated) — done 2026-12-25 for gemini (chat live),
+   deepseek, longcat; qwen/zai/chatgpt validate live but their chat endpoints are
+   blocked upstream (Aliyun WAF captcha / `FRONTEND_CAPTCHA_REQUIRED` / Sentinel
+   Turnstile). Still need a signed-in browser profile for kimi, mimo, grok; then
    `npm run cli -- login <p> --from-chrome` followed by `npm run cli -- call <p> -p "hi"`.
-   Order: gemini (wire already live-decoded, only the saved session had expired),
-   chatgpt, grok, claude + perplexity (research complete, need adapters — see #6),
-   kimi, mimo. Everything is now automated; no F12 copy-pasting per site.
 2. **Build `claude` and `perplexity` adapters** from the two new specs — both are
    Google-login providers with a complete wire doc, so they are the highest-value
    remaining build. Blockers, per their specs: claude needs a TLS-impersonating

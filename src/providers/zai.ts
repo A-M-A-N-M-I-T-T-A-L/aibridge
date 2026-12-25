@@ -26,10 +26,10 @@ export const ZAI_ORIGIN = "https://chat.z.ai";
 /** Const from the verified signature algorithm (research/zai.md §2). */
 export const ZAI_SALT_KEY = "key-@@@@)))()((9))-xxxx&&&%%%%%";
 
-export const zaiModels = ["glm-4.7", "x-preview-l", "glm-5.3", "glm-5.2", "GLM-5-Turbo", "GLM-5v-Turbo"] as const;
+export const zaiModels = ["glm-5.4", "glm-5.3-flash", "glm-5.3"] as const;
 
 const ZAI_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
 export function jwtPayloadOf(jwt: string | undefined): Record<string, unknown> {
   try {
@@ -83,6 +83,94 @@ export async function refreshFeVersion(): Promise<string> {
   return feVersion;
 }
 
+export interface ZaiQueryInput {
+  requestId: string;
+  timestampMs: number;
+  userId: string;
+  token: string;
+  chatId: string;
+  userAgent: string;
+  timezone?: string;
+  now?: Date;
+}
+
+/**
+ * Browser-shaped query string for POST /api/v2/chat/completions (live 2026-12-25).
+ * The SPA sends the signed requestId/timestamp plus a fingerprint block; the
+ * server rejects requests without it (plain POSTs answer 500).
+ */
+export function zaiQuery(input: ZaiQueryInput): string {
+  const now = input.now ?? new Date();
+  const tz = input.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const localDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const localTime = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  return new URLSearchParams({
+    timestamp: String(input.timestampMs),
+    requestId: input.requestId,
+    user_id: input.userId,
+    version: "0.0.1",
+    platform: "web",
+    token: input.token,
+    user_agent: input.userAgent,
+    language: "en-US",
+    languages: "en-US",
+    timezone: tz,
+    cookie_enabled: "true",
+    screen_width: "1920",
+    screen_height: "1080",
+    screen_resolution: "1920x1080",
+    viewport_height: "900",
+    viewport_width: "1440",
+    viewport_size: "1440x900",
+    color_depth: "24",
+    pixel_ratio: "1",
+    current_url: `${ZAI_ORIGIN}/c/${input.chatId}`,
+    pathname: `/c/${input.chatId}`,
+    search: "",
+    hash: "",
+    host: "chat.z.ai",
+    hostname: "chat.z.ai",
+    protocol: "https:",
+    referrer: "",
+    title: "New Chat | Z.ai - Advanced AI Chatbot & Agent powered by GLM",
+    timezone_offset: String(now.getTimezoneOffset()),
+    local_time: `${localDate}T${localTime}.000Z`,
+    utc_time: now.toUTCString(),
+    is_mobile: "false",
+    is_touch: "false",
+    max_touch_points: "0",
+    browser_name: "Chrome",
+    os_name: "Windows",
+    signature_timestamp: String(input.timestampMs),
+  }).toString();
+}
+
+/** Prompt template variables the SPA includes in its completion body. */
+export function zaiVariables(now: Date, tz: string): Record<string, string> {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const weekday = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][now.getDay()] ?? "";
+  return {
+    "{{USER_NAME}}": "",
+    "{{USER_LOCATION}}": "Unknown",
+    "{{CURRENT_DATETIME}}": `${date} ${time}`,
+    "{{CURRENT_DATE}}": date,
+    "{{CURRENT_TIME}}": time,
+    "{{CURRENT_WEEKDAY}}": weekday,
+    "{{CURRENT_TIMEZONE}}": tz,
+    "{{USER_LANGUAGE}}": "en-US",
+  };
+}
+
+/** Generate a browser-shaped device id (`uid_` + 16 base36 chars). */
+export function newZaiDeviceId(): string {
+  let out = "";
+  while (out.length < 16) out += Math.random().toString(36).slice(2);
+  return "uid_" + out.slice(0, 16);
+}
+
 // ─── SSE parser ──────────────────────────────────────────────────────────────
 
 export interface ZaiFrame {
@@ -91,7 +179,7 @@ export interface ZaiFrame {
   delta_content?: string;
   content?: string;
   phase?: string;
-  error?: { detail?: string; message?: string };
+  error?: { detail?: string; message?: string; code?: string };
   choices?: { delta?: { content?: string; reasoning?: string; reasoning_content?: string } }[];
 }
 
@@ -114,7 +202,13 @@ export class ZaiStreamParser {
   feed(frame: ZaiFrame): ChatChunk[] {
     const out: ChatChunk[] = [];
     if (frame?.error?.detail || frame?.error?.message) {
-      throw new ProviderRequestError("zai", `upstream error: ${frame.error.detail ?? frame.error.message}`);
+      const code = frame.error.code;
+      const detail = frame.error.detail ?? frame.error.message ?? "";
+      const msg =
+        code === "FRONTEND_CAPTCHA_REQUIRED"
+          ? `Z.ai requires a browser-minted captcha token (${code}) — plain-HTTP chat is blocked; use the z.ai web UI (${detail})`
+          : `upstream error${code ? ` (${code})` : ""}: ${detail}`;
+      throw new ProviderRequestError("zai", msg, undefined, JSON.stringify(frame.error));
     }
     if (typeof frame?.edit_content === "string") {
       const idx = typeof frame.edit_index === "number" ? frame.edit_index : this.raw.length;
@@ -219,9 +313,9 @@ export const zaiProvider: ProviderDefinition = {
   name: "Z.ai (chat.z.ai) — GLM",
   loginUrl: "https://chat.z.ai/",
   models: zaiModels,
-  defaultModel: "glm-4.7",
+  defaultModel: "glm-5.4",
   notes:
-    "A guest visit already yields a glm-4.7 token; sign in to unlock GLM-5.x. Token = localStorage['token'].",
+    "Sign in to chat.z.ai and capture from the browser; the chat endpoint requires a browser-minted captcha token (FRONTEND_CAPTCHA_REQUIRED on plain HTTP). Token = localStorage['token'].",
 
   async isLoggedIn(page) {
     const url = page.url();
@@ -244,13 +338,15 @@ export const zaiProvider: ProviderDefinition = {
       if (i > 0) cookies[part.slice(0, i).trim()] = part.slice(i + 1).trim();
     }
     const userId = String(jwtPayloadOf(token)?.id ?? "");
+    const deviceId =
+      (await page.evaluate(() => window.localStorage.getItem("_arms_uid"))) || newZaiDeviceId();
     return {
       provider: "zai",
       origin: ZAI_ORIGIN,
       cookies,
       token,
       headers: { "user-agent": ZAI_UA },
-      meta: { userId, feVersion: await refreshFeVersion() },
+      meta: { userId, deviceId, feVersion: await refreshFeVersion() },
       capturedAt: new Date().toISOString(),
     };
   },
@@ -271,35 +367,67 @@ export const zaiProvider: ProviderDefinition = {
   async *chat(auth, messages, opts): AsyncGenerator<ChatChunk> {
     const model = opts.model || this.defaultModel;
     const chatId = crypto.randomUUID();
-    const ts = Date.now();
+    const now = new Date();
+    const ts = now.getTime();
     const requestId = crypto.randomUUID();
     const userId = String(auth.meta?.userId ?? jwtPayloadOf(auth.token)?.id ?? "");
     const signaturePrompt = signaturePromptOf(messages);
     const signature = zaiSignature({ requestId, timestampMs: ts, userId, signaturePrompt });
     const feV = String(auth.meta?.feVersion ?? feVersion);
+    const deviceId = String(auth.meta?.deviceId ?? "") || newZaiDeviceId();
+    const userAgent = String(auth.headers?.["user-agent"] ?? ZAI_UA);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
 
     const body: Record<string, unknown> = {
+      stream: true,
       model,
-      chat_id: chatId,
       messages,
       signature_prompt: signaturePrompt,
-      stream: true,
+      params: {},
+      extra: {},
       features: {
-        enable_thinking: opts.thinking !== false,
-        ...(opts.webSearch ? { web_search: true, auto_web_search: true } : {}),
-        flags: [],
         image_generation: false,
+        web_search: opts.webSearch === true,
+        preview_mode: true,
+        flags: [],
+        auto_web_search: opts.webSearch === true,
+        vlm_tools_enable: false,
+        vlm_web_search_enable: false,
+        vlm_website_mode: false,
+        enable_thinking: opts.thinking !== false,
+        reasoning_effort: "max",
       },
+      variables: zaiVariables(now, tz),
+      chat_id: chatId,
+      id: crypto.randomUUID(),
+      current_user_message_id: crypto.randomUUID(),
+      current_user_message_parent_id: null,
+      background_tasks: { title_generation: true, tags_generation: true },
       files: [],
     };
 
-    const resp = await http(`${ZAI_ORIGIN}/api/v2/chat/completions`, {
+    const query = zaiQuery({
+      requestId,
+      timestampMs: ts,
+      userId,
+      token: auth.token ?? "",
+      chatId,
+      userAgent,
+      timezone: tz,
+      now,
+    });
+
+    const resp = await http(`${ZAI_ORIGIN}/api/v2/chat/completions?${query}`, {
       auth,
       headers: {
         "content-type": "application/json",
+        "accept-language": "en-US",
         "x-fe-version": feV,
         "x-region": "overseas",
         "x-signature": signature,
+        "x-device-id": deviceId,
+        origin: ZAI_ORIGIN,
+        referer: `${ZAI_ORIGIN}/c/${chatId}`,
       },
       json: body,
       signal: opts.signal,
@@ -321,8 +449,9 @@ export const zaiProvider: ProviderDefinition = {
       const p = parsed as { data?: ZaiFrame; error?: { detail?: string; message?: string } } | ZaiFrame;
       const frame = (p && typeof p === "object" && "data" in p && (p as { data?: unknown }).data
         ? (p as { data: ZaiFrame }).data
-        : p) as ZaiFrame;
-
+        : p) as ZaiFrame | string;
+      if (frame === "[DONE]") break;
+      if (typeof frame === "string") continue;
       if (p && typeof p === "object" && (p as { error?: unknown }).error && !("data" in p)) {
         const e = (p as { error?: { detail?: string; message?: string } }).error;
         if (e?.detail || e?.message)

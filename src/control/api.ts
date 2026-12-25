@@ -48,14 +48,20 @@ export interface ControlApiHandle {
 }
 
 /** Register all /api/*, /files/:id, /ui and the /events WebSocket. */
-export function registerControlApi(fastify: FastifyInstance, ctx: DaemonContext): ControlApiHandle {
+export function registerControlApi(
+  fastify: FastifyInstance,
+  ctx: DaemonContext,
+  opts: { noUi?: boolean } = {},
+): ControlApiHandle {
   const check = guard(ctx);
   const onEvent = (event: Parameters<DaemonContext["eventBus"]["publish"]>[0]) => ctx.eventBus.publish(event);
 
-  fastify.get("/ui", async (_req, reply) => {
-    reply.type("text/html; charset=utf-8");
-    return DASHBOARD_HTML(ctx.sessionToken);
-  });
+  if (!opts.noUi) {
+    fastify.get("/ui", async (_req, reply) => {
+      reply.type("text/html; charset=utf-8");
+      return DASHBOARD_HTML(ctx.sessionToken);
+    });
+  }
   fastify.get("/api/session-token", { onRequest: check }, async () => ({ token: ctx.sessionToken }));
 
   // ── providers ────────────────────────────────────────────────────────────
@@ -92,11 +98,25 @@ export function registerControlApi(fastify: FastifyInstance, ctx: DaemonContext)
     try {
       const body = req.body as { providerId: string; accountId?: string; cookies?: Record<string, string>; headers?: Record<string, string>; origin?: string };
       if (!body?.providerId) return reply.code(400).send({ error: "providerId required" });
+      const provider = getProvider(body.providerId);
+      if (!provider) return reply.code(404).send({ error: "unknown provider" });
       const accountId = body.accountId ?? `${body.providerId}:${Date.now().toString(36)}`;
-      const cred = authToCredential({
-        provider: body.providerId, origin: body.origin ?? "", cookies: body.cookies ?? {},
-        headers: body.headers, capturedAt: new Date().toISOString(),
-      }, accountId);
+      const hasCreds = Object.keys(body.cookies ?? {}).length > 0 || Object.keys(body.headers ?? {}).length > 0;
+      // Anonymous providers (longcat) need no credentials: mint their session
+      // shape via captureNoBrowser() instead of registering an empty origin.
+      const auth =
+        !hasCreds && provider.captureNoBrowser
+          ? await provider.captureNoBrowser()
+          : {
+              provider: body.providerId,
+              origin:
+                body.origin ??
+                (provider.loginUrl ? new URL(provider.loginUrl).origin : ""),
+              cookies: body.cookies ?? {},
+              headers: body.headers,
+              capturedAt: new Date().toISOString(),
+            };
+      const cred = authToCredential(auth, accountId);
       const state = await ctx.auth.register(cred);
       return publicAccount(state);
     } catch (err) { return errorBody(reply, err); }
@@ -169,16 +189,19 @@ export function registerControlApi(fastify: FastifyInstance, ctx: DaemonContext)
     await mutateState((state) => { delete state.sessions[id]; });
     return { ok: true };
   });
-  fastify.post("/api/sessions/:id/export", { onRequest: check }, async (req, reply) => {
+  const exportSession = async (req: Parameters<typeof check>[0], reply: FastifyReply) => {
     const state = await getSessionState();
     const s = state.sessions[(req.params as { id: string }).id];
     if (!s) return reply.code(404).send({ error: "unknown session" });
-    const body = (req.body as { format?: string } | undefined)?.format ?? "json";
-    reply.header("content-type", body === "markdown" ? "text/markdown" : "application/json");
-    return body === "markdown"
+    const body = (req.body as { format?: string } | undefined)?.format;
+    const format = body ?? (req.query as { format?: string } | undefined)?.format ?? "json";
+    reply.header("content-type", format === "markdown" ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8");
+    return format === "markdown"
       ? `# ${s.label}\n\n${s.turns.map((t) => `**${t.role}**\n\n${t.content}`).join("\n\n---\n\n")}`
       : JSON.stringify(s, null, 2);
-  });
+  };
+  fastify.get("/api/sessions/:id/export", { onRequest: check }, exportSession);
+  fastify.post("/api/sessions/:id/export", { onRequest: check }, exportSession);
 
   // ── files ────────────────────────────────────────────────────────────────
   fastify.get("/api/files", { onRequest: check }, async () => ({ files: await listBlobs() }));

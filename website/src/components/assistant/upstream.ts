@@ -27,9 +27,10 @@ const PROBE_TIMEOUT_MS = 3000;
 const MODEL_PREFERENCE = [
   "longcat/longcat-chat",
   "longcat/longcat-thinking",
-  "zai/glm-4.7",
-  "gemini/gemini-2.5-flash",
-  "chatgpt/gpt-5",
+  "zai/glm-5.4",
+  "gemini/gemini-flash",
+  "chatgpt/auto",
+  "qwen/qwen3.8-max",
 ];
 
 /** Shown when neither upstream can be reached. */

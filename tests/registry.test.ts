@@ -12,7 +12,7 @@ describe("registry", () => {
 
   it("resolves provider/model strings", () => {
     expect(resolveTarget("zai/glm-5.3")?.model).toBe("glm-5.3");
-    expect(resolveTarget("zai")?.model).toBe("glm-4.7");
+    expect(resolveTarget("zai")?.model).toBe("glm-5.4");
     expect(resolveTarget("qwen3.8-max")?.provider.id).toBe("qwen");
     expect(resolveTarget("nope-unknown")).toBeNull();
   });

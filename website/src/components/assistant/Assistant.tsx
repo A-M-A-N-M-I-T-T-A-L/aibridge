@@ -195,21 +195,29 @@ export default function Assistant() {
     const trimmed = text.trim();
     if (trimmed === "" || busyRef.current) return;
     setDraft("");
-    setMessages((prev) => [
-      ...prev,
+    /* keep messagesRef in sync immediately: respond() reads the history
+       synchronously, before React re-renders with the new turn. */
+    const next: Msg[] = [
+      ...messagesRef.current,
       { id: nextId++, role: "user", content: trimmed },
       { id: nextId++, role: "assistant", content: "" },
-    ]);
+    ];
+    messagesRef.current = next;
+    setMessages(next);
     void respond();
   }
 
   async function onRetry() {
     if (busyRef.current) return;
     /* drop the offline note and force a fresh probe before answering again */
-    setMessages((prev) => prev.filter((m) => !(m.note && m.role === "assistant")));
+    const next: Msg[] = [
+      ...messagesRef.current.filter((m) => !(m.note && m.role === "assistant")),
+      { id: nextId++, role: "assistant", content: "" },
+    ];
+    messagesRef.current = next;
     setUpstream(null);
     upstreamRef.current = null;
-    setMessages((prev) => [...prev, { id: nextId++, role: "assistant", content: "" }]);
+    setMessages(next);
     void respond();
   }
 

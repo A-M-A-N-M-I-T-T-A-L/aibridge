@@ -1,5 +1,7 @@
 # WebChat-to-API: Architecture
 
+> **Implementation note (2026-12-25).** The package and CLI shipped as **`aibridge`** (renamed 2026-10-28). `webbridge` remains the design working name; wire-extension keys (`x_webbridge`) and legacy env vars (`WEBBRIDGE_HOME`, `WEBBRIDGE_KEY`) keep their names for compatibility. CLI defaults: `serve`/`open` on port 8787, `start` on port 4141 (config `server.port` defaults to 4141); `--no-ui` hides `/ui` while keeping the REST/WS control plane.
+>
 > Working name: **`webbridge`**. An open-source npm package that exposes AI chat websites (Qwen, DeepSeek, Z.ai, and others) as a local **OpenAI-compatible API**, with session handling, tool-call emulation, attachments, streaming, multi-account rate limiting, and an optional task orchestrator. Includes a TUI and a web dashboard.
 
 ---

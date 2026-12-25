@@ -1,4 +1,5 @@
 import type WebSocket from "ws";
+import fs from "node:fs";
 
 /**
  * Pull cookies straight out of a RUNNING, signed-in Chrome over the Chrome
@@ -45,8 +46,9 @@ export class CdpUnavailableError extends Error {
     const ports = triedPorts.join(", ");
     super(
       `no Chrome with remote debugging on port ${ports}\n` +
-        `  Close Chrome completely, then relaunch it with the debugger open:\n` +
-        `    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222\n` +
+        `  (Brave and Chromium work too — Chrome, Brave or Chromium started with the flag is fine.)\n` +
+        `  Close the browser completely, then relaunch it with the debugger open:\n` +
+        `    ${relaunchCommand(triedPorts[0] ?? 9222)}\n` +
         `  (Chrome refuses the flag on the default profile when it is already running, so the restart is required — ` +
         `tabs restore afterwards)`,
     );
@@ -71,8 +73,34 @@ export function chromeExecutablePaths(): string[] {
   return [...new Set(out)];
 }
 
+/** Brave/Chromium-family executables (Brave is Chromium, so CDP works identically). */
+export function braveExecutablePaths(): string[] {
+  const bases = [
+    process.env["ProgramFiles(x86)"],
+    process.env["ProgramFiles"],
+    process.env["LOCALAPPDATA"],
+  ].filter((b): b is string => Boolean(b));
+  const out: string[] = [];
+  for (const b of bases) {
+    out.push(`${b}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe`);
+  }
+  return [...new Set(out)];
+}
+
+/** Every supported Chromium-family browser path, Chrome first. */
+export function browserExecutablePaths(): string[] {
+  return [...chromeExecutablePaths(), ...braveExecutablePaths()];
+}
+
 export function relaunchCommand(port = 9222): string {
-  const exe = chromeExecutablePaths()[0] ?? "chrome.exe";
+  const installed = browserExecutablePaths().find((p) => {
+    try {
+      return fs.existsSync(p);
+    } catch {
+      return false;
+    }
+  });
+  const exe = installed ?? browserExecutablePaths()[0] ?? "chrome.exe";
   return `"${exe}" --remote-debugging-port=${port}`;
 }
 

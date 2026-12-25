@@ -3,7 +3,7 @@
 > Source of truth: `ARCHITECTURE.md` (the `webbridge` design, 1192 lines).
 > Living tracker — update as work progresses. Legend: `[ ]` todo · `[~]` in progress · `[x]` done.
 
-Today: 2026-11-19. Repo dir `websession_as_api`, package name stays `aibridge`.
+Today: 2026-12-25. Repo dir `websession_as_api`, package name stays `aibridge`.
 
 ---
 
@@ -13,7 +13,7 @@ Today: 2026-11-19. Repo dir `websession_as_api`, package name stays `aibridge`.
   147 existing tests, the tsup/dts build and the working adapters for no functional gain. Documented in README.
 - [x] Published name stays `aibridge` (already renamed once). `webbridge` is the product working name;
       wire extensions use the doc's `x_webbridge` key. No second rename.
-- [x] `legacyToAdapter()` wraps all 15 existing `ProviderDefinition` adapters into `ProviderAdapter`.
+- [x] `legacyToAdapter()` wraps all existing `ProviderDefinition` adapters into `ProviderAdapter`.
 - [x] Primary integration point is `createDaemon()`; TUI + web dashboard are thin clients of the control API.
 - [x] Live testing uses anonymous longcat only (no authenticated live calls without user permission).
 
@@ -109,6 +109,41 @@ Today: 2026-11-19. Repo dir `websession_as_api`, package name stays `aibridge`.
 - [x] Committed on `main`: "Implement webbridge architecture: core pipeline, tool
       emulation, sessions, media, control plane and dashboard" (see `git log -1`)
 
+## Phase 13 — Full QA pass, live providers, consistency (2026-12-25)
+- [x] Raw-CDP browser capture (`src/core/browser-capture.ts`): `--from-chrome` drives a
+      throwaway tab through `provider.capture()`, gates on `isLoggedIn()` (10 s poll),
+      merges the cookie jar, closes the tab; Brave executable paths in `chrome-cookies.ts`
+- [x] Live `login --from-chrome 9222` on the user's real Brave profile: qwen, zai,
+      deepseek, gemini, chatgpt captured; grok/kimi/mimo fail cleanly (not signed in)
+- [x] Provider fixes: deepseek bare continuation frames (`{"v":"..."}`) — live chat OK
+      stream + non-stream; qwen SPA version `0.3.74`, validate headers, WAF JSON/HTML
+      surfaced (live chat blocked upstream by `FAIL_SYS_USER_VALIDATE`); zai models
+      glm-5.4/5.3-flash/5.3, signed query + `x-device-id`, captcha error surfaced
+      (live chat blocked by `FRONTEND_CAPTCHA_REQUIRED`); gemini live chat OK;
+      longcat live OK; chatgpt validate live OK (chat blocked by Sentinel Turnstile)
+- [x] Copilot marked beta; registry test updated for glm-5.4
+- [x] CLI consistency: `doctor` prints resolved session home, `login --all` skips
+      beta/anonymous, `list` wording, error hint cleanup, `start --no-ui` wired to
+      `createDaemon({ noUi })` (hides `/ui`, API stays up)
+- [x] Control API: `POST /api/accounts` 404 for unknown providers, derives origin
+      from `loginUrl`, anonymous providers mint via `captureNoBrowser()`; dashboard
+      live traffic panel, connect snippets use real origin/key, new-key propagation,
+      favicon
+- [x] Dashboard tested end-to-end in Brave (all 11 tabs, account add/delete, playground
+      non-stream + stream, key generation, logs, traffic, WS events, zero console errors)
+- [x] Gateway live tested through daemon: keyless + key enforcement (401/200),
+      non-stream + SSE stream, sessions/metrics/logs/WS events populate
+- [x] Website: provider counts/tiers (4 live + 6 beta + 6 roadmap), glm-5.4 examples,
+      docs copy buttons hydrated (`client:load`), assistant history fix (newest turn
+      included), live assistant reply through local gateway, all pages verified in Brave
+- [x] Tests: +10 regression tests → **221 tests / 29 files** (browser-capture fake CDP,
+      chrome-cookies Brave paths, qwen WAF/validate envelope, deepseek bare delta,
+      control accounts origin/anonymous/404 + headless noUi + session export GET)
+- [x] Docs reconciled: README provider table/commands/counts, AGENTS status/gotchas,
+      TESTING counts + `--from-chrome`, ARCHITECTURE implementation note, REPORT.md
+- [x] Final `tsc --noEmit` + `npm test` (221/29) + `npm run build` + website
+      `npm run check` + `npm run build`
+
 ---
 
 ## Progress log
@@ -118,3 +153,5 @@ Today: 2026-11-19. Repo dir `websession_as_api`, package name stays `aibridge`.
   final success retry pending cooldown.
 - 2026-11-19 — Final verification: 211 tests / 28 files green, typecheck + both builds clean,
   dashboard verified in browser with zero console errors, docs + README + AGENTS + TASK updated.
+- 2026-12-25 — Phase 13 full QA pass: live Brave `--from-chrome` captures and calls,
+  provider + control + dashboard + website fixes, 221 tests / 29 files green, REPORT.md written.

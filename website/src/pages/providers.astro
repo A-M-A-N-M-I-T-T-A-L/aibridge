@@ -13,7 +13,7 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
 
 <Base
   title="Providers, aibridge"
-  description="Provider matrix for aibridge: five live captures (LongCat, MiMo, Z.ai, Qwen, DeepSeek), Kimi, ChatGPT, Copilot, Gemini and Grok in beta, Claude and Perplexity researched next, plus the roadmap tracked as research."
+  description="Provider matrix for aibridge: four live captures (LongCat, Z.ai, Qwen, DeepSeek), Kimi, MiMo, ChatGPT, Copilot, Gemini and Grok in beta, Claude and Perplexity researched next, plus the roadmap tracked as research."
   active="providers"
 >
   <section class="page-head">
@@ -30,13 +30,13 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
       <dl class="tiers" data-reveal>
         <div class="tier">
           <dt class="tier-name">live</dt>
-          <dd class="tier-marks" aria-hidden="true">+++++</dd>
-          <dd class="tier-num num">5</dd>
+          <dd class="tier-marks" aria-hidden="true">++++</dd>
+          <dd class="tier-num num">4</dd>
         </div>
         <div class="tier">
           <dt class="tier-name">beta</dt>
-          <dd class="tier-marks is-beta" aria-hidden="true">+++++</dd>
-          <dd class="tier-num num">5</dd>
+          <dd class="tier-marks is-beta" aria-hidden="true">++++++</dd>
+          <dd class="tier-num num">6</dd>
         </div>
         <div class="tier">
           <dt class="tier-name">roadmap</dt>
@@ -77,22 +77,15 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
           </p>
         </li>
         <li data-reveal>
-          <h3>Xiaomi MiMo, the AI Studio web session</h3>
+          <h3>chat.z.ai, signed browser sessions</h3>
           <p>
-            Xiaomi retired the old anonymous free-ai API with its V2.5 models; the
-            free quota now lives in the AI Studio web app. aibridge captures your
-            browser cookies there (the auth cookie is httpOnly, pulled from the
-            browser jar), drives the site’s own SSE chat endpoint, and splits the
-            inline thinking tags into proper reasoning deltas.
-          </p>
-        </li>
-        <li data-reveal>
-          <h3>chat.z.ai, the friendliest entry point</h3>
-          <p>
-            Guest mode serves <strong>glm-4.7</strong> with no account at all;
-            signing in unlocks the <strong>GLM-5.x</strong> family. Every request
-            is signed with a two-layer HMAC header, and the site’s positional
-            stream rewrites are buffered before they reach your client.
+            Every request is signed with a two-layer HMAC header and carries a
+            browser-shaped query string; the catalog now serves the
+            <strong>GLM-5.x</strong> family (glm-5.4, glm-5.3-flash, glm-5.3).
+            The chat endpoint also expects a browser-minted captcha token, so plain
+            HTTP completions report <code>FRONTEND_CAPTCHA_REQUIRED</code> until the
+            web app has minted one. Positional stream rewrites are buffered before
+            they reach your client.
           </p>
         </li>
         <li data-reveal>
@@ -134,10 +127,13 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
           reference, in two flavors: the classic <code>refresh_token</code> flow on
           kimi.moonshot.cn (full features: conversations, files, agents) and the
           newer <code>kimi-auth</code> JWT on www.kimi.com (basic chat over Connect
-          RPC). It’s marked beta until it survives live smoke tests with real
-          accounts. Beside it sit <strong>ChatGPT, GitHub Copilot, Gemini and
-          Grok</strong>, implemented and wire-tested, each waiting on a live
-          session to graduate.
+          RPC). <strong>Xiaomi MiMo</strong> drives the AI Studio web session:
+          browser cookies there (the auth cookie is httpOnly, pulled from the
+          browser jar) feed the site’s own SSE chat endpoint, and inline thinking
+          tags split into proper reasoning deltas. Beside them sit
+          <strong>ChatGPT, GitHub Copilot, Gemini and Grok</strong>, implemented
+          and wire-tested, each waiting on a live session to graduate. All six are
+          marked beta until they survive live smoke tests with real accounts.
         </p>
       </div>
     </div>

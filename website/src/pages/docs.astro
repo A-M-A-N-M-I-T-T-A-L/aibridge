@@ -12,12 +12,12 @@ const quickstartCmd = `npm i -g aibridge
 aibridge login qwen
 aibridge status
 aibridge serve --port 8787
-aibridge call zai/glm-4.7 -p "ping"`;
+aibridge call longcat -p "ping"`;
 
 /* prebuilt highlight spans, injected into the wire-shape window as HTML */
 const wireShape = `<span class="t-dim"># streamed chunk — content + reasoning</span>
 data: {"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
-       "model":"zai/glm-4.7",
+       "model":"zai/glm-5.4",
        "choices":[{"index":0,"delta":{"content":"pong","reasoning_content":"…"},"finish_reason":null}]}
 
 <span class="t-dim"># final chunk + usage + generated-file metadata</span>
@@ -58,7 +58,7 @@ const cliRows = [
   },
   {
     name: 'aibridge doctor',
-    html: `Checks your Node version, browser reachability, and per-provider capture health. Run this first when anything looks wrong.`,
+    html: `Prints your Node version, session home, registered providers and saved-session timestamps. Run this first when anything looks wrong.`,
   },
   {
     name: 'aibridge start [--no-ui]',
@@ -113,11 +113,11 @@ const troubleshooting: FaqItem[] = [
   },
   {
     question: 'z.ai captcha',
-    html: `<p>chat.z.ai sits behind Aliyun WAF. If the login window asks for a captcha, solve it once; the capture continues from there, and nobody at aibridge ever sees it happen.</p>`,
+    html: `<p>chat.z.ai sits behind a WAF and its chat endpoint expects a browser-minted captcha token. A captured session validates, but plain-HTTP completions answer <code>FRONTEND_CAPTCHA_REQUIRED</code> — use the z.ai web UI until the token flow is automated.</p>`,
   },
   {
     question: 'qwen page updated itself',
-    html: `<p>Qwen’s SPA checks a version header. The client pins the version it captured; if the site ships a new one under you, a relogin re-syncs the header and the session comes back.</p>`,
+    html: `<p>Qwen’s SPA checks a version header. The client pins the version it captured; if the site ships a new one under you, a relogin re-syncs the header. If Qwen’s WAF then answers with <code>FAIL_SYS_USER_VALIDATE</code>, the web UI asks for the same captcha — the adapter surfaces that error instead of returning an empty reply.</p>`,
   },
   {
     question: 'DeepSeek dies overnight',
@@ -157,7 +157,7 @@ const troubleshooting: FaqItem[] = [
       <div class="code" data-reveal>
         <div class="code-head">
           <span class="code-label"><span class="sign">$</span>aibridge login qwen</span>
-          <CopyButton className="code-copy" label="copy" text={quickstartCmd} />
+          <CopyButton client:load className="code-copy" label="copy" text={quickstartCmd} />
         </div>
         <pre><code><span class="t-dim"># 1  install, Node 20 or newer</span>
 $ npm i -g aibridge
@@ -167,7 +167,7 @@ $ aibridge login qwen
 $ aibridge serve --port 8787
 
 <span class="t-dim"># 3  first call, straight from the shell</span>
-$ aibridge call zai/glm-4.7 -p <span class="t-signal">"ping"</span></code></pre>
+$ aibridge call longcat -p <span class="t-signal">"ping"</span></code></pre>
       </div>
     </div>
   </section>
@@ -184,15 +184,15 @@ $ aibridge call zai/glm-4.7 -p <span class="t-signal">"ping"</span></code></pre>
             <div class="code" data-reveal>
               <div class="code-head">
                 <span class="code-label"><span class="sign">$</span>aibridge models</span>
-                <CopyButton className="code-copy" label="copy" text={'aibridge models'} />
+                <CopyButton client:load className="code-copy" label="copy" text={'aibridge models'} />
               </div>
               <pre><code><span class="t-dim"># one id per line, shaped provider/model</span>
 qwen/qwen3.8-max
 qwen/qwen3.7-max
 qwen/qwen3.7-plus
 qwen/qwen3.6-plus
-qwen/qwen3-coder-plus
-<span class="t-dim"># 52 more, 56 in all</span></code></pre>
+qwen/qwen3.5-plus
+<span class="t-dim"># 48 more, 53 in all</span></code></pre>
             </div>
             <div class="doc-prose mt-5" data-reveal>
               <p>
@@ -208,7 +208,7 @@ qwen/qwen3-coder-plus
         <li class="doc-part">
           <section class="section" id="cli" aria-labelledby="cli-title">
             <div class="section-head" data-reveal>
-              <h2 id="cli-title">Eight commands, no configuration file</h2>
+              <h2 id="cli-title">Ten commands, no configuration file</h2>
             </div>
             <div data-reveal>
               <DocsTable

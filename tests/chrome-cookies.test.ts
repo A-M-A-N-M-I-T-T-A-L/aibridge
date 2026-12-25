@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { hostMatches, chromeExecutablePaths, relaunchCommand, CdpUnavailableError } from "../src/core/chrome-cookies.js";
+import {
+  hostMatches,
+  chromeExecutablePaths,
+  braveExecutablePaths,
+  browserExecutablePaths,
+  relaunchCommand,
+  CdpUnavailableError,
+} from "../src/core/chrome-cookies.js";
 
 describe("chrome cookie host matching", () => {
   it("matches exact, subdomain and parent-domain cookies", () => {
@@ -33,6 +40,15 @@ describe("chrome discovery", () => {
     for (const p of paths) expect(p).toContain("chrome.exe");
   });
 
+  it("lists Brave paths and keeps Chrome first in the combined browser list", () => {
+    const brave = braveExecutablePaths();
+    expect(brave.length).toBeGreaterThan(0);
+    for (const p of brave) expect(p).toContain("brave.exe");
+    const all = browserExecutablePaths();
+    expect(all.slice(0, chromeExecutablePaths().length)).toEqual(chromeExecutablePaths());
+    expect(all.some((p) => p.includes("brave.exe"))).toBe(true);
+  });
+
   it("prints a copy-pasteable relaunch command with the port", () => {
     const cmd = relaunchCommand(9222);
     expect(cmd).toContain("--remote-debugging-port=9222");
@@ -45,6 +61,7 @@ describe("CdpUnavailableError", () => {
     const e = new CdpUnavailableError([9222, 9223]);
     expect(e.message).toContain("no Chrome with remote debugging on port 9222, 9223");
     expect(e.message).toContain("--remote-debugging-port=9222");
+    expect(e.message).toContain("Brave");
     expect(e.name).toBe("CdpUnavailableError");
   });
 });

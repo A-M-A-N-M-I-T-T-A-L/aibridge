@@ -5,6 +5,7 @@ import path from "node:path";
 import { createDaemon } from "../src/daemon/index.js";
 import { providers } from "../src/core/registry.js";
 import { saveSession } from "../src/core/session-store.js";
+import { mutateState } from "../src/sessions/store.js";
 import type { DaemonHandle } from "../src/daemon/index.js";
 import type { ProviderDefinition, ChatChunk } from "../src/core/types.js";
 
@@ -29,11 +30,22 @@ const fake: ProviderDefinition = {
   },
 };
 
+let loginOrigin: string | undefined;
+const fakeLogin: ProviderDefinition = {
+  id: "gwxlogin", name: "Fake Login", loginUrl: "https://login.example.test/sign-in?x=1",
+  models: ["gwx-m"], defaultModel: "gwx-m",
+  async isLoggedIn() { return true; },
+  async capture() { throw new Error("n/a"); },
+  async validate(auth) { loginOrigin = auth.origin; },
+  async *chat(): AsyncGenerator<ChatChunk> {},
+};
+
 let daemon: DaemonHandle;
 let token: string;
 
 beforeAll(async () => {
   providers["gwx"] = fake;
+  providers["gwxlogin"] = fakeLogin;
   await saveSession(await fake.captureNoBrowser!());
   daemon = await createDaemon({ port: 0, host: "127.0.0.1", logLevel: "error" });
   token = daemon.context.sessionToken;
@@ -61,6 +73,79 @@ describe("daemon control plane", () => {
     const ok = await daemon.fastify.inject({ method: "GET", url: "/api/providers", headers: { "x-webbridge-token": token } });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().providers.some((p: { id: string }) => p.id === "longcat")).toBe(true);
+  });
+
+  it("rejects unknown providers and derives origins for account capture", async () => {
+    const h = { "x-webbridge-token": token };
+    const unknown = await daemon.fastify.inject({ method: "POST", url: "/api/accounts", headers: h, payload: {
+      providerId: "nope",
+    } });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json().error).toBe("unknown provider");
+
+    // Anonymous provider with no credentials: captureNoBrowser() supplies the session shape.
+    const anon = await daemon.fastify.inject({ method: "POST", url: "/api/accounts", headers: h, payload: {
+      providerId: "gwx", accountId: "gwx:anon",
+    } });
+    expect(anon.statusCode).toBe(200);
+    expect(anon.json().state).toBe("ACTIVE");
+    await daemon.fastify.inject({ method: "DELETE", url: "/api/accounts/gwx%3Aanon", headers: h });
+
+    // Cookie-only capture derives origin from the provider's loginUrl.
+    loginOrigin = undefined;
+    const withCookies = await daemon.fastify.inject({ method: "POST", url: "/api/accounts", headers: h, payload: {
+      providerId: "gwxlogin", accountId: "gwxlogin:main", cookies: { sid: "abc" },
+    } });
+    expect(withCookies.statusCode).toBe(200);
+    expect(withCookies.json().state).toBe("ACTIVE");
+    expect(loginOrigin).toBe("https://login.example.test");
+    await daemon.fastify.inject({ method: "DELETE", url: "/api/accounts/gwxlogin%3Amain", headers: h });
+  });
+
+  it("exports a stateful session over GET (dashboard link) and POST", async () => {
+    await mutateState((state) => {
+      state.sessions["s_demo"] = {
+        id: "s_demo", provider: "gwx", accountId: "gwx:main", conversationId: "c1",
+        prefixHash: "abc", tokenEstimate: 12, lastUsed: Date.now(), status: "ACTIVE",
+        label: "[webbridge] demo", turns: [
+          { idx: 0, role: "user", content: "hi", contentHash: "h1", cumulativeHash: "c1" },
+          { idx: 1, role: "assistant", content: "hello", contentHash: "h2", cumulativeHash: "c2" },
+        ],
+      };
+    });
+    const h = { "x-webbridge-token": token };
+
+    // The dashboard opens this URL in a new tab with ?token= (no header).
+    const viaGet = await daemon.fastify.inject({ method: "GET", url: `/api/sessions/s_demo/export?token=${token}` });
+    expect(viaGet.statusCode).toBe(200);
+    expect(viaGet.headers["content-type"]).toContain("application/json");
+    expect(viaGet.json().id).toBe("s_demo");
+
+    const md = await daemon.fastify.inject({ method: "GET", url: `/api/sessions/s_demo/export?token=${token}&format=markdown` });
+    expect(md.statusCode).toBe(200);
+    expect(md.headers["content-type"]).toContain("text/markdown");
+    expect(md.body).toContain("**assistant**");
+
+    const viaPost = await daemon.fastify.inject({ method: "POST", url: "/api/sessions/s_demo/export", headers: h, payload: { format: "markdown" } });
+    expect(viaPost.statusCode).toBe(200);
+    expect(viaPost.body).toContain("**user**");
+
+    const missing = await daemon.fastify.inject({ method: "GET", url: `/api/sessions/nope/export?token=${token}` });
+    expect(missing.statusCode).toBe(404);
+
+    await daemon.fastify.inject({ method: "DELETE", url: "/api/sessions/s_demo", headers: h });
+  });
+
+  it("hides /ui when created headless", async () => {
+    const headless = await createDaemon({ port: 0, host: "127.0.0.1", logLevel: "error", noUi: true });
+    try {
+      const ui = await headless.fastify.inject({ method: "GET", url: "/ui" });
+      expect(ui.statusCode).toBe(404);
+      const health = await headless.fastify.inject({ method: "GET", url: "/health" });
+      expect(health.statusCode).toBe(200);
+    } finally {
+      await headless.close();
+    }
   });
 
   it("manages accounts, sessions, config, logs and metrics", async () => {
@@ -128,6 +213,7 @@ describe("daemon control plane", () => {
 afterAll(async () => {
   await daemon?.close();
   delete providers["gwx"];
+  delete providers["gwxlogin"];
   delete process.env.WEBBRIDGE_KEY;
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
 });

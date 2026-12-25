@@ -91,10 +91,16 @@ export class DeepSeekStreamParser {
       throw new ProviderRequestError("deepseek", `model error: ${this.failed}`);
     }
 
-    // full-object frame
-    if (d.p === undefined && d.v) {
+    // full-object frame, or bare continuation delta
+    if (d.p === undefined && d.v !== undefined) {
       const v = d.v as unknown;
-      if (v && typeof v === "object" && "response" in (v as Record<string, unknown>)) {
+      if (typeof v === "string") {
+        // Live wire (verified 2026-12-25): continuation deltas arrive as bare
+        // {"v":"..."} frames that append to the last fragment
+        // (e.g. initial "D", then "EEP", "SEE", "K", "_OK").
+        if (this.fragments.length) lastAppend(v);
+        else this.content += v;
+      } else if (v && typeof v === "object" && "response" in (v as Record<string, unknown>)) {
         applyFull((v as { response: Record<string, unknown> }).response as never);
       }
       this.project(out);

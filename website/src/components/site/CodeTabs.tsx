@@ -9,12 +9,12 @@ const curlCode = `$ <span class="t-signal">aibridge serve --port 8787</span>
 $ curl -s <span class="t-signal">http://127.0.0.1:8787/v1/chat/completions</span> \\
     -H "authorization: bearer aibridge" \\
     -H "content-type: application/json" \\
-    -d '{"model": "zai/glm-4.7",
+    -d '{"model": "zai/glm-5.4",
          "messages": [{"role": "user", "content": "ping"}],
          "stream": true}'
 
 <span class="t-dim">data: </span>{"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
-       "model":"zai/glm-4.7",
+       "model":"zai/glm-5.4",
        "choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":null}]}
 <span class="t-dim">data: </span>[DONE]`;
 

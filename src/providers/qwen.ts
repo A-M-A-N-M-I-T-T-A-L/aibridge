@@ -20,7 +20,7 @@ import { sleep } from "../core/config.js";
 export const QWEN_ORIGIN = "https://chat.qwen.ai";
 
 /** SPA build id for the `version` header — scraped at capture when possible. */
-const FALLBACK_SPA_VERSION = "0.2.91";
+const FALLBACK_SPA_VERSION = "0.3.74";
 
 const DEFAULT_UA_QWEN =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
@@ -106,12 +106,21 @@ export const qwenProvider: ProviderDefinition = {
     // Try to learn the live SPA build id for the `version` header.
     let spaVersion = stash.spaVersion ?? FALLBACK_SPA_VERSION;
     try {
-      const html = await page.evaluate(() =>
+      const htmlRaw = await page.evaluate(() =>
         fetch(`${location.origin}/`, { credentials: "include" })
           .then((r) => r.text())
           .catch(() => ""),
       );
-      const m = /version[\"'\\s:=]+(\d+\.\d+\.\d+)/.exec(String(html ?? ""));
+      // The `version` header the SPA sends is its build id (e.g. 0.3.74),
+      // which appears in the bundle path `qwen-chat-fe/<build>/`. The root
+      // HTML also contains an unrelated `"version":"0.4.4"` config value, so
+      // match the bundle build first.
+      const html = String(htmlRaw ?? "");
+      const m =
+        /qwen-chat-fe\/(\d+\.\d+\.\d+)/.exec(html) ??
+        /Version","(\d+\.\d+\.\d+)/.exec(html) ??
+        /build="(\d+\.\d+\.\d+)/.exec(html) ??
+        /version["'\s:=]+(\d+\.\d+\.\d+)/.exec(html);
       if (m) spaVersion = m[1];
     } catch {
       /* keep fallback */
@@ -128,13 +137,33 @@ export const qwenProvider: ProviderDefinition = {
   },
 
   async validate(auth) {
+    // /api/v1/auths/ requires the SPA's client headers (`source` + `version`);
+    // without them it answers 401 even for a valid token. /api/v2/auths/ is the
+    // same identity endpoint in the wrapped envelope, but v1 is cheap and flat.
+    const spaVersion = String((auth.meta?.spaVersion as string) ?? stash.spaVersion ?? FALLBACK_SPA_VERSION);
     const resp = await http(`${QWEN_ORIGIN}/api/v1/auths/`, {
       auth,
-      headers: { authorization: `Bearer ${auth.token}` },
+      headers: {
+        ...CLIENT_HINTS,
+        "user-agent": DEFAULT_UA_QWEN,
+        authorization: `Bearer ${auth.token}`,
+        source: "web",
+        version: spaVersion,
+        "x-request-id": crypto.randomUUID(),
+        origin: QWEN_ORIGIN,
+        referer: `${QWEN_ORIGIN}/`,
+      },
       timeoutMs: 20_000,
     });
     if (!resp.ok) throw new AuthExpiredError("qwen", `HTTP ${resp.status}`);
-    await resp.arrayBuffer().catch(() => undefined);
+    const body = await resp.text().catch(() => "");
+    // A valid token returns the user object; a WAF/expired reply comes back as
+    // 200 with an envelope instead.
+    let parsed: { success?: boolean; data?: { code?: string }; code?: string; id?: string } | null = null;
+    try { parsed = JSON.parse(body) as { success?: boolean; data?: { code?: string }; code?: string; id?: string }; } catch { /* non-JSON is fine */ }
+    if (parsed && (parsed.success === false || parsed.code === "Unauthorized" || parsed.data?.code === "Unauthorized")) {
+      throw new AuthExpiredError("qwen", `auths rejected the session (${parsed.data?.code ?? parsed.code ?? "unauthorized"})`);
+    }
   },
 
   async *chat(auth, messages, opts) {
@@ -251,32 +280,81 @@ export const qwenProvider: ProviderDefinition = {
 
     let thoughtEmitted = 0;
 
-    for await (const ev of sseEvents(resp, opts.signal)) {
-      if (ev.data === "true" || ev.data === "[DONE]") break;
-      if (!ev.data) continue;
+    // Qwen answers WAF/captcha rejections with HTTP 200 + a plain JSON/HTML
+    // body ({"ret":["FAIL_SYS_USER_VALIDATE",...]}) instead of SSE. Check the
+    // content type first so JSON is parsed (and surfaced as an error) rather
+    // than silently producing an empty stream.
+    const ctype = (resp.headers.get("content-type") ?? "").toLowerCase();
+    let frames: AsyncIterable<string> | string[];
+    if (ctype.includes("text/event-stream")) {
+      frames = (async function* () {
+        for await (const ev of sseEvents(resp, opts.signal)) {
+          if (ev.data === "true" || ev.data === "[DONE]") return;
+          if (ev.data) yield ev.data;
+        }
+      })();
+    } else {
+      const text = (await resp.text().catch(() => "")).trim();
+      if (/^data:/m.test(text)) {
+        // SSE served with a non-SSE content type.
+        frames = text
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith("data:"))
+          .map((l) => l.slice(5).trim())
+          .filter((d) => d && d !== "true" && d !== "[DONE]");
+      } else if (text) {
+        let jsonOk = true;
+        try { JSON.parse(text); } catch { jsonOk = false; }
+        if (!jsonOk) {
+          const waf = /RGV587|FAIL_SYS_USER_VALIDATE|aliyun_waf|punish|_____tmd_____/i.test(text);
+          throw new ProviderRequestError(
+            "qwen",
+            waf
+              ? "Qwen anti-bot WAF challenge — open chat.qwen.ai in your browser, clear the captcha, then retry"
+              : `unexpected non-SSE response: ${text.slice(0, 300)}`,
+            403,
+            text,
+          );
+        }
+        frames = [text];
+      } else {
+        frames = [];
+      }
+    }
+
+    for await (const raw of frames) {
+      if (!raw) continue;
       let parsed: unknown;
-      try { parsed = JSON.parse(ev.data); } catch { continue; }
+      try { parsed = JSON.parse(raw); } catch { continue; }
       const p = parsed as {
         response_id?: string;
         choices?: { delta?: QwenDelta }[];
         usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
         success?: boolean;
-        data?: { code?: string; num?: number; details?: string };
+        data?: { code?: string; num?: number; details?: string; url?: string };
         error?: { message?: string; code?: string; details?: string };
         ret?: string[];
       };
 
-      if (p?.success === false || p?.error || p?.ret?.length) {
-        const code = p?.data?.code ?? p?.error?.code ?? p?.ret?.[0] ?? "error";
+      if (p?.ret?.length) {
+        const code = p.ret[0];
+        const msg =
+          code === "FAIL_SYS_USER_VALIDATE"
+            ? "Qwen anti-bot WAF challenge (FAIL_SYS_USER_VALIDATE) — open chat.qwen.ai in your browser, clear the captcha, then retry"
+            : `upstream ${code}`;
+        throw new ProviderRequestError("qwen", msg, 403, raw);
+      }
+      if (p?.success === false || p?.error) {
+        const code = p?.data?.code ?? p?.error?.code ?? "error";
         if (code === "RateLimited") {
           throw new ProviderRequestError(
             "qwen",
             `Rate limited for ~${p?.data?.num ?? "?"} hours (quota)`,
             429,
-            ev.data,
+            raw,
           );
         }
-        throw new ProviderRequestError("qwen", `upstream ${code}: ${p?.error?.message ?? p?.data?.details ?? ""}`, undefined, ev.data);
+        throw new ProviderRequestError("qwen", `upstream ${code}: ${p?.error?.message ?? p?.data?.details ?? ""}`, undefined, raw);
       }
 
       const delta = p?.choices?.[0]?.delta;

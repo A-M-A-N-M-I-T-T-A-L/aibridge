@@ -30,21 +30,21 @@ const LIVE: Provider[] = [
     site: "chat.qwen.ai",
     url: "https://chat.qwen.ai",
     auth: "browser login",
-    models: "qwen-max, qwen-plus, qwen3-*",
+    models: "qwen3.8-max, qwen3.7-plus, qwen3-*",
   },
   {
     name: "zai",
     site: "chat.z.ai",
     url: "https://chat.z.ai",
-    auth: "guest ok, login for more",
-    models: "glm-4.7 free, GLM-5.x on login",
+    auth: "browser login (signed requests)",
+    models: "glm-5.4, glm-5.3-flash, glm-5.3",
   },
   {
     name: "deepseek",
     site: "chat.deepseek.com",
     url: "https://chat.deepseek.com",
     auth: "browser login, wasm PoW",
-    models: "chat, reasoner",
+    models: "deepseek-chat, deepseek-reasoner",
   },
   {
     name: "longcat",
@@ -52,13 +52,6 @@ const LIVE: Provider[] = [
     url: "https://longcat.chat",
     auth: "none, anonymous",
     models: "longcat-chat, longcat-thinking",
-  },
-  {
-    name: "mimo",
-    site: "aistudio.xiaomimimo.com",
-    url: "https://aistudio.xiaomimimo.com",
-    auth: "browser login, httpOnly cookies",
-    models: "mimo-v2.5-pro, mimo-v2.5",
   },
 ];
 
@@ -69,6 +62,13 @@ const BETA: Provider[] = [
     url: "https://www.kimi.com",
     auth: "browser login (2 token shapes)",
     models: "kimi, kimi-search, kimi-research",
+  },
+  {
+    name: "mimo",
+    site: "aistudio.xiaomimimo.com",
+    url: "https://aistudio.xiaomimimo.com",
+    auth: "browser login, httpOnly cookies",
+    models: "mimo-v2.5-pro, mimo-v2.5",
   },
   {
     name: "chatgpt",
@@ -88,7 +88,7 @@ const BETA: Provider[] = [
     name: "gemini",
     site: "gemini.google.com",
     url: "https://gemini.google.com/app",
-    auth: "Cookie-header export (Google session)",
+    auth: "browser login or Cookie-header export",
     models: "gemini-flash, gemini-pro",
   },
   {

@@ -33,6 +33,8 @@ export interface DaemonOptions {
   onLog?: (line: string) => void;
   /** Generate a key on first run when missing (default false to keep loopback clients working). */
   generateKey?: boolean;
+  /** Headless mode: skip the bundled /ui dashboard (API + control REST/WS only). */
+  noUi?: boolean;
 }
 
 export interface DaemonHandle {
@@ -209,7 +211,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     return reply;
   });
 
-  const control: ControlApiHandle = registerControlApi(fastify, ctx);
+  const control: ControlApiHandle = registerControlApi(fastify, ctx, { noUi: opts.noUi });
 
   const start = async (): Promise<void> => { await fastify.listen({ port, host }); };
   const close = async (): Promise<void> => {

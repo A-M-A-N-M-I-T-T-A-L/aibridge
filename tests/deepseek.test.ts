@@ -56,6 +56,22 @@ describe("deepseek stream parser", () => {
     const parser = new DeepSeekStreamParser();
     expect(() => parser.feed({ type: "error", content: "boom" } as never)).toThrow(/boom/);
   });
+
+  it("appends bare {\"v\":\"...\"} continuation frames to the last fragment", () => {
+    const parser = new DeepSeekStreamParser();
+    let content = "";
+    const live = [
+      { p: "response/fragments", v: [{ type: "RESPONSE", content: "D" }] },
+      { v: "EEP" },
+      { v: "SEE" },
+      { v: "K" },
+      { v: "_OK" },
+    ];
+    for (const f of live) {
+      for (const chunk of parser.feed(f as never)) content += chunk.content ?? "";
+    }
+    expect(content).toBe("DEEPSEEK_OK");
+  });
 });
 
 describe("deepseek history folding", () => {

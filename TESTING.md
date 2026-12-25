@@ -1,4 +1,4 @@
-# Testing `aibridge` / `webbridge`
+# Testing `aibridge` (design working name `webbridge`)
 
 A visual, copy-pasteable guide to testing all three surfaces of this project:
 
@@ -26,7 +26,7 @@ The **fastest full check** before touching anything else:
 npx tsc --noEmit; npm test; npm run build
 ```
 
-Expected: `tsc` prints nothing, `npm test` reports **211 passed / 28 files**,
+Expected: `tsc` prints nothing, `npm test` reports **221 passed / 29 files**,
 `npm run build` ends with `index ok: …`.
 
 **Tip — keep test state isolated.** Everything (sessions, config, vault, blobs,
@@ -96,6 +96,24 @@ node dist/cli.js call longcat -p "Say hi in one short sentence"
 
 `login longcat` must print `✓ longcat: session captured (no login required)`.
 `models` prints `longcat/longcat-chat` and `longcat/longcat-thinking`.
+
+### 1.3b Capture from a running Chrome / Brave (`--from-chrome`)
+
+Start Chrome or Brave with the debugger open on its real profile (Brave works
+identically — it is Chromium, so `v20` app-bound Google cookies decrypt inside
+the browser):
+
+```powershell
+& "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --remote-debugging-port=9222
+node dist/cli.js login gemini --from-chrome 9222
+```
+
+`--from-chrome [port]` opens a throwaway tab, waits up to 10 s for the
+provider's own `isLoggedIn()` check, runs `capture()`, merges the browser's
+cookie jar for the provider origin, then closes the tab. A signed-out tab fails
+cleanly with `not signed in in the running browser` and saves nothing. Works for
+qwen, zai, deepseek, gemini, chatgpt when the browser is signed in; grok / kimi /
+mimo need a logged-in account in that browser profile.
 
 > LongCat is IP-rate-limited. If `call` prints
 > `IP-level rate limit … 操作太快啦`, that is the provider, not the bridge —
@@ -267,7 +285,13 @@ Suggested prompts: *"How do I log in to Qwen?"*, *"Which providers work without
 login?"*, *"Show me a curl example"*.
 
 > The assistant only probes port **8787**. If your daemon is on another port,
-> it will fall back even though the daemon is up.
+> it will fall back even though the daemon is up. It also assumes a keyless
+> local gateway: if you generated API keys (`POST /api/keys` / `--generate-key`),
+> the assistant's chat call gets 401 and it falls back to the public model.
+
+When testing with automation, scroll an island into view and wait a moment
+before clicking — the FAQ accordion and code tabs hydrate on `client:visible`.
+The quickstart/models copy buttons hydrate on `client:load`.
 
 ---
 
@@ -276,7 +300,7 @@ login?"*, *"Show me a curl example"*.
 | # | Check | Pass criterion |
 |---|---|---|
 | 1 | `npx tsc --noEmit` | no output |
-| 2 | `npm test` | 211 passed / 28 files |
+| 2 | `npm test` | 221 passed / 29 files |
 | 3 | `npm run build` | `index ok: …` |
 | 4 | TUI opens | provider list renders; keys work |
 | 5 | `login longcat` | session captured without a browser |
@@ -299,8 +323,11 @@ login?"*, *"Show me a curl example"*.
 - **Google-family sessions rotate (~40 min).** Re-export the Cookie header
   (`F12 → Network → first request → Cookie:`) and run
   `aibridge login gemini --cookie "…"`.
-- **Chrome cookie DB is locked while Chrome runs.** Use
-  `--from-chrome` (CDP) with Chrome started using `--remote-debugging-port=9222`.
+- **Chrome/Brave cookie DB is locked while the browser runs.** Use
+  `--from-chrome [port]` (raw CDP, `src/core/browser-capture.ts`) with Chrome or
+  Brave started using `--remote-debugging-port=9222`. Playwright's
+  `connectOverCDP` can time out on a large restored session; the raw-CDP path
+  creates and closes its own tab instead.
 - **Node header overflow on Google pages.** The CLI/TUI boot shim re-execs with
   `--max-http-header-size=65536`; library consumers must set that flag themselves.
 - **PowerShell gotchas.** No `head`/`tail` — use `Select-Object`. Quote cookie
