@@ -33,6 +33,7 @@ ${profile.closeTag}
 Rules:
 - Arguments must be valid JSON matching the schema.
 - Do not wrap blocks in markdown code fences.
+- Do not emit DSML, <|DSML|>, <function_calls>, or <invoke> markup — emit only ${profile.openTag} JSON blocks.
 - After emitting tool calls, stop and wait for results.
 - If no tool is needed, answer normally.
 - Never claim you called a tool unless you emitted a block.`;

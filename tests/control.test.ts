@@ -246,7 +246,9 @@ describe("daemon control plane", () => {
 
     const keyResp = await daemon.fastify.inject({ method: "POST", url: "/api/keys", headers: { "x-aibridge-token": token } });
     const key = keyResp.json().key as string;
+    const keyId = keyResp.json().record.id as string;
     expect(key).toMatch(/^ab-local-/);
+    expect(keyId).toMatch(/^key_/);
 
     const denied = await daemon.fastify.inject({ method: "POST", url: "/v1/chat/completions", payload: {
       model: "gwx/gwx-m", messages: [{ role: "user", content: "hi" }],
@@ -256,7 +258,10 @@ describe("daemon control plane", () => {
       model: "gwx/gwx-m", messages: [{ role: "user", content: "hi" }], stream: false,
     } });
     expect(allowed.statusCode).toBe(200);
-    daemon.context.config.server.apiKeys = []; // restore for remaining tests
+    const delKey = await daemon.fastify.inject({ method: "DELETE", url: `/api/keys/${keyId}`, headers: { "x-aibridge-token": token } });
+    expect(delKey.statusCode).toBe(200);
+    daemon.context.config.server.apiKeys = [];
+    daemon.context.config.server.apiKeyRecords = []; // restore for remaining tests
   });
 
   it("streams SSE chunks with reasoning and usage, then [DONE]", async () => {
@@ -312,7 +317,8 @@ describe("daemon control plane", () => {
 
     const toolsRes = await daemon.fastify.inject({ method: "GET", url: "/api/agent/tools", headers: h });
     expect(toolsRes.statusCode).toBe(200);
-    expect(toolsRes.json().tools.length).toBe(7);
+    expect(toolsRes.json().tools.length).toBe(12);
+    expect(toolsRes.json().toolMeta.length).toBe(12);
 
     const writeRes = await daemon.fastify.inject({
       method: "PUT", url: "/api/agent/file", headers: h,

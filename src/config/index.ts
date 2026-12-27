@@ -9,9 +9,9 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FSWatcher } from "node:fs";
-import { configSchema, defaultConfig, parseConfig, type BridgeConfig } from "./schema.js";
+import { configSchema, defaultConfig, parseConfig, type ApiKeyRecord, type BridgeConfig } from "./schema.js";
 import { parseSimpleYaml, stringifySimpleYaml } from "./yaml.js";
 import { sessionHome } from "../core/config.js";
 
@@ -80,9 +80,23 @@ export function loadConfigSync(file = configFile()): BridgeConfig {
 /** Persist config atomically (write temp then rename). */
 export async function saveConfig(config: BridgeConfig, file = configFile()): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const text = file.endsWith(".json")
-    ? JSON.stringify(config, null, 2) + "\n"
-    : stringifySimpleYaml(config) + "\n";
+  let text: string;
+  if (file.endsWith(".json")) {
+    text = JSON.stringify(config, null, 2) + "\n";
+  } else if (config.server.apiKeyRecords.length > 0) {
+    // parseSimpleYaml does not support multi-line object sequences; keep
+    // apiKeyRecords as a single-line JSON flow array so YAML round-trips cleanly.
+    const shallow: BridgeConfig = {
+      ...config,
+      server: { ...config.server, apiKeyRecords: [] },
+    };
+    text = stringifySimpleYaml(shallow).replace(
+      /^(\s*apiKeyRecords:\s*)\[\]$/m,
+      `$1${JSON.stringify(config.server.apiKeyRecords)}`,
+    ) + "\n";
+  } else {
+    text = stringifySimpleYaml(config) + "\n";
+  }
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     await fs.writeFile(tmp, text, { encoding: "utf8", mode: 0o600 });
@@ -93,14 +107,128 @@ export async function saveConfig(config: BridgeConfig, file = configFile()): Pro
   }
 }
 
+export type KeyExpiryOption = "1h" | "24h" | "7d" | "30d" | "90d" | "1y" | "indefinite";
+
+const KEY_EXPIRY_MS: Record<Exclude<KeyExpiryOption, "indefinite">, number> = {
+  "1h": 60 * 60 * 1000,
+  "24h": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
+  "90d": 90 * 24 * 60 * 60 * 1000,
+  "1y": 365 * 24 * 60 * 60 * 1000,
+};
+
+export interface ApiKeySummary {
+  id: string;
+  label: string;
+  preview: string;
+  createdAt: number | null;
+  expiresAt: number | null;
+  expired: boolean;
+  legacy: boolean;
+}
+
 export function generateApiKey(): string {
   return `ab-local-${randomBytes(18).toString("base64url")}`;
+}
+
+export function resolveKeyExpiry(expiresIn?: KeyExpiryOption | null, now = Date.now()): number | null {
+  if (!expiresIn || expiresIn === "indefinite") return null;
+  return now + KEY_EXPIRY_MS[expiresIn];
+}
+
+export function createApiKeyRecord(
+  opts: { label?: string; expiresIn?: KeyExpiryOption | null; expiresAt?: number | null } = {},
+  now = Date.now(),
+): ApiKeyRecord {
+  return {
+    id: `key_${randomBytes(6).toString("hex")}`,
+    key: generateApiKey(),
+    label: opts.label?.trim() || "API Key",
+    createdAt: now,
+    expiresAt: opts.expiresAt !== undefined ? opts.expiresAt : resolveKeyExpiry(opts.expiresIn, now),
+  };
+}
+
+export function maskApiKey(key: string): string {
+  if (key.startsWith("ab-local-") && key.length > 13) return `ab-local-…${key.slice(-4)}`;
+  if (key.length > 8) return `${key.slice(0, 4)}…${key.slice(-4)}`;
+  if (key.length > 2) return `…${key.slice(-2)}`;
+  return "…";
+}
+
+function legacyApiKeyId(key: string): string {
+  return `legacy_${createHash("sha256").update(key).digest("hex").slice(0, 10)}`;
+}
+
+function keysEqual(a: string, b: string): boolean {
+  const ha = createHash("sha256").update(a).digest();
+  const hb = createHash("sha256").update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
+
+export function listApiKeySummaries(config: BridgeConfig, now = Date.now()): ApiKeySummary[] {
+  const records: ApiKeySummary[] = config.server.apiKeyRecords.map((r) => ({
+    id: r.id,
+    label: r.label,
+    preview: maskApiKey(r.key),
+    createdAt: r.createdAt,
+    expiresAt: r.expiresAt ?? null,
+    expired: r.expiresAt !== null && r.expiresAt !== undefined && r.expiresAt <= now,
+    legacy: false,
+  }));
+  const legacy: ApiKeySummary[] = config.server.apiKeys.map((k) => ({
+    id: legacyApiKeyId(k),
+    label: "Legacy Key",
+    preview: maskApiKey(k),
+    createdAt: null,
+    expiresAt: null,
+    expired: false,
+    legacy: true,
+  }));
+  return [...records, ...legacy];
+}
+
+export function deleteApiKey(config: BridgeConfig, idOrKey: string): boolean {
+  const recBefore = config.server.apiKeyRecords.length;
+  config.server.apiKeyRecords = config.server.apiKeyRecords.filter(
+    (r) => r.id !== idOrKey && r.key !== idOrKey,
+  );
+  const legBefore = config.server.apiKeys.length;
+  config.server.apiKeys = config.server.apiKeys.filter(
+    (k) => k !== idOrKey && legacyApiKeyId(k) !== idOrKey,
+  );
+  return config.server.apiKeyRecords.length < recBefore || config.server.apiKeys.length < legBefore;
+}
+
+export function verifyApiKey(
+  config: BridgeConfig,
+  provided: string,
+  now = Date.now(),
+): { valid: boolean; expired?: boolean; id?: string; label?: string } {
+  if (config.server.apiKeys.length === 0 && config.server.apiKeyRecords.length === 0) {
+    return { valid: true };
+  }
+  for (const r of config.server.apiKeyRecords) {
+    if (keysEqual(r.key, provided)) {
+      if (r.expiresAt !== null && r.expiresAt !== undefined && r.expiresAt <= now) {
+        return { valid: false, expired: true, id: r.id, label: r.label };
+      }
+      return { valid: true, id: r.id, label: r.label };
+    }
+  }
+  for (const k of config.server.apiKeys) {
+    if (keysEqual(k, provided)) {
+      return { valid: true, id: legacyApiKeyId(k), label: "Legacy Key" };
+    }
+  }
+  return { valid: false };
 }
 
 /** Ensure at least one API key exists; returns the (possibly updated) config. */
 export async function ensureApiKey(file = configFile()): Promise<BridgeConfig> {
   const cfg = await loadConfig(file);
-  if (cfg.server.apiKeys.length) return cfg;
+  if (cfg.server.apiKeys.length || cfg.server.apiKeyRecords.length) return cfg;
   cfg.server.apiKeys.push(generateApiKey());
   await saveConfig(cfg, file);
   return cfg;

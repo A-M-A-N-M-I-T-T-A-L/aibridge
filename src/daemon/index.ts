@@ -4,11 +4,12 @@
  */
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import type { BridgeConfig } from "../config/schema.js";
-import { loadConfig, ensureApiKey, configFile } from "../config/index.js";
+import { loadConfig, ensureApiKey, configFile, verifyApiKey } from "../config/index.js";
 import { EventBus } from "../control/events.js";
 import { registerControlApi, type ControlApiHandle } from "../control/api.js";
 import { recordRequestHistory, type DaemonContext, type OrchestratorRunRecord } from "../control/context.js";
 import { TaskManager } from "../control/tasks.js";
+import { McpManager } from "../control/mcp.js";
 import { AuthManager } from "../auth/manager.js";
 import { createVault } from "../auth/vault.js";
 import { RateLimitedRouter } from "../router/router.js";
@@ -141,6 +142,8 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
   const attachments = new AttachmentServiceImpl({ maxPromptChars: 100_000 });
   const workspaceRoot = process.cwd();
   const taskManager = new TaskManager({ defaultCwd: workspaceRoot, eventBus });
+  const mcpManager = new McpManager({ eventBus });
+  await mcpManager.init();
 
   const fastify = Fastify({ logger: false, bodyLimit: 32 * 1024 * 1024 });
   const runs = new Map<string, OrchestratorRunRecord>();
@@ -151,6 +154,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     requestHistory: [],
     workspaceRoot,
     taskManager,
+    mcpManager,
     sessionToken: crypto.randomUUID(),
     startedAt: Date.now(),
     configPath: opts.configPath ?? configFile(),
@@ -201,11 +205,13 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     const started = Date.now();
     const requestId = newRequestId();
     const log = logger.child(requestId);
-    if (ctx.config.server.apiKeys.length) {
-      const provided = String(request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-      if (!ctx.config.server.apiKeys.includes(provided)) {
-        return openaiError(reply, 401, "invalid API key", "invalid_api_key");
+    const provided = String(request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    const keyCheck = verifyApiKey(ctx.config, provided);
+    if (!keyCheck.valid) {
+      if (keyCheck.expired) {
+        return openaiError(reply, 401, "API key has expired", "api_key_expired");
       }
+      return openaiError(reply, 401, "invalid API key", "invalid_api_key");
     }
     let req;
     try {
@@ -375,7 +381,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
 
   const start = async (): Promise<void> => { await fastify.listen({ port, host }); };
   const close = async (): Promise<void> => {
-    await taskManager.closeAll();
+    await Promise.allSettled([taskManager.closeAll(), mcpManager.closeAll()]);
     control.close();
     sessions.close?.().catch(() => {});
     auth.stop();

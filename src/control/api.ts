@@ -14,7 +14,16 @@ import { loadSession, removeSession, saveSession, listSessions, sessionOverview,
 import { getSessionState, mutateState, removeSessionsForProvider } from "../sessions/store.js";
 import { getBlob, listBlobs, readBlobBytes } from "../media/blob-store.js";
 import { metrics } from "../observability/metrics.js";
-import { parseConfig, saveConfig, generateApiKey, configFile, normalizeConfigInput } from "../config/index.js";
+import {
+  parseConfig,
+  saveConfig,
+  configFile,
+  normalizeConfigInput,
+  createApiKeyRecord,
+  listApiKeySummaries,
+  deleteApiKey,
+  type KeyExpiryOption,
+} from "../config/index.js";
 import { interactiveLogin } from "../core/login.js";
 import { findCdpPort, relaunchCommand } from "../core/chrome-cookies.js";
 import { captureFromRunningBrowser } from "../core/browser-capture.js";
@@ -23,8 +32,8 @@ import { BridgeError, mapToBridgeError } from "../observability/errors.js";
 import { publicAccount, type DaemonContext } from "./context.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
 import {
-  AGENT_TOOL_DEFS,
   AgentToolError,
+  buildAgentToolCatalog,
   executeAgentTool,
   listWorkspaceFiles,
   readWorkspaceFile,
@@ -32,6 +41,33 @@ import {
   searchWorkspaceFiles,
   writeWorkspaceFile,
 } from "./agent-tools.js";
+import {
+  createChat,
+  createProject,
+  deleteChat,
+  deleteProject,
+  getChat,
+  listChats,
+  listProjects,
+  resolveProjectScope,
+  updateChat,
+  updateProject,
+} from "./projects.js";
+import {
+  createMemory,
+  deleteMemory,
+  getEffectiveMemories,
+  listMemories,
+  updateMemory,
+} from "./memory.js";
+import {
+  createSkill,
+  deleteSkill,
+  getSkill,
+  listEnabledSkills,
+  listSkills,
+  updateSkill,
+} from "./skills.js";
 
 function isLoopbackHost(host: string | undefined): boolean {
   if (!host) return true;
@@ -63,6 +99,8 @@ function errorBody(reply: FastifyReply, err: unknown): FastifyReply {
   const e = mapToBridgeError(err);
   return reply.code(e.status).send(e.toOpenAI());
 }
+
+const VALID_KEY_EXPIRIES = new Set<KeyExpiryOption>(["1h", "24h", "7d", "30d", "90d", "1y", "indefinite"]);
 
 function agentErrorBody(reply: FastifyReply, err: unknown): FastifyReply {
   if (err instanceof AgentToolError) {
@@ -535,6 +573,301 @@ export function registerControlApi(
     return { ok, state: ctx.auth.get(id)?.state ?? "UNKNOWN" };
   });
 
+  // ── projects & persistent chats ──────────────────────────────────────────
+  fastify.get("/api/projects", { onRequest: check }, async () => ({
+    projects: await listProjects(),
+    activeWorkspaceRoot: ctx.workspaceRoot,
+  }));
+  fastify.post("/api/projects", { onRequest: check }, async (req, reply) => {
+    try {
+      const body = (req.body ?? {}) as { name?: unknown; root?: unknown };
+      return { project: await createProject(body) };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.put("/api/projects/:id", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const body = (req.body ?? {}) as { name?: unknown; root?: unknown };
+      const project = await updateProject(id, body);
+      if (!project) return reply.code(404).send({ error: "unknown project" });
+      return { project };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.delete("/api/projects/:id", { onRequest: check }, async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const removed = await deleteProject(id);
+    if (!removed) return reply.code(404).send({ error: "unknown project" });
+    return { ok: true };
+  });
+
+  fastify.get("/api/chats", { onRequest: check }, async (req) => {
+    const q = req.query as { projectId?: string };
+    return { chats: await listChats(q.projectId) };
+  });
+  fastify.post("/api/chats", { onRequest: check }, async (req, reply) => {
+    try {
+      const body = (req.body ?? {}) as {
+        title?: unknown;
+        projectId?: unknown;
+        model?: unknown;
+        reasoningEffort?: unknown;
+      };
+      return { chat: await createChat(body) };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.get("/api/chats/:id", { onRequest: check }, async (req, reply) => {
+    const chat = await getChat((req.params as { id: string }).id);
+    if (!chat) return reply.code(404).send({ error: "unknown chat" });
+    return { chat };
+  });
+  fastify.put("/api/chats/:id", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const body = (req.body ?? {}) as {
+        title?: unknown;
+        projectId?: unknown;
+        model?: unknown;
+        reasoningEffort?: unknown;
+        messages?: unknown;
+      };
+      const chat = await updateChat(id, body);
+      if (!chat) return reply.code(404).send({ error: "unknown chat" });
+      return { chat };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.delete("/api/chats/:id", { onRequest: check }, async (req, reply) => {
+    const removed = await deleteChat((req.params as { id: string }).id);
+    if (!removed) return reply.code(404).send({ error: "unknown chat" });
+    return { ok: true };
+  });
+
+  // ── memory ───────────────────────────────────────────────────────────────
+  fastify.get("/api/memory", { onRequest: check }, async (req) => {
+    const q = req.query as { scope?: string; projectId?: string; q?: string; includeGlobal?: string };
+    return {
+      memories: await listMemories({
+        scope: q.scope,
+        projectId: q.projectId,
+        q: q.q,
+        includeGlobal: q.includeGlobal === "true" || q.includeGlobal === "1",
+      }),
+    };
+  });
+  fastify.post("/api/memory", { onRequest: check }, async (req, reply) => {
+    try {
+      const body = (req.body ?? {}) as {
+        scope?: unknown;
+        projectId?: unknown;
+        title?: unknown;
+        content?: unknown;
+        tags?: unknown;
+      };
+      return { memory: await createMemory(body) };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.put("/api/memory/:id", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const body = (req.body ?? {}) as {
+        title?: unknown;
+        content?: unknown;
+        tags?: unknown;
+        scope?: unknown;
+        projectId?: unknown;
+      };
+      const memory = await updateMemory(id, body);
+      if (!memory) return reply.code(404).send({ error: "unknown memory" });
+      return { memory };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.delete("/api/memory/:id", { onRequest: check }, async (req, reply) => {
+    const removed = await deleteMemory((req.params as { id: string }).id);
+    if (!removed) return reply.code(404).send({ error: "unknown memory" });
+    return { ok: true };
+  });
+
+  // ── skills ───────────────────────────────────────────────────────────────
+  fastify.get("/api/skills", { onRequest: check }, async (req, reply) => {
+    try {
+      const q = req.query as { projectId?: string };
+      const { project } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
+      const skills = await listSkills({
+        projectId: project?.id ?? null,
+        projectRoot: project?.root ?? null,
+        includeBody: false,
+      });
+      return { skills };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.get("/api/skills/:id", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const q = req.query as { projectId?: string };
+      const { project } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
+      const skill = await getSkill(id, {
+        projectId: project?.id ?? null,
+        projectRoot: project?.root ?? null,
+      });
+      if (!skill) return reply.code(404).send({ error: "unknown skill" });
+      return { skill };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.post("/api/skills", { onRequest: check }, async (req, reply) => {
+    try {
+      const body = (req.body ?? {}) as {
+        slug?: unknown;
+        name?: unknown;
+        description?: unknown;
+        content?: unknown;
+        scope?: unknown;
+        projectId?: string;
+      };
+      const isProject = String(body.scope ?? "global").toLowerCase() === "project";
+      const { project } = isProject
+        ? await resolveProjectScope(body.projectId, ctx.workspaceRoot)
+        : { project: null };
+      if (isProject && !project) {
+        return reply.code(400).send({ error: "projectId is required for project-scoped skill" });
+      }
+      const skill = await createSkill({
+        ...body,
+        projectId: project?.id ?? null,
+        projectRoot: project?.root ?? null,
+      });
+      return { skill };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.put("/api/skills/:id", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const body = (req.body ?? {}) as {
+        name?: unknown;
+        description?: unknown;
+        content?: unknown;
+        enabled?: unknown;
+        projectId?: string;
+      };
+      const { project } = await resolveProjectScope(body.projectId, ctx.workspaceRoot);
+      const skill = await updateSkill(id, {
+        ...body,
+        projectId: project?.id ?? null,
+        projectRoot: project?.root ?? null,
+      });
+      if (!skill) return reply.code(404).send({ error: "unknown skill" });
+      return { skill };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.delete("/api/skills/:id", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const q = req.query as { projectId?: string };
+      const { project } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
+      const removed = await deleteSkill(id, {
+        projectId: project?.id ?? null,
+        projectRoot: project?.root ?? null,
+      });
+      if (!removed) return reply.code(404).send({ error: "unknown skill" });
+      return { ok: true };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+
+  // ── MCP servers ──────────────────────────────────────────────────────────
+  fastify.get("/api/mcp", { onRequest: check }, async () => ({
+    servers: ctx.mcpManager.list(),
+  }));
+  fastify.post("/api/mcp", { onRequest: check }, async (req, reply) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const server = await ctx.mcpManager.add(body);
+      return { server };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.put("/api/mcp/:id", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const server = await ctx.mcpManager.update(id, body);
+      if (!server) return reply.code(404).send({ error: "unknown MCP server" });
+      return { server };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.delete("/api/mcp/:id", { onRequest: check }, async (req, reply) => {
+    const removed = await ctx.mcpManager.remove((req.params as { id: string }).id);
+    if (!removed) return reply.code(404).send({ error: "unknown MCP server" });
+    return { ok: true };
+  });
+  fastify.post("/api/mcp/:id/connect", { onRequest: check }, async (req, reply) => {
+    try {
+      const server = await ctx.mcpManager.connect((req.params as { id: string }).id);
+      return { server };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+  fastify.post("/api/mcp/:id/disconnect", { onRequest: check }, async (req, reply) => {
+    const server = await ctx.mcpManager.disconnect((req.params as { id: string }).id);
+    if (!server) return reply.code(404).send({ error: "unknown MCP server" });
+    return { server };
+  });
+  fastify.post("/api/mcp/:id/call", { onRequest: check }, async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const body = (req.body ?? {}) as { tool?: unknown; arguments?: unknown };
+      const tool = typeof body.tool === "string" ? body.tool.trim() : "";
+      if (!tool) return reply.code(400).send({ error: "tool name is required" });
+      const args = body.arguments && typeof body.arguments === "object" && !Array.isArray(body.arguments)
+        ? (body.arguments as Record<string, unknown>)
+        : {};
+      const result = await ctx.mcpManager.callTool(id, tool, args);
+      return { result };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+
+  // ── context preview (memories + enabled skills + connected MCP tools) ────
+  fastify.get("/api/context-preview", { onRequest: check }, async (req, reply) => {
+    try {
+      const q = req.query as { projectId?: string };
+      const { project } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
+      const pid = project?.id ?? null;
+      const [memories, enabledSkills] = await Promise.all([
+        getEffectiveMemories(pid),
+        listEnabledSkills({ projectId: pid, projectRoot: project?.root ?? null }),
+      ]);
+      const mcpTools = ctx.mcpManager.listExposedTools(pid);
+      return { project, memories, enabledSkills, mcpTools };
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
+
   // ── workspace & agent PC file tools ──────────────────────────────────────
   fastify.get("/api/workspace", { onRequest: check }, async () => ({ root: ctx.workspaceRoot }));
   fastify.put("/api/workspace", { onRequest: check }, async (req, reply) => {
@@ -558,18 +891,20 @@ export function registerControlApi(
 
   fastify.get("/api/agent/files", { onRequest: check }, async (req, reply) => {
     try {
-      const q = req.query as { path?: string; depth?: string };
+      const q = req.query as { path?: string; depth?: string; projectId?: string };
+      const { root } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
       const depth = q.depth !== undefined ? Number(q.depth) : 3;
-      return await listWorkspaceFiles(ctx.workspaceRoot, q.path ?? "", depth);
+      return await listWorkspaceFiles(root, q.path ?? "", depth);
     } catch (err) {
       return agentErrorBody(reply, err);
     }
   });
   fastify.get("/api/agent/file", { onRequest: check }, async (req, reply) => {
     try {
-      const q = req.query as { path?: string; startLine?: string; endLine?: string };
+      const q = req.query as { path?: string; startLine?: string; endLine?: string; projectId?: string };
+      const { root } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
       return await readWorkspaceFile(
-        ctx.workspaceRoot,
+        root,
         q.path ?? "",
         q.startLine !== undefined ? Number(q.startLine) : undefined,
         q.endLine !== undefined ? Number(q.endLine) : undefined,
@@ -580,33 +915,50 @@ export function registerControlApi(
   });
   fastify.put("/api/agent/file", { onRequest: check }, async (req, reply) => {
     try {
-      const body = req.body as { path?: string; content?: string } | undefined;
+      const body = req.body as { path?: string; content?: string; projectId?: string } | undefined;
       if (!body || typeof body.path !== "string" || typeof body.content !== "string") {
         return reply.code(400).send({ error: "path and content strings are required" });
       }
-      return await writeWorkspaceFile(ctx.workspaceRoot, body.path, body.content);
+      const { root } = await resolveProjectScope(body.projectId, ctx.workspaceRoot);
+      return await writeWorkspaceFile(root, body.path, body.content);
     } catch (err) {
       return agentErrorBody(reply, err);
     }
   });
   fastify.get("/api/agent/search", { onRequest: check }, async (req, reply) => {
     try {
-      const q = req.query as { q?: string; path?: string };
-      return await searchWorkspaceFiles(ctx.workspaceRoot, q.q ?? "", q.path ?? "");
+      const q = req.query as { q?: string; path?: string; projectId?: string };
+      const { root } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
+      return await searchWorkspaceFiles(root, q.q ?? "", q.path ?? "");
     } catch (err) {
       return agentErrorBody(reply, err);
     }
   });
-  fastify.get("/api/agent/tools", { onRequest: check }, async () => ({ tools: AGENT_TOOL_DEFS }));
+  fastify.get("/api/agent/tools", { onRequest: check }, async (req, reply) => {
+    try {
+      const q = req.query as { projectId?: string };
+      const { project } = await resolveProjectScope(q.projectId, ctx.workspaceRoot);
+      return buildAgentToolCatalog({
+        projectId: project?.id ?? null,
+        mcpManager: ctx.mcpManager,
+      });
+    } catch (err) {
+      return agentErrorBody(reply, err);
+    }
+  });
   fastify.post("/api/agent/tool", { onRequest: check }, async (req, reply) => {
     try {
-      const body = req.body as { name?: string; arguments?: unknown } | undefined;
+      const body = req.body as { name?: string; arguments?: unknown; projectId?: string } | undefined;
       if (!body || typeof body.name !== "string" || !body.name.trim()) {
         return reply.code(400).send({ error: "tool name is required" });
       }
+      const { project, root } = await resolveProjectScope(body.projectId, ctx.workspaceRoot);
       return await executeAgentTool(body.name.trim(), body.arguments, {
-        workspaceRoot: ctx.workspaceRoot,
+        workspaceRoot: root,
         taskManager: ctx.taskManager,
+        projectId: project?.id ?? null,
+        projectRoot: project?.root ?? null,
+        mcpManager: ctx.mcpManager,
       });
     } catch (err) {
       return agentErrorBody(reply, err);
@@ -617,11 +969,12 @@ export function registerControlApi(
   fastify.get("/api/tasks", { onRequest: check }, async () => ({ tasks: ctx.taskManager.list() }));
   fastify.post("/api/tasks", { onRequest: check }, async (req, reply) => {
     try {
-      const body = req.body as { command?: string; cwd?: string; label?: string } | undefined;
+      const body = req.body as { command?: string; cwd?: string; label?: string; projectId?: string } | undefined;
       if (!body || typeof body.command !== "string" || !body.command.trim()) {
         return reply.code(400).send({ error: "command is required" });
       }
-      const cwd = body.cwd ? resolveSafePath(ctx.workspaceRoot, body.cwd) : ctx.workspaceRoot;
+      const { root } = await resolveProjectScope(body.projectId, ctx.workspaceRoot);
+      const cwd = body.cwd ? resolveSafePath(root, body.cwd) : root;
       let stat: fs.Stats;
       try {
         stat = await fsp.stat(cwd);
@@ -713,11 +1066,42 @@ export function registerControlApi(
       return { ok: true, config: parsed };
     } catch (err) { return errorBody(reply, err); }
   });
-  fastify.post("/api/keys", { onRequest: check }, async () => {
-    const key = generateApiKey();
-    ctx.config.server.apiKeys.push(key);
+  fastify.get("/api/keys", { onRequest: check }, async () => ({
+    keys: listApiKeySummaries(ctx.config),
+  }));
+  fastify.post("/api/keys", { onRequest: check }, async (req, reply) => {
+    const body = (req.body ?? {}) as { label?: unknown; expiresIn?: unknown; expiresAt?: unknown };
+    let expiresIn: KeyExpiryOption | null | undefined;
+    if (body.expiresIn !== undefined && body.expiresIn !== null && body.expiresIn !== "") {
+      const candidate = String(body.expiresIn) as KeyExpiryOption;
+      if (!VALID_KEY_EXPIRIES.has(candidate)) {
+        return reply.code(400).send({ error: `invalid expiresIn '${body.expiresIn}'` });
+      }
+      expiresIn = candidate;
+    }
+    let expiresAt: number | null | undefined;
+    if (body.expiresAt !== undefined) {
+      if (body.expiresAt === null) {
+        expiresAt = null;
+      } else if (typeof body.expiresAt === "number" && Number.isFinite(body.expiresAt)) {
+        expiresAt = body.expiresAt;
+      } else {
+        return reply.code(400).send({ error: "expiresAt must be a unix ms timestamp or null" });
+      }
+    }
+    const label = typeof body.label === "string" ? body.label : undefined;
+    const rec = createApiKeyRecord({ label, expiresIn, expiresAt });
+    ctx.config.server.apiKeyRecords.push(rec);
     await saveConfig(ctx.config, ctx.configPath);
-    return { key };
+    const summary = listApiKeySummaries(ctx.config).find((s) => s.id === rec.id)!;
+    return { key: rec.key, record: summary };
+  });
+  fastify.delete("/api/keys/:id", { onRequest: check }, async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const deleted = deleteApiKey(ctx.config, id);
+    if (!deleted) return reply.code(404).send({ error: "unknown API key" });
+    await saveConfig(ctx.config, ctx.configPath);
+    return { ok: true };
   });
   fastify.get("/api/logs", { onRequest: check }, async (req) => {
     const { level, limit } = req.query as { level?: string; limit?: string };

@@ -30,6 +30,9 @@ describe("tool profiles + rendering", () => {
     expect(prompt).toContain("You MUST call at least one tool.");
     expect(prompt).toContain("read_file");
     expect(prompt).toContain('<tool_call>');
+    expect(prompt).toContain("DSML");
+    expect(prompt).toContain("<function_calls>");
+    expect(prompt).toContain("<invoke>");
   });
 
   it("tiers oversized tool sets and adds describe_tool", () => {
@@ -183,6 +186,172 @@ describe("tool emulator + pipeline integration", () => {
       router: { select: async () => target, onSuccess: () => {}, onFailure: () => {} },
     })) out.push(d);
     expect(out.some((d) => d.toolCalls?.some((c) => c.function?.name === "read_file"))).toBe(true);
+    expect(out.some((d) => d.finishReason === "tool_calls")).toBe(true);
+  });
+});
+
+describe("DSML & XML tool-call parsing", () => {
+  const writeFileTool: ToolDefinition = {
+    name: "write_file",
+    description: "Write content to a file",
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string" }, overwrite: { type: "boolean" } },
+      required: ["path", "content"],
+    },
+  };
+  const dsmlTools: ToolDefinition[] = [...tools, writeFileTool];
+  const screenshotDsml =
+    '< | | DSML | | calls> < | | DSML | | invoke name="write_file"> < | | DSML | | parameter name="path" string="true">hello.txt</ | | DSML | | parameter> < | | DSML | | parameter name="content" string="true">hello world </ | | DSML | | parameter> </ | | DSML | | invoke> </ | | DSML | | calls>';
+
+  function splitEvery(text: string, size: number): string[] {
+    const out: string[] = [];
+    for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
+    return out;
+  }
+
+  it("parses exact screenshot DSML string in single chunk and 1-3 char streaming splits without leaking", () => {
+    for (const size of [screenshotDsml.length, 1, 2, 3]) {
+      const p = new ToolStreamParser(XML_JSON_PROFILE, { knownTools: dsmlTools, streamArguments: false });
+      const out = drain(p, splitEvery(screenshotDsml, size));
+      const text = out.filter((d) => d.content).map((d) => d.content).join("");
+      expect(text).toBe("");
+      expect(p.calls).toHaveLength(1);
+      expect(p.calls[0]?.name).toBe("write_file");
+      expect(JSON.parse(p.calls[0]!.arguments)).toEqual({ path: "hello.txt", content: "hello world " });
+    }
+  });
+
+  it("parses fullwidth ｜ DeepSeek DSML calls with surrounding text", () => {
+    const raw =
+      'Sure.\n<｜DSML｜calls><｜DSML｜invoke name="read_file"><｜DSML｜parameter name="path" string="true">src/index.ts</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜calls>\nDone.';
+    const p = new ToolStreamParser(XML_JSON_PROFILE, { knownTools: dsmlTools, streamArguments: false });
+    const out = drain(p, splitEvery(raw, 2));
+    const text = out.filter((d) => d.content).map((d) => d.content).join("");
+    expect(text).toBe("Sure.\n\nDone.");
+    expect(p.calls).toHaveLength(1);
+    expect(p.calls[0]?.name).toBe("read_file");
+    expect(JSON.parse(p.calls[0]!.arguments)).toEqual({ path: "src/index.ts" });
+  });
+
+  it("parses <|DSML|function_calls> and Anthropic <function_calls><invoke> formats", () => {
+    const dsmlFn =
+      '<|DSML|function_calls><|DSML|invoke name="read_file"><|DSML|parameter name="path" string="true">a.txt</|DSML|parameter></|DSML|invoke></|DSML|function_calls>';
+    const p1 = new ToolStreamParser(XML_JSON_PROFILE, { knownTools: dsmlTools, streamArguments: false });
+    const out1 = drain(p1, splitEvery(dsmlFn, 3));
+    expect(out1.filter((d) => d.content)).toEqual([]);
+    expect(JSON.parse(p1.calls[0]!.arguments)).toEqual({ path: "a.txt" });
+
+    const xmlFn =
+      '<function_calls><invoke name="read_file"><parameter name="path">b.txt</parameter></invoke></function_calls>';
+    const p2 = new ToolStreamParser(XML_JSON_PROFILE, { knownTools: dsmlTools, streamArguments: false });
+    const out2 = drain(p2, splitEvery(xmlFn, 2));
+    expect(out2.filter((d) => d.content)).toEqual([]);
+    expect(JSON.parse(p2.calls[0]!.arguments)).toEqual({ path: "b.txt" });
+
+    const bareInvoke = '<invoke name="read_file"><parameter name="path">c.txt</parameter></invoke>';
+    const p3 = new ToolStreamParser(XML_JSON_PROFILE, { knownTools: dsmlTools, streamArguments: false });
+    const out3 = drain(p3, splitEvery(bareInvoke, 2));
+    expect(out3.filter((d) => d.content)).toEqual([]);
+    expect(JSON.parse(p3.calls[0]!.arguments)).toEqual({ path: "c.txt" });
+  });
+
+  it("parses multiple invokes and decodes string=\"false\" JSON values with raw fallback", () => {
+    const flexTool: ToolDefinition = {
+      name: "flex",
+      parameters: {
+        type: "object",
+        properties: {
+          n: { type: "number" },
+          flag: { type: "boolean" },
+          obj: { type: "object" },
+          arr: { type: "array" },
+          raw: { type: "string" },
+        },
+        required: ["n", "flag", "obj", "arr", "raw"],
+      },
+    };
+    const raw =
+      '<|DSML|calls>' +
+      '<|DSML|invoke name="read_file"><|DSML|parameter name="path" string="true">one.txt</|DSML|parameter></|DSML|invoke>' +
+      '<|DSML|invoke name="flex">' +
+      '<|DSML|parameter name="n" string="false">42</|DSML|parameter>' +
+      '<|DSML|parameter name="flag" string="false">true</|DSML|parameter>' +
+      '<|DSML|parameter name="obj" string="false">{"k":"v"}</|DSML|parameter>' +
+      '<|DSML|parameter name="arr" string="false">[1,2]</|DSML|parameter>' +
+      '<|DSML|parameter name="raw" string="false">not-json</|DSML|parameter>' +
+      '</|DSML|invoke>' +
+      '</|DSML|calls>';
+    const p = new ToolStreamParser(XML_JSON_PROFILE, { knownTools: [...dsmlTools, flexTool], streamArguments: false });
+    const out = drain(p, [raw]);
+    const indices = new Set(out.flatMap((d) => d.toolCalls ?? []).map((c) => c.index));
+    expect([...indices].sort()).toEqual([0, 1]);
+    expect(p.calls).toHaveLength(2);
+    expect(JSON.parse(p.calls[0]!.arguments)).toEqual({ path: "one.txt" });
+    expect(JSON.parse(p.calls[1]!.arguments)).toEqual({
+      n: 42,
+      flag: true,
+      obj: { k: "v" },
+      arr: [1, 2],
+      raw: "not-json",
+    });
+  });
+
+  it("holds ambiguous prefixes, flushes ordinary angle brackets, and never leaks invalid or unterminated DSML", () => {
+    const p = new ToolStreamParser(XML_JSON_PROFILE, { knownTools: dsmlTools });
+    expect(p.push("<")).toEqual([]);
+    expect(p.push(" ")).toEqual([]);
+    expect(p.push("b")).toEqual([{ content: "< b" }]);
+    expect(p.push("< |")).toEqual([]);
+    expect(p.push(" x")).toEqual([{ content: "< | x" }]);
+    expect(p.push("<｜")).toEqual([]);
+    expect(p.push("x")).toEqual([{ content: "<｜x" }]);
+    expect(p.push("<function_calls")).toEqual([]);
+    expect(p.push("_nope")).toEqual([{ content: "<function_calls_nope" }]);
+    expect(p.push("<invoke")).toEqual([]);
+    expect(p.push("r>ok")).toEqual([{ content: "<invoker>ok" }]);
+    expect(p.push("<div>hi</div>")).toEqual([{ content: "<div>hi</div>" }]);
+    expect(p.end()).toEqual([]);
+
+    const invalids: string[] = [];
+    const pBad = new ToolStreamParser(XML_JSON_PROFILE, {
+      knownTools: dsmlTools,
+      onInvalid: (reason) => invalids.push(reason),
+    });
+    const badOut = drain(pBad, ['<|DSML|calls><|DSML|invoke name="nope"></|DSML|invoke></|DSML|calls>']);
+    expect(badOut).toEqual([]);
+    expect(invalids).toHaveLength(1);
+
+    const pUnclosed = new ToolStreamParser(XML_JSON_PROFILE, {
+      knownTools: dsmlTools,
+      onInvalid: (reason) => invalids.push(reason),
+    });
+    const unclosedOut = drain(pUnclosed, ['< | | DSML | | calls>< | | DSML | | invoke name="write_file">']);
+    expect(unclosedOut).toEqual([]);
+    expect(invalids).toHaveLength(2);
+  });
+
+  it("retries cleanly via ToolEmulatorImpl on invalid DSML without leaking markup", async () => {
+    const emu = new ToolEmulatorImpl({ maxRepairRetries: 2 });
+    const prepared = prepareTools(
+      normalizeRequest({ model: "m", messages: [{ role: "user", content: "write" }], tools: dsmlTools, tool_choice: "required" }),
+      { providerId: "deepseek", model: "deepseek-chat" },
+    );
+    let sends = 0;
+    const bad: ProviderEvent[] = [
+      { type: "text-delta", text: '<|DSML|calls><|DSML|invoke name="missing"></|DSML|invoke></|DSML|calls>' },
+      { type: "done", reason: "stop" },
+    ];
+    const good: ProviderEvent[] = [
+      { type: "text-delta", text: '<tool_call>{"name":"write_file","arguments":{"path":"a.txt","content":"ok"}}</tool_call>' },
+      { type: "done", reason: "stop" },
+    ];
+    const resend = async function* () { sends++; yield* good; };
+    const out: NormalizedDelta[] = [];
+    for await (const d of emu.parseStream(async function* () { yield* bad; }(), prepared.profile!, prepared, resend)) out.push(d);
+    expect(sends).toBe(1);
+    expect(out.filter((d) => d.content?.includes("DSML"))).toEqual([]);
+    expect(out.some((d) => d.toolCalls?.some((c) => c.function?.name === "write_file"))).toBe(true);
     expect(out.some((d) => d.finishReason === "tool_calls")).toBe(true);
   });
 });

@@ -1,8 +1,50 @@
-import React, { useEffect, useState } from "react";
-import { Check, Copy, KeyRound, Monitor, Moon, Plus, Save, Sun } from "lucide-react";
-import { api } from "../lib/api";
-import { cn, copyText } from "../lib/format";
-import type { BridgeConfig, ThemeMode } from "../lib/types";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Monitor,
+  Moon,
+  Plus,
+  Save,
+  Sun,
+  Trash2,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { copyText, formatDateShort } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { ApiKeySummary, BridgeConfig, KeyExpiryOption, ThemeMode } from "@/lib/types";
+import { StatusPill } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+
+const EXPIRY_OPTIONS: Array<{ value: KeyExpiryOption; label: string }> = [
+  { value: "1h", label: "1 hour" },
+  { value: "24h", label: "24 hours" },
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "90d", label: "90 days" },
+  { value: "1y", label: "1 year" },
+  { value: "indefinite", label: "Indefinite" },
+];
 
 export function SettingsPage({
   themeMode,
@@ -16,49 +58,67 @@ export function SettingsPage({
   const [config, setConfig] = useState<BridgeConfig | null>(null);
   const [configPath, setConfigPath] = useState("");
   const [configText, setConfigText] = useState("");
-  const [snippetTab, setSnippetTab] = useState<"curl" | "python" | "js" | "opencode" | "cline" | "aider">("curl");
+  const [keys, setKeys] = useState<ApiKeySummary[]>([]);
+  const [newLabel, setNewLabel] = useState("");
+  const [newExpiry, setNewExpiry] = useState<KeyExpiryOption>("indefinite");
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [justCreatedKey, setJustCreatedKey] = useState<string | null>(null);
+  const [snippetTab, setSnippetTab] = useState<
+    "curl" | "python" | "js" | "opencode" | "cline" | "aider"
+  >("curl");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
-  useEffect(() => {
-    api
-      .config()
-      .then((res) => {
-        setConfig(res.config);
-        setConfigPath(res.path);
-        setConfigText(JSON.stringify(res.config, null, 2));
-      })
-      .catch((e) => setStatus({ kind: "error", text: (e as Error).message }));
+  const loadConfig = useCallback(async () => {
+    const res = await api.config();
+    setConfig(res.config);
+    setConfigPath(res.path);
+    setConfigText(JSON.stringify(res.config, null, 2));
   }, []);
+
+  const loadKeys = useCallback(async () => {
+    const res = await api.keys();
+    setKeys(res.keys ?? []);
+  }, []);
+
+  useEffect(() => {
+    Promise.all([loadConfig(), loadKeys()]).catch((e) =>
+      setStatus({ kind: "error", text: (e as Error).message }),
+    );
+  }, [loadConfig, loadKeys]);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8787";
   const baseUrl = `${origin}/v1`;
-  const apiKey = config?.server?.apiKeys?.[0] ?? "sk-local-not-required";
-  const model = defaultModel || "longcat/LongCat-Flash-Chat";
+  const activeKeyForSnippet =
+    justCreatedKey ??
+    config?.server?.apiKeyRecords?.[0]?.key ??
+    config?.server?.apiKeys?.[0] ??
+    "ab-local-not-required";
+  const model = defaultModel && defaultModel !== "auto" ? defaultModel : "longcat/longcat-chat";
 
   const snippets: Record<typeof snippetTab, string> = {
     curl: `curl ${baseUrl}/chat/completions \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${apiKey}" \\
+  -H "Authorization: Bearer ${activeKeyForSnippet}" \\
   -d '{
     "model": "${model}",
     "stream": true,
-    "messages": [{"role": "user", "content": "Hello from aibridge!"}]
+    "messages": [{"role": "user", "content": "Hello"}]
   }'`,
     python: `from openai import OpenAI
 
-client = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")
+client = OpenAI(base_url="${baseUrl}", api_key="${activeKeyForSnippet}")
 resp = client.chat.completions.create(
     model="${model}",
-    messages=[{"role": "user", "content": "Hello!"}],
+    messages=[{"role": "user", "content": "Hello"}],
 )
 print(resp.choices[0].message.content)`,
     js: `import OpenAI from "openai";
 
-const client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}" });
+const client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${activeKeyForSnippet}" });
 const res = await client.chat.completions.create({
   model: "${model}",
-  messages: [{ role: "user", content: "Hello!" }],
+  messages: [{ role: "user", content: "Hello" }],
 });
 console.log(res.choices[0].message.content);`,
     opencode: `{
@@ -68,7 +128,7 @@ console.log(res.choices[0].message.content);`,
       "npm": "@ai-sdk/openai-compatible",
       "options": {
         "baseURL": "${baseUrl}",
-        "apiKey": "${apiKey}"
+        "apiKey": "${activeKeyForSnippet}"
       },
       "models": {
         "${model}": { "name": "${model}" }
@@ -78,10 +138,10 @@ console.log(res.choices[0].message.content);`,
 }`,
     cline: `API Provider: OpenAI Compatible
 Base URL: ${baseUrl}
-API Key: ${apiKey}
+API Key: ${activeKeyForSnippet}
 Model ID: ${model}`,
     aider: `aider --openai-api-base ${baseUrl} \\
-  --openai-api-key ${apiKey} \\
+  --openai-api-key ${activeKeyForSnippet} \\
   --model openai/${model}`,
   };
 
@@ -93,24 +153,45 @@ Model ID: ${model}`,
     }
   };
 
-  const handleCreateKey = async () => {
+  const handleCreateKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingKey(true);
+    setStatus(null);
     try {
-      const res = await api.createKey();
-      const updated = await api.config();
-      setConfig(updated.config);
-      setConfigText(JSON.stringify(updated.config, null, 2));
-      setStatus({ kind: "ok", text: `Generated API key: ${res.key}` });
-    } catch (e) {
-      setStatus({ kind: "error", text: (e as Error).message });
+      const res = await api.createKey({
+        label: newLabel.trim() || "API Key",
+        expiresIn: newExpiry,
+      });
+      setJustCreatedKey(res.key);
+      setNewLabel("");
+      await Promise.all([loadKeys(), loadConfig()]);
+      setStatus({ kind: "ok", text: `Created API key "${res.record?.label ?? "API Key"}".` });
+    } catch (err) {
+      setStatus({ kind: "error", text: (err as Error).message });
+    } finally {
+      setCreatingKey(false);
+    }
+  };
+
+  const handleDeleteKey = async (k: ApiKeySummary) => {
+    setStatus(null);
+    try {
+      await api.deleteKey(k.id);
+      await Promise.all([loadKeys(), loadConfig()]);
+      setStatus({ kind: "ok", text: `Deleted key "${k.label}".` });
+    } catch (err) {
+      setStatus({ kind: "error", text: (err as Error).message });
     }
   };
 
   const handleSaveConfig = async () => {
+    setStatus(null);
     try {
       const parsed = JSON.parse(configText) as BridgeConfig;
       const res = await api.saveConfig(parsed);
       setConfig(res.config);
       setConfigText(JSON.stringify(res.config, null, 2));
+      await loadKeys();
       setStatus({ kind: "ok", text: "Configuration saved." });
     } catch (e) {
       setStatus({ kind: "error", text: (e as Error).message });
@@ -120,175 +201,275 @@ Model ID: ${model}`,
   return (
     <div className="mx-auto max-w-[1200px] space-y-5 pb-6">
       <div>
-        <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text)]">
-          Connect & Settings
-        </h1>
-        <p className="text-xs text-[var(--text-muted)]">
-          Wire any OpenAI-compatible client to <code className="font-mono">{baseUrl}</code>, manage API keys, and tune daemon settings.
+        <h1 className="text-lg font-semibold tracking-tight text-foreground">Keys &amp; Settings</h1>
+        <p className="text-xs text-muted-foreground">
+          Manage OpenAI-compatible API keys for <code className="font-mono">{baseUrl}</code>, client snippets, appearance, and config.
         </p>
       </div>
 
       {status && (
         <div
-          className={cn(
-            "rounded-xl border px-4 py-2.5 text-xs font-medium",
+          className={`rounded-md border px-3 py-2 text-xs ${
             status.kind === "ok"
-              ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-              : "border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-          )}
+              ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
+              : "border-rose-500/25 bg-rose-500/5 text-rose-700 dark:text-rose-400"
+          }`}
         >
           {status.text}
         </div>
       )}
 
-      {/* Client integration snippets */}
-      <section className="card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-[15px] font-semibold text-[var(--text)]">Quick Integration</h2>
-            <p className="text-xs text-[var(--text-muted)]">Using live base URL and default model <code className="font-mono">{model}</code></p>
+      {/* API Keys */}
+      <Card className="overflow-hidden">
+        <CardHeader className="pb-3">
+          <div className="flex items-center gap-2">
+            <KeyRound className="size-4 text-foreground" />
+            <CardTitle>API Keys</CardTitle>
           </div>
-          <div className="flex flex-wrap gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] p-1">
-            {(
-              [
-                ["curl", "cURL"],
-                ["python", "Python"],
-                ["js", "JS / TS"],
-                ["opencode", "OpenCode"],
-                ["cline", "Cline"],
-                ["aider", "Aider"],
-              ] as const
-            ).map(([t, label]) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setSnippetTab(t)}
-                className={cn(
-                  "rounded-full px-3 py-1 text-xs font-medium",
-                  snippetTab === t
-                    ? "bg-[var(--accent)] text-white"
-                    : "text-[var(--text-muted)] hover:text-[var(--text)]",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="relative">
-          <pre className="overflow-x-auto rounded-xl bg-[var(--terminal-bg)] p-4 pr-16 font-mono text-[12px] leading-relaxed text-[var(--terminal-text)]">
-            {snippets[snippetTab]}
-          </pre>
-          <button
-            type="button"
-            onClick={() => handleCopy("snippet", snippets[snippetTab])}
-            className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20"
-          >
-            {copiedId === "snippet" ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{copiedId === "snippet" ? "Copied" : "Copy"}</span>
-          </button>
-        </div>
-      </section>
+          <CardDescription>
+            Keys authenticate requests to <code className="font-mono">/v1/*</code>. When empty, loopback traffic is open.
+          </CardDescription>
+        </CardHeader>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* API Keys */}
-        <section className="card p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-[var(--accent)]" />
-              <h2 className="text-[15px] font-semibold text-[var(--text)]">API Keys</h2>
+        <CardContent className="space-y-4">
+          {/* Create bar */}
+          <form
+            onSubmit={handleCreateKey}
+            className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/40 p-3 sm:flex-row sm:items-end"
+          >
+            <div className="flex-1 space-y-1">
+              <Label htmlFor="key-label">Label</Label>
+              <Input
+                id="key-label"
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
+                placeholder="OpenCode laptop"
+              />
             </div>
-            <button
-              type="button"
-              onClick={handleCreateKey}
-              className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Generate Key</span>
-            </button>
-          </div>
-          {(config?.server?.apiKeys ?? []).length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-subtle)]/60 p-4 text-xs text-[var(--text-muted)]">
-              No API keys configured — loopback clients can call <code className="font-mono">/v1/*</code> without auth.
+            <div className="w-full sm:w-44 space-y-1">
+              <Label htmlFor="key-expiry">Expires</Label>
+              <select
+                id="key-expiry"
+                value={newExpiry}
+                onChange={(e) => setNewExpiry(e.target.value as KeyExpiryOption)}
+                className="h-8 w-full rounded-md border border-input bg-card px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                {EXPIRY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Button type="submit" size="sm" disabled={creatingKey}>
+              <Plus />
+              <span>{creatingKey ? "Creating…" : "Create Key"}</span>
+            </Button>
+          </form>
+
+          {/* One-time reveal */}
+          {justCreatedKey && (
+            <div className="flex flex-col gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  Copy this key now — only a masked preview is shown in the table below.
+                </div>
+                <div className="mt-1 truncate font-mono text-xs font-medium text-foreground">
+                  {justCreatedKey}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => handleCopy("new-key", justCreatedKey)}
+                >
+                  {copiedId === "new-key" ? <Check className="text-emerald-500" /> : <Copy />}
+                  <span>{copiedId === "new-key" ? "Copied" : "Copy"}</span>
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setJustCreatedKey(null)}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Keys Table */}
+          {keys.length === 0 ? (
+            <div className="rounded-md border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+              No API keys configured. Loopback calls do not require a bearer token.
             </div>
           ) : (
-            <ul className="space-y-2">
-              {(config?.server?.apiKeys ?? []).map((k, i) => (
-                <li
-                  key={k}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-xs"
-                >
-                  <span className="truncate">{k}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(`key-${i}`, k)}
-                    className="shrink-0 text-[var(--text-muted)] hover:text-[var(--accent)]"
-                  >
-                    {copiedId === `key-${i}` ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <div className="rounded-md border border-border overflow-hidden">
+              <Table className="min-w-[600px]">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="pl-3">Label</TableHead>
+                    <TableHead>Preview</TableHead>
+                    <TableHead>Created</TableHead>
+                    <TableHead>Expires</TableHead>
+                    <TableHead className="pr-3 text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {keys.map((k) => (
+                    <TableRow key={k.id}>
+                      <TableCell className="pl-3 font-medium text-foreground">
+                        {k.label}
+                        {k.legacy && (
+                          <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
+                            legacy
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {k.preview}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground tabular-nums">
+                        {formatDateShort(k.createdAt)}
+                      </TableCell>
+                      <TableCell className="tabular-nums">
+                        {k.expired ? (
+                          <StatusPill kind="error" label="Expired" />
+                        ) : k.expiresAt === null ? (
+                          <StatusPill kind="neutral" label="Indefinite" />
+                        ) : (
+                          <span className="text-xs text-foreground">
+                            {formatDateShort(k.expiresAt)}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="pr-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            title="Copy preview"
+                            onClick={() => handleCopy(`k-${k.id}`, k.preview)}
+                          >
+                            {copiedId === `k-${k.id}` ? (
+                              <Check className="size-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="size-3.5" />
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => handleDeleteKey(k)}
+                            className="text-muted-foreground hover:text-destructive"
+                          >
+                            <Trash2 />
+                            <span>Delete</span>
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
-        </section>
+        </CardContent>
+      </Card>
 
-        {/* Appearance */}
-        <section className="card p-5 space-y-4">
-          <h2 className="text-[15px] font-semibold text-[var(--text)]">Appearance</h2>
-          <p className="text-xs text-[var(--text-muted)]">
-            Persisted locally in your browser; defaults to your OS preference.
-          </p>
-          <div className="grid grid-cols-3 gap-2.5">
-            {(
-              [
-                ["light", "Light", Sun],
-                ["dark", "Dark", Moon],
-                ["system", "System", Monitor],
-              ] as const
-            ).map(([mode, label, Icon]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => onSetTheme(mode)}
-                className={cn(
-                  "flex flex-col items-center gap-2 rounded-xl border py-3 text-xs font-medium transition-all",
-                  themeMode === mode
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text)]",
-                )}
+      {/* Snippets + Appearance */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Client Snippets</CardTitle>
+                <CardDescription>
+                  Model <code className="font-mono">{model}</code>
+                </CardDescription>
+              </div>
+              <Tabs value={snippetTab} onValueChange={(v) => setSnippetTab(v as typeof snippetTab)}>
+                <TabsList>
+                  <TabsTrigger value="curl">cURL</TabsTrigger>
+                  <TabsTrigger value="python">Python</TabsTrigger>
+                  <TabsTrigger value="js">JS</TabsTrigger>
+                  <TabsTrigger value="opencode">OpenCode</TabsTrigger>
+                  <TabsTrigger value="cline">Cline</TabsTrigger>
+                  <TabsTrigger value="aider">Aider</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="relative">
+              <pre className="overflow-x-auto rounded-md border border-border bg-[#09090b] p-4 pr-20 font-mono text-[11.5px] leading-relaxed text-zinc-200">
+                {snippets[snippetTab]}
+              </pre>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => handleCopy("snippet", snippets[snippetTab])}
+                className="absolute right-2.5 top-2.5 border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800 hover:text-zinc-50"
               >
-                <Icon className="h-4 w-4" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
+                {copiedId === "snippet" ? <Check className="text-emerald-400" /> : <Copy />}
+                <span>{copiedId === "snippet" ? "Copied" : "Copy"}</span>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle>Appearance</CardTitle>
+            <CardDescription>Stored locally in browser storage.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-2">
+              {(
+                [
+                  ["light", "Light", Sun],
+                  ["dark", "Dark", Moon],
+                  ["system", "System", Monitor],
+                ] as const
+              ).map(([mode, label, Icon]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => onSetTheme(mode)}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors",
+                    themeMode === mode
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-foreground hover:bg-muted",
+                  )}
+                >
+                  <Icon className="size-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
-      {/* Config editor */}
-      <section className="card p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Config JSON editor */}
+      <Card>
+        <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
           <div>
-            <h2 className="text-[15px] font-semibold text-[var(--text)]">Daemon Configuration</h2>
-            <p className="font-mono text-[11px] text-[var(--text-faint)]">{configPath}</p>
+            <CardTitle>Daemon Configuration</CardTitle>
+            <CardDescription className="font-mono text-[11px]">{configPath}</CardDescription>
           </div>
-          <button
-            type="button"
-            onClick={handleSaveConfig}
-            className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold"
-          >
-            <Save className="h-3.5 w-3.5" />
+          <Button size="sm" onClick={handleSaveConfig}>
+            <Save />
             <span>Save Config</span>
-          </button>
-        </div>
-        <textarea
-          value={configText}
-          onChange={(e) => setConfigText(e.target.value)}
-          spellCheck={false}
-          rows={14}
-          className="input-surface w-full rounded-xl p-4 font-mono text-xs leading-relaxed"
-        />
-      </section>
+          </Button>
+        </CardHeader>
+        <CardContent>
+          <Textarea
+            value={configText}
+            onChange={(e) => setConfigText(e.target.value)}
+            spellCheck={false}
+            rows={14}
+            className="font-mono text-xs leading-relaxed"
+          />
+        </CardContent>
+      </Card>
     </div>
   );
 }

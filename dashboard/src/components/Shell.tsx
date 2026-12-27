@@ -1,32 +1,72 @@
 import React, { useState } from "react";
 import {
   Activity,
-  Bell,
+  BookOpen,
+  BrainCircuit,
   FolderCode,
+  KeyRound,
   LayoutDashboard,
   Menu,
+  MessageSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   RefreshCw,
   Search,
-  Settings,
-  Sparkles,
   Sun,
   TerminalSquare,
   X,
 } from "lucide-react";
-import { cn } from "../lib/format";
-import type { PageId, ThemeMode } from "../lib/types";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { StatusDot } from "@/components/StatusBadge";
+import type { PageId, ThemeMode } from "@/lib/types";
 
-const NAV_ITEMS: Array<{ id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "chat", label: "AI Chat", icon: Sparkles },
-  { id: "files", label: "Files", icon: FolderCode },
-  { id: "tasks", label: "Tasks", icon: TerminalSquare },
-  { id: "sessions", label: "Traffic", icon: Activity },
-  { id: "settings", label: "Connect", icon: Settings },
+interface NavItem {
+  id: PageId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
+  {
+    label: "Workspace",
+    items: [
+      { id: "overview", label: "Overview", icon: LayoutDashboard },
+      { id: "chat", label: "Chat", icon: MessageSquare },
+      { id: "files", label: "Files", icon: FolderCode },
+      { id: "tasks", label: "Tasks", icon: TerminalSquare },
+    ],
+  },
+  {
+    label: "Extend",
+    items: [
+      { id: "memory", label: "Memory", icon: BrainCircuit },
+      { id: "skills", label: "Skills", icon: BookOpen },
+      { id: "mcp", label: "MCP", icon: Plug },
+    ],
+  },
+  {
+    label: "Gateway",
+    items: [
+      { id: "sessions", label: "Traffic", icon: Activity },
+      { id: "settings", label: "Keys & Settings", icon: KeyRound },
+    ],
+  },
 ];
+
+const PAGE_LABELS: Record<PageId, string> = {
+  overview: "Overview",
+  chat: "Chat",
+  files: "Files",
+  tasks: "Tasks",
+  memory: "Memory",
+  skills: "Skills",
+  mcp: "MCP",
+  sessions: "Traffic",
+  settings: "Keys & Settings",
+};
 
 export function Shell({
   page,
@@ -57,126 +97,137 @@ export function Shell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navContent = (isCompact: boolean) => (
-    <div className="flex h-full flex-col justify-between py-4 px-3">
-      <div className="flex flex-col gap-5">
-        {/* Brand mark */}
-        <div className={cn("flex items-center", isCompact ? "justify-center" : "justify-between px-1")}>
+    <div className="flex h-full flex-col justify-between p-2.5">
+      <div className="flex min-h-0 flex-col gap-4">
+        {/* Brand */}
+        <div
+          className={cn(
+            "flex h-9 items-center",
+            isCompact ? "justify-center" : "justify-between px-1.5",
+          )}
+        >
           <button
             type="button"
             onClick={() => onNavigate("overview")}
-            className="flex items-center gap-2.5 text-left focus:outline-none group"
+            className="flex items-center gap-2 text-left focus:outline-none"
             title="aibridge"
           >
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-[0_6px_16px_-6px_rgba(79,110,247,0.7)] shrink-0">
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" strokeLinecap="round" />
+            <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <svg
+                viewBox="0 0 24 24"
+                className="size-3.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M5 19L12 5l7 14" />
+                <path d="M8.5 14h7" />
               </svg>
             </span>
             {!isCompact && (
-              <div className="min-w-0">
-                <div className="text-[15px] font-semibold tracking-tight text-[var(--text)] leading-tight">
-                  aibridge
-                </div>
-                <div className="text-[11px] text-[var(--text-faint)] leading-tight">
-                  Local AI Gateway
-                </div>
-              </div>
+              <span className="text-[13.5px] font-semibold tracking-tight text-foreground">
+                aibridge
+              </span>
             )}
           </button>
+
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="lg:hidden rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"
+            className="lg:hidden rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             aria-label="Close sidebar"
           >
-            <X className="h-4 w-4" />
+            <X className="size-4" />
           </button>
+          {!isCompact && (
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              className="hidden lg:inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+            >
+              <PanelLeftClose className="size-3.5" />
+            </button>
+          )}
         </div>
 
-        {/* Collapse rail toggle */}
-        <button
-          type="button"
-          onClick={() => setCollapsed((v) => !v)}
-          className={cn(
-            "hidden lg:flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-colors",
-            isCompact ? "justify-center" : "justify-between",
-          )}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {!isCompact && <span>Collapse</span>}
-          {isCompact ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-3.5 w-3.5" />}
-        </button>
+        {isCompact && (
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            className="hidden lg:inline-flex mx-auto size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
+            title="Expand sidebar"
+            aria-label="Expand sidebar"
+          >
+            <PanelLeftOpen className="size-3.5" />
+          </button>
+        )}
 
-        {/* Primary nav */}
-        <nav className="flex flex-col gap-1.5" aria-label="Main navigation">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = page === item.id;
-            const isSpark = item.id === "chat";
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  onNavigate(item.id);
-                  setMobileOpen(false);
-                }}
-                title={isCompact ? item.label : undefined}
-                className={cn(
-                  "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] font-medium transition-all",
-                  isCompact && "justify-center px-0",
-                  active
-                    ? "bg-[var(--accent)] text-white shadow-[0_6px_18px_-6px_rgba(79,110,247,0.65)]"
-                    : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]",
-                )}
-              >
-                <Icon
-                  className={cn(
-                    "h-[18px] w-[18px] shrink-0",
-                    active
-                      ? "text-white"
-                      : isSpark
-                        ? "text-[#c058e8]"
-                        : "text-[var(--text-muted)] group-hover:text-[var(--text)]",
-                  )}
-                />
-                {!isCompact && <span className="truncate">{item.label}</span>}
-                {item.id === "tasks" && activeTasks > 0 && (
-                  <span
+        {/* Grouped Navigation */}
+        <nav className="flex flex-col gap-4 overflow-y-auto" aria-label="Main navigation">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="flex flex-col gap-0.5">
+              {!isCompact && (
+                <div className="px-2 pb-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground/80">
+                  {group.label}
+                </div>
+              )}
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = page === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onNavigate(item.id);
+                      setMobileOpen(false);
+                    }}
+                    title={isCompact ? item.label : undefined}
                     className={cn(
-                      "inline-flex items-center justify-center rounded-full text-[10px] font-bold min-w-[18px] h-[18px] px-1",
-                      isCompact ? "absolute -top-1 -right-1" : "ml-auto",
-                      active ? "bg-white/25 text-white" : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+                      "relative flex h-8 items-center gap-2 rounded-md px-2 text-[12.5px] font-medium transition-colors",
+                      isCompact && "justify-center px-0",
+                      active
+                        ? "bg-card text-foreground shadow-xs border border-border"
+                        : "border border-transparent text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
                     )}
                   >
-                    {activeTasks}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                    <Icon className="size-3.5 shrink-0" />
+                    {!isCompact && <span className="truncate">{item.label}</span>}
+                    {item.id === "tasks" && activeTasks > 0 && (
+                      <span
+                        className={cn(
+                          "inline-flex h-4 min-w-[16px] items-center justify-center rounded bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground tabular-nums",
+                          isCompact ? "absolute -top-0.5 -right-0.5" : "ml-auto",
+                        )}
+                      >
+                        {activeTasks}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
       </div>
 
-      {/* Bottom status / theme */}
-      <div className="flex flex-col gap-2 pt-3 border-t border-[var(--border)]">
+      {/* Footer status */}
+      <div className="flex flex-col gap-1 border-t border-sidebar-border pt-2.5">
         <div
           className={cn(
-            "flex items-center gap-2 rounded-xl px-2.5 py-2 text-[11.5px] font-medium bg-[var(--surface-subtle)]",
+            "flex h-7 items-center gap-2 rounded-md px-2 text-[11.5px] text-muted-foreground",
             isCompact && "justify-center px-0",
           )}
-          title={wsConnected ? "Live WebSocket connected" : "WebSocket disconnected (polling fallback)"}
+          title={wsConnected ? "WebSocket connected" : "WebSocket disconnected"}
         >
-          <span
-            className={cn(
-              "h-2 w-2 rounded-full shrink-0",
-              wsConnected ? "bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.2)]" : "bg-slate-400",
-            )}
-          />
+          <StatusDot kind={wsConnected ? "ready" : "neutral"} />
           {!isCompact && (
-            <span className="text-[var(--text-muted)] truncate">
-              {wsConnected ? "Live stream" : "Offline"}
+            <span className="truncate font-mono text-[11px]">
+              {wsConnected ? "stream live" : "stream offline"}
             </span>
           )}
         </div>
@@ -184,12 +235,12 @@ export function Shell({
           type="button"
           onClick={onToggleTheme}
           className={cn(
-            "flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-colors",
+            "flex h-7 items-center gap-2 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground transition-colors",
             isCompact && "justify-center px-0",
           )}
-          title={`Theme: ${themeMode} (click to switch)`}
+          title={`Theme: ${themeMode}`}
         >
-          {effectiveDark ? <Sun className="h-4 w-4 shrink-0" /> : <Moon className="h-4 w-4 shrink-0" />}
+          {effectiveDark ? <Sun className="size-3.5 shrink-0" /> : <Moon className="size-3.5 shrink-0" />}
           {!isCompact && <span>{effectiveDark ? "Light mode" : "Dark mode"}</span>}
         </button>
       </div>
@@ -197,12 +248,12 @@ export function Shell({
   );
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[var(--canvas)]">
+    <div className="flex h-full w-full overflow-hidden bg-background">
       {/* Desktop sidebar */}
       <aside
         className={cn(
-          "hidden lg:flex shrink-0 flex-col bg-[var(--sidebar)] border-r border-[var(--border)] transition-[width] duration-200",
-          collapsed ? "w-[72px]" : "w-[220px]",
+          "hidden lg:flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-150",
+          collapsed ? "w-[54px]" : "w-[216px]",
         )}
       >
         {navContent(collapsed)}
@@ -211,8 +262,8 @@ export function Shell({
       {/* Mobile slide-over */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-[1px]" onClick={() => setMobileOpen(false)} />
-          <aside className="relative z-10 flex w-[236px] flex-col bg-[var(--sidebar)] border-r border-[var(--border)] shadow-2xl">
+          <div className="fixed inset-0 bg-black/40" onClick={() => setMobileOpen(false)} />
+          <aside className="relative z-10 flex w-[224px] flex-col border-r border-sidebar-border bg-sidebar shadow-lg">
             {navContent(false)}
           </aside>
         </div>
@@ -221,77 +272,62 @@ export function Shell({
       {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top bar */}
-        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--canvas)]/90 px-4 sm:px-6 backdrop-blur-sm">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <button
-              type="button"
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <Button
+              variant="outline"
+              size="icon-sm"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text-muted)]"
+              className="lg:hidden"
               aria-label="Open menu"
             >
-              <Menu className="h-4 w-4" />
-            </button>
+              <Menu className="size-4" />
+            </Button>
+
+            <span className="hidden sm:inline text-xs font-medium text-foreground">
+              {PAGE_LABELS[page]}
+            </span>
+
+            <span className="hidden sm:inline text-border">/</span>
 
             <button
               type="button"
               onClick={onOpenPalette}
-              className="flex w-full max-w-md items-center gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--text-faint)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-[var(--border-strong)] transition-colors"
+              className="flex h-7 w-full max-w-xs items-center gap-2 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground"
             >
-              <Search className="h-4 w-4 shrink-0 text-[var(--text-faint)]" />
-              <span className="truncate flex-1 text-left">Search providers, models, files…</span>
-              <kbd className="hidden sm:inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                ⌘K
+              <Search className="size-3 shrink-0" />
+              <span className="flex-1 truncate text-left">Jump to page or model…</span>
+              <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+                Ctrl K
               </kbd>
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={cn(
-                "hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium",
-                wsConnected
-                  ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]",
-              )}
-            >
-              <span
-                className={cn("h-1.5 w-1.5 rounded-full", wsConnected ? "bg-emerald-500" : "bg-slate-400")}
-              />
-              {wsConnected ? "Live" : "Offline"}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="hidden md:inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 h-7 font-mono text-[11px] text-muted-foreground">
+              <StatusDot kind={wsConnected ? "ready" : "neutral"} />
+              <span>{wsConnected ? "Connected" : "Offline"}</span>
             </span>
 
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="icon-sm"
               onClick={onRefresh}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] transition-colors"
-              title="Refresh data"
-              aria-label="Refresh data"
+              title="Refresh"
+              aria-label="Refresh"
             >
-              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
-            </button>
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+            </Button>
 
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="icon-sm"
               onClick={onToggleTheme}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] transition-colors"
-              title={effectiveDark ? "Switch to light mode" : "Switch to dark mode"}
+              title={effectiveDark ? "Light mode" : "Dark mode"}
               aria-label="Toggle theme"
             >
-              {effectiveDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate("sessions")}
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] transition-colors"
-              title="Activity & Traffic"
-              aria-label="Activity & Traffic"
-            >
-              <Bell className="h-4 w-4" />
-              {wsConnected && (
-                <span className="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-rose-500" />
-              )}
-            </button>
+              {effectiveDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+            </Button>
           </div>
         </header>
 
@@ -299,7 +335,9 @@ export function Shell({
         <main
           className={cn(
             "min-h-0 flex-1",
-            page === "chat" ? "flex flex-col overflow-hidden" : "overflow-y-auto px-4 py-5 sm:px-6 lg:px-7",
+            page === "chat"
+              ? "flex flex-col overflow-hidden"
+              : "overflow-y-auto px-4 py-4 sm:px-6 sm:py-5",
           )}
         >
           {children}

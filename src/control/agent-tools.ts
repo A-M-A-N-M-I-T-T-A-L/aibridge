@@ -6,6 +6,9 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type { TaskManager } from "./tasks.js";
+import type { McpManager } from "./mcp.js";
+import { createMemory, deleteMemory, getEffectiveMemories, listMemories } from "./memory.js";
+import { getSkill, listSkills } from "./skills.js";
 
 export class AgentToolError extends Error {
   constructor(
@@ -591,9 +594,176 @@ export const AGENT_TOOL_DEFS = [
   },
 ];
 
+export const EXTENSIBILITY_TOOL_DEFS = [
+  {
+    type: "function" as const,
+    function: {
+      name: "memory_list",
+      description: "List persistent memories (global and active project scope by default). Supports optional scope and search query.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["global", "project"], description: "Optional scope filter." },
+          projectId: { type: "string", description: "Optional project id override." },
+          query: { type: "string", description: "Optional case-insensitive substring filter." },
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "memory_save",
+      description: "Save a durable note or preference into persistent memory (global or project scope).",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short title for the memory." },
+          content: { type: "string", description: "Memory content to persist." },
+          scope: { type: "string", enum: ["global", "project"], description: "Defaults to 'project' when a project is active, else 'global'." },
+          projectId: { type: "string", description: "Optional project id when saving a project-scoped memory." },
+          tags: { type: "array", items: { type: "string" }, description: "Optional tags for searchability." },
+        },
+        required: ["content"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "memory_delete",
+      description: "Delete a persistent memory record by its id.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Memory id returned by memory_list or memory_save." },
+        },
+        required: ["id"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "skill_list",
+      description: "List available SKILL.md instructions across active project, global, and system scopes.",
+      parameters: {
+        type: "object",
+        properties: {
+          projectId: { type: "string", description: "Optional project id override." },
+          enabledOnly: { type: "boolean", description: "When true, return only enabled skills." },
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "skill_read",
+      description: "Read the full SKILL.md instructions for a skill by id or slug.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Skill id (e.g. global:my-skill or system:foo)." },
+          slug: { type: "string", description: "Skill slug fallback if id is omitted." },
+          projectId: { type: "string", description: "Optional project id override." },
+        },
+      },
+    },
+  },
+];
+
+export type ToolCategory = "fs" | "task" | "memory" | "skill" | "mcp";
+
+export interface OpenAIToolDef {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export interface ToolMeta {
+  name: string;
+  category: ToolCategory;
+  label: string;
+  description: string;
+  requiresApproval: boolean;
+  serverId?: string;
+  serverName?: string;
+  originalName?: string;
+}
+
+const BUILTIN_META: Record<string, { category: ToolCategory; label: string; requiresApproval: boolean }> = {
+  list_files: { category: "fs", label: "List Files", requiresApproval: false },
+  read_file: { category: "fs", label: "Read File", requiresApproval: false },
+  write_file: { category: "fs", label: "Write File", requiresApproval: true },
+  edit_file: { category: "fs", label: "Edit File", requiresApproval: true },
+  search_files: { category: "fs", label: "Search Files", requiresApproval: false },
+  run_task: { category: "task", label: "Run Task", requiresApproval: true },
+  get_task_status: { category: "task", label: "Task Status", requiresApproval: false },
+  memory_list: { category: "memory", label: "List Memory", requiresApproval: false },
+  memory_save: { category: "memory", label: "Save Memory", requiresApproval: false },
+  memory_delete: { category: "memory", label: "Delete Memory", requiresApproval: true },
+  skill_list: { category: "skill", label: "List Skills", requiresApproval: false },
+  skill_read: { category: "skill", label: "Read Skill", requiresApproval: false },
+};
+
+/** Build the complete OpenAI tool catalog (fs + task + memory + skill + connected MCP tools). */
+export function buildAgentToolCatalog(opts: {
+  projectId?: string | null;
+  mcpManager?: McpManager;
+} = {}): { tools: OpenAIToolDef[]; toolMeta: ToolMeta[] } {
+  const tools: OpenAIToolDef[] = [...AGENT_TOOL_DEFS, ...EXTENSIBILITY_TOOL_DEFS];
+  const toolMeta: ToolMeta[] = tools.map((t) => {
+    const info = BUILTIN_META[t.function.name] ?? {
+      category: "fs" as ToolCategory,
+      label: t.function.name,
+      requiresApproval: false,
+    };
+    return {
+      name: t.function.name,
+      category: info.category,
+      label: info.label,
+      description: t.function.description,
+      requiresApproval: info.requiresApproval,
+    };
+  });
+
+  if (opts.mcpManager) {
+    for (const m of opts.mcpManager.listExposedTools(opts.projectId)) {
+      const desc = m.description ? `[MCP: ${m.serverName}] ${m.description}` : `[MCP: ${m.serverName}] ${m.toolName}`;
+      tools.push({
+        type: "function",
+        function: {
+          name: m.exposedName,
+          description: desc,
+          parameters: m.inputSchema,
+        },
+      });
+      toolMeta.push({
+        name: m.exposedName,
+        category: "mcp",
+        label: `${m.serverName}: ${m.toolName}`,
+        description: m.description,
+        requiresApproval: true,
+        serverId: m.serverId,
+        serverName: m.serverName,
+        originalName: m.toolName,
+      });
+    }
+  }
+
+  return { tools, toolMeta };
+}
+
 export interface AgentToolContext {
   workspaceRoot: string;
   taskManager: TaskManager;
+  projectId?: string | null;
+  projectRoot?: string | null;
+  mcpManager?: McpManager;
 }
 
 function parseArgs(raw: unknown): Record<string, unknown> {
@@ -696,7 +866,76 @@ export async function executeAgentTool(
         cwd: detail.cwd,
       };
     }
-    default:
+    case "memory_list": {
+      const scope = typeof args.scope === "string" && args.scope.trim() ? args.scope.trim() : undefined;
+      const pid = typeof args.projectId === "string" && args.projectId.trim()
+        ? args.projectId.trim()
+        : ctx.projectId ?? null;
+      const q = typeof args.query === "string" ? args.query : "";
+      const memories = scope
+        ? await listMemories({ scope, projectId: pid, q })
+        : await getEffectiveMemories(pid, q);
+      return { memories };
+    }
+    case "memory_save": {
+      const pid = typeof args.projectId === "string" && args.projectId.trim()
+        ? args.projectId.trim()
+        : ctx.projectId ?? null;
+      const scope = typeof args.scope === "string" && args.scope.trim()
+        ? args.scope.trim()
+        : pid
+          ? "project"
+          : "global";
+      const memory = await createMemory({
+        scope,
+        projectId: scope === "project" ? pid : null,
+        title: args.title,
+        content: args.content,
+        tags: args.tags,
+      });
+      return { memory };
+    }
+    case "memory_delete": {
+      const id = typeof args.id === "string" ? args.id.trim() : "";
+      if (!id) throw new AgentToolError("memory id is required", 400);
+      const deleted = await deleteMemory(id);
+      if (!deleted) throw new AgentToolError(`unknown memory '${id}'`, 404);
+      return { ok: true, id };
+    }
+    case "skill_list": {
+      const pid = typeof args.projectId === "string" && args.projectId.trim()
+        ? args.projectId.trim()
+        : ctx.projectId ?? null;
+      const all = await listSkills({
+        projectId: pid,
+        projectRoot: pid ? (ctx.projectRoot ?? ctx.workspaceRoot) : null,
+        includeBody: false,
+      });
+      const skills = args.enabledOnly === true ? all.filter((s) => s.enabled) : all;
+      return { skills };
+    }
+    case "skill_read": {
+      const idOrSlug = typeof args.id === "string" && args.id.trim()
+        ? args.id.trim()
+        : typeof args.slug === "string"
+          ? args.slug.trim()
+          : "";
+      if (!idOrSlug) throw new AgentToolError("skill id or slug is required", 400);
+      const pid = typeof args.projectId === "string" && args.projectId.trim()
+        ? args.projectId.trim()
+        : ctx.projectId ?? null;
+      const skill = await getSkill(idOrSlug, {
+        projectId: pid,
+        projectRoot: pid ? (ctx.projectRoot ?? ctx.workspaceRoot) : null,
+      });
+      if (!skill) throw new AgentToolError(`unknown skill '${idOrSlug}'`, 404);
+      return { skill };
+    }
+    default: {
+      if (name.startsWith("mcp__") && ctx.mcpManager) {
+        return ctx.mcpManager.callExposedTool(name, args, ctx.projectId);
+      }
       throw new AgentToolError(`unknown tool '${name}'`, 404);
+    }
   }
 }

@@ -107,12 +107,28 @@ export function credentialToAuth(cred: Credential): AuthData {
 
 function internalToLegacy(messages: InternalMessage[] | undefined, text: string): ChatMessage[] {
   if (messages?.length) {
-    return messages.map((m) => ({
-      role: m.role === "tool" ? "user" : m.role,
-      content: m.role === "tool"
-        ? `<tool_result id="${m.toolCallId ?? ""}" name="${m.name ?? ""}">\n${m.content}\n</tool_result>`
-        : m.content,
-    }));
+    return messages.map((m) => {
+      if (m.role === "tool") {
+        return {
+          role: "user" as const,
+          content: `<tool_result id="${m.toolCallId ?? ""}" name="${m.name ?? ""}">\n${m.content}\n</tool_result>`,
+        };
+      }
+      let content = m.content;
+      if (m.parts?.length) {
+        const notes: string[] = [];
+        for (const p of m.parts) {
+          if (p.type === "image_url") {
+            notes.push("[image attached — note: this web provider adapter currently forwards text only and cannot inspect image pixels directly]");
+          } else if (p.type === "file") {
+            const label = p.file?.filename ? `file: ${p.file.filename}` : "file attached";
+            notes.push(`[${label}]`);
+          }
+        }
+        if (notes.length) content = content ? `${content}\n\n${notes.join("\n")}` : notes.join("\n");
+      }
+      return { role: m.role, content };
+    });
   }
   return [{ role: "user", content: text }];
 }

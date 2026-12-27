@@ -4,3 +4,7 @@ export * from "./events.js";
 export * from "./dashboard.js";
 export * from "./agent-tools.js";
 export * from "./tasks.js";
+export * from "./projects.js";
+export * from "./memory.js";
+export * from "./skills.js";
+export * from "./mcp.js";

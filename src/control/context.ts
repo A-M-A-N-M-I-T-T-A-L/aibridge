@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { BridgeConfig } from "../config/schema.js";
 import type { EventBus } from "./events.js";
 import type { TaskManager } from "./tasks.js";
+import type { McpManager } from "./mcp.js";
 import type { AuthManager } from "../auth/manager.js";
 import type { Router } from "../core/service-interfaces.js";
 import type { SessionManager } from "../core/service-interfaces.js";
@@ -54,6 +55,7 @@ export interface DaemonContext {
   requestHistory: RequestHistoryEntry[];
   workspaceRoot: string;
   taskManager: TaskManager;
+  mcpManager: McpManager;
   sessionToken: string;
   startedAt: number;
   fastify?: FastifyInstance;

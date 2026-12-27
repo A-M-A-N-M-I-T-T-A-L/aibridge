@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Activity, MessageSquareText, RefreshCw, Trash2 } from "lucide-react";
-import { api } from "../lib/api";
-import { cn, eventLabel, relativeTime } from "../lib/format";
-import type { ActivityEvent, FullSessionRecord, LogEntry, SessionSummary } from "../lib/types";
-import { StatusPill } from "../components/StatusBadge";
+import { RefreshCw, Trash2 } from "lucide-react";
+import { api } from "@/lib/api";
+import { eventLabel, relativeTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { ActivityEvent, FullSessionRecord, LogEntry, SessionSummary } from "@/lib/types";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export function SessionsPage({ liveEvents }: { liveEvents: ActivityEvent[] }) {
   const [tab, setTab] = useState<"sessions" | "traffic">("sessions");
@@ -62,69 +66,47 @@ export function SessionsPage({ liveEvents }: { liveEvents: ActivityEvent[] }) {
     <div className="mx-auto flex h-full max-w-[1440px] flex-col gap-4 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text)]">
-            Sessions & Traffic
-          </h1>
-          <p className="text-xs text-[var(--text-muted)]">
-            Inspect stateful conversation transcripts and live WebSocket daemon events.
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">Traffic</h1>
+          <p className="text-xs text-muted-foreground">
+            Saved stateful gateway sessions, transcripts, live WebSocket events, and logs.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
-            <button
-              type="button"
-              onClick={() => setTab("sessions")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-medium",
-                tab === "sessions" ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "text-[var(--text-muted)]",
-              )}
-            >
-              <MessageSquareText className="h-3.5 w-3.5" />
-              <span>Sessions ({sessions.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("traffic")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-medium",
-                tab === "traffic" ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "text-[var(--text-muted)]",
-              )}
-            >
-              <Activity className="h-3.5 w-3.5" />
-              <span>Live Traffic</span>
-            </button>
-          </div>
-          <button
-            type="button"
+          <Tabs value={tab} onValueChange={(v) => setTab(v as "sessions" | "traffic")}>
+            <TabsList>
+              <TabsTrigger value="sessions">Sessions ({sessions.length})</TabsTrigger>
+              <TabsTrigger value="traffic">Live Events ({liveEvents.length})</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Button
+            variant="outline"
+            size="icon-sm"
             onClick={() => (tab === "sessions" ? loadSessions() : loadLogs())}
-            className="btn-ghost rounded-full p-2"
             title="Refresh"
           >
-            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
-          </button>
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+          </Button>
         </div>
       </div>
 
       {tab === "sessions" ? (
-        <div className="grid min-h-[500px] flex-1 grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
-          <section className="card flex min-h-0 flex-col overflow-hidden">
-            <div className="border-b border-[var(--border)] px-4 py-3 text-xs font-semibold text-[var(--text)]">
-              Stateful Conversations
+        <div className="grid min-h-[500px] flex-1 grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+          <Card className="flex min-h-0 flex-col overflow-hidden">
+            <div className="border-b border-border px-3.5 py-2.5 text-xs font-medium text-foreground">
+              Stateful Sessions
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-2 space-y-1.5">
+            <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border">
               {sessions.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                  No stateful conversation sessions stored yet.
+                <div className="py-12 text-center text-xs text-muted-foreground">
+                  No stateful sessions stored yet.
                 </div>
               ) : (
                 sessions.map((s) => (
                   <div
                     key={s.id}
                     className={cn(
-                      "group flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors",
-                      selected?.id === s.id
-                        ? "border-[var(--accent)]/40 bg-[var(--accent-soft)]"
-                        : "border-[var(--border)] bg-[var(--surface-subtle)]/50 hover:bg-[var(--surface-hover)]",
+                      "flex items-start justify-between gap-2 px-3.5 py-2.5 transition-colors",
+                      selected?.id === s.id ? "bg-muted" : "hover:bg-muted/50",
                     )}
                   >
                     <button
@@ -132,95 +114,104 @@ export function SessionsPage({ liveEvents }: { liveEvents: ActivityEvent[] }) {
                       onClick={() => openSession(s.id)}
                       className="min-w-0 flex-1 text-left"
                     >
-                      <div className="truncate text-xs font-semibold text-[var(--text)]">
+                      <div className="truncate text-xs font-medium text-foreground">
                         {s.label || s.id}
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                        <StatusPill kind="cobalt" label={s.provider} />
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground tabular-nums">
+                        <Badge variant="outline" className="font-mono text-[10px] px-1 py-0">
+                          {s.provider}
+                        </Badge>
                         <span>{s.turns} turns</span>
                         <span>· {s.tokens ?? 0} tok</span>
                         <span>· {relativeTime(s.lastUsed)}</span>
                       </div>
                     </button>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={() => handleDelete(s.id)}
-                      className="rounded-lg p-1 text-[var(--text-faint)] hover:bg-rose-500/10 hover:text-rose-500"
-                      title="Delete session"
+                      className="hover:text-destructive"
+                      aria-label="Delete session"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      <Trash2 className="size-3.5" />
+                    </Button>
                   </div>
                 ))
               )}
             </div>
-          </section>
+          </Card>
 
-          <section className="card flex min-h-0 flex-col overflow-hidden">
-            <div className="border-b border-[var(--border)] px-4 py-3 text-xs font-semibold text-[var(--text)]">
+          <Card className="flex min-h-0 flex-col overflow-hidden">
+            <div className="border-b border-border px-4 py-2.5 text-xs font-medium text-foreground">
               {selected ? `Transcript · ${selected.label || selected.id}` : "Transcript Viewer"}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-2.5">
               {!selected ? (
-                <div className="py-16 text-center text-xs text-[var(--text-muted)]">
-                  Select a session on the left to read its turns.
+                <div className="py-16 text-center text-xs text-muted-foreground">
+                  Select a session to inspect its turns.
                 </div>
               ) : (
                 (selected.turns ?? []).map((t, idx) => (
                   <div
                     key={idx}
                     className={cn(
-                      "rounded-xl border p-3 text-xs",
+                      "rounded-md border p-3 text-xs",
                       t.role === "user"
-                        ? "border-[var(--accent)]/25 bg-[var(--accent-soft)]/60"
-                        : "border-[var(--border)] bg-[var(--surface-subtle)]",
+                        ? "border-border bg-muted/60"
+                        : "border-border bg-card",
                     )}
                   >
-                    <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wide text-[var(--text-faint)]">
+                    <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                       {t.role}
                     </div>
-                    <div className="whitespace-pre-wrap text-[var(--text)] leading-relaxed">{t.content}</div>
+                    <div className="whitespace-pre-wrap text-foreground leading-relaxed">
+                      {t.content}
+                    </div>
                   </div>
                 ))
               )}
             </div>
-          </section>
+          </Card>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <section className="card flex flex-col overflow-hidden max-h-[600px]">
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <span className="text-xs font-semibold text-[var(--text)]">Live WebSocket Events</span>
-              <span className="text-[11px] text-[var(--text-faint)]">{liveEvents.length} buffered</span>
+          <Card className="flex max-h-[600px] flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+              <span className="text-xs font-medium text-foreground">Live WebSocket Events</span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {liveEvents.length} buffered
+              </span>
             </div>
-            <div className="overflow-y-auto divide-y divide-[var(--border)]">
+            <div className="overflow-y-auto divide-y divide-border">
               {liveEvents.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                  Waiting for live events…
+                <div className="py-12 text-center text-xs text-muted-foreground">
+                  Waiting for events…
                 </div>
               ) : (
                 liveEvents.map((ev, i) => (
-                  <div key={`${ev.at}-${i}`} className="px-4 py-2.5 text-xs">
+                  <div key={`${ev.at}-${i}`} className="px-4 py-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--text)]">{eventLabel(ev.type)}</span>
-                      <span className="text-[10.5px] text-[var(--text-faint)]">{relativeTime(ev.at)}</span>
+                      <span className="font-medium text-foreground">{eventLabel(ev.type)}</span>
+                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {relativeTime(ev.at)}
+                      </span>
                     </div>
-                    <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                    <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
                       {JSON.stringify(ev.data ?? {})}
                     </div>
                   </div>
                 ))
               )}
             </div>
-          </section>
+          </Card>
 
-          <section className="card flex flex-col overflow-hidden max-h-[600px]">
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2.5">
-              <span className="text-xs font-semibold text-[var(--text)]">Daemon Logs</span>
+          <Card className="flex max-h-[600px] flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border px-4 py-2">
+              <span className="text-xs font-medium text-foreground">Daemon Logs</span>
               <select
                 value={levelFilter}
                 onChange={(e) => setLevelFilter(e.target.value)}
-                className="input-surface rounded-lg px-2 py-1 text-xs"
+                className="h-7 rounded-md border border-input bg-card px-2 text-xs text-foreground outline-none"
               >
                 <option value="">All levels</option>
                 <option value="info">info+</option>
@@ -228,29 +219,29 @@ export function SessionsPage({ liveEvents }: { liveEvents: ActivityEvent[] }) {
                 <option value="error">error</option>
               </select>
             </div>
-            <div className="overflow-y-auto divide-y divide-[var(--border)] font-mono text-[11px]">
+            <div className="overflow-y-auto divide-y divide-border font-mono text-[11px]">
               {logs.length === 0 ? (
-                <div className="py-12 text-center font-sans text-xs text-[var(--text-muted)]">
+                <div className="py-12 text-center font-sans text-xs text-muted-foreground">
                   No logs matching filter.
                 </div>
               ) : (
                 logs.map((l, idx) => (
                   <div key={idx} className="px-4 py-2">
                     <div className="flex items-center gap-2">
-                      <span
-                        className={cn(
-                          "rounded px-1.5 py-0.5 text-[10px] font-bold uppercase",
+                      <Badge
+                        variant={
                           l.level === "error"
-                            ? "bg-rose-500/15 text-rose-500"
+                            ? "destructive"
                             : l.level === "warn"
-                              ? "bg-amber-500/15 text-amber-500"
-                              : "bg-[var(--accent-soft)] text-[var(--accent)]",
-                        )}
+                              ? "warning"
+                              : "secondary"
+                        }
+                        className="font-mono text-[9.5px] uppercase px-1 py-0"
                       >
                         {l.level}
-                      </span>
-                      <span className="text-[var(--text)]">{l.msg}</span>
-                      <span className="ml-auto text-[10px] text-[var(--text-faint)]">
+                      </Badge>
+                      <span className="min-w-0 flex-1 truncate text-foreground">{l.msg}</span>
+                      <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
                         {relativeTime(l.time)}
                       </span>
                     </div>
@@ -258,7 +249,7 @@ export function SessionsPage({ liveEvents }: { liveEvents: ActivityEvent[] }) {
                 ))
               )}
             </div>
-          </section>
+          </Card>
         </div>
       )}
     </div>

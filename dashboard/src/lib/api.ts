@@ -1,15 +1,28 @@
 import type {
+  ApiKeySummary,
   BridgeConfig,
+  ChatMessageRecord,
+  ChatRecord,
+  ContextPreviewResponse,
   FileEntry,
   FullSessionRecord,
+  KeyExpiryOption,
   LogEntry,
   LoginResult,
+  McpScope,
+  McpServerState,
+  McpTransport,
+  MemoryRecord,
+  MemoryScope,
   OpenAIToolDef,
   OverviewResponse,
+  ProjectRecord,
   ProviderInfo,
   SearchMatch,
   SessionSummary,
+  SkillRecord,
   TaskSummary,
+  ToolMeta,
 } from "./types";
 
 declare global {
@@ -76,15 +89,19 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
   }
   if (!res.ok) {
+    const errField = (data as { error?: string | { message?: string } })?.error;
     const msg =
-      (data as { error?: string | { message?: string } })?.error &&
-      typeof (data as { error?: unknown }).error === "string"
-        ? ((data as { error: string }).error)
-        : (data as { error?: { message?: string } })?.error?.message ??
-          `HTTP ${res.status}`;
+      typeof errField === "string"
+        ? errField
+        : errField?.message ?? `HTTP ${res.status}`;
     throw new ApiError(msg, res.status, data);
   }
   return data as T;
+}
+
+function withProject(params: URLSearchParams, projectId?: string | null): URLSearchParams {
+  if (projectId && projectId !== "global") params.set("projectId", projectId);
+  return params;
 }
 
 export const api = {
@@ -104,7 +121,11 @@ export const api = {
     });
     const data = (await res.json().catch(() => ({}))) as LoginResult;
     if (!res.ok && data.ok === undefined) {
-      return { ok: false, error: data.error ?? `HTTP ${res.status}`, relaunchCommand: data.relaunchCommand };
+      return {
+        ok: false,
+        error: data.error ?? `HTTP ${res.status}`,
+        relaunchCommand: data.relaunchCommand,
+      };
     }
     return data;
   },
@@ -113,8 +134,210 @@ export const api = {
       method: "DELETE",
     }),
 
+  // Projects
+  projects: () => req<{ projects: ProjectRecord[]; activeWorkspaceRoot: string }>("/api/projects"),
+  createProject: (input: { name: string; root: string }) =>
+    req<{ project: ProjectRecord }>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateProject: (id: string, input: { name?: string; root?: string }) =>
+    req<{ project: ProjectRecord }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteProject: (id: string) =>
+    req<{ ok: boolean }>(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Persistent Chats
+  chats: (projectId?: string | null) => {
+    const q = new URLSearchParams();
+    if (projectId !== undefined) {
+      q.set("projectId", projectId === null ? "global" : projectId);
+    }
+    const qs = q.toString();
+    return req<{ chats: ChatRecord[] }>(`/api/chats${qs ? `?${qs}` : ""}`);
+  },
+  chat: (id: string) => req<{ chat: ChatRecord }>(`/api/chats/${encodeURIComponent(id)}`),
+  createChat: (input: {
+    title?: string;
+    projectId?: string | null;
+    model?: string;
+    reasoningEffort?: string;
+  }) =>
+    req<{ chat: ChatRecord }>("/api/chats", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateChat: (
+    id: string,
+    input: {
+      title?: string;
+      projectId?: string | null;
+      model?: string;
+      reasoningEffort?: string;
+      messages?: ChatMessageRecord[];
+    },
+  ) =>
+    req<{ chat: ChatRecord }>(`/api/chats/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteChat: (id: string) =>
+    req<{ ok: boolean }>(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Memory
+  memories: (filter?: {
+    scope?: MemoryScope;
+    projectId?: string | null;
+    q?: string;
+    includeGlobal?: boolean;
+  }) => {
+    const q = new URLSearchParams();
+    if (filter?.scope) q.set("scope", filter.scope);
+    if (filter?.projectId && filter.projectId !== "global") q.set("projectId", filter.projectId);
+    if (filter?.q?.trim()) q.set("q", filter.q.trim());
+    if (filter?.includeGlobal) q.set("includeGlobal", "true");
+    const qs = q.toString();
+    return req<{ memories: MemoryRecord[] }>(`/api/memory${qs ? `?${qs}` : ""}`);
+  },
+  createMemory: (input: {
+    scope: MemoryScope;
+    projectId?: string | null;
+    title?: string;
+    content: string;
+    tags?: string[];
+  }) =>
+    req<{ memory: MemoryRecord }>("/api/memory", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateMemory: (
+    id: string,
+    input: {
+      scope?: MemoryScope;
+      projectId?: string | null;
+      title?: string;
+      content?: string;
+      tags?: string[];
+    },
+  ) =>
+    req<{ memory: MemoryRecord }>(`/api/memory/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteMemory: (id: string) =>
+    req<{ ok: boolean }>(`/api/memory/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Skills
+  skills: (projectId?: string | null) => {
+    const q = withProject(new URLSearchParams(), projectId);
+    const qs = q.toString();
+    return req<{ skills: SkillRecord[] }>(`/api/skills${qs ? `?${qs}` : ""}`);
+  },
+  skill: (id: string, projectId?: string | null) => {
+    const q = withProject(new URLSearchParams(), projectId);
+    const qs = q.toString();
+    return req<{ skill: SkillRecord }>(`/api/skills/${encodeURIComponent(id)}${qs ? `?${qs}` : ""}`);
+  },
+  createSkill: (input: {
+    slug?: string;
+    name: string;
+    description: string;
+    content: string;
+    scope: "global" | "project";
+    projectId?: string | null;
+  }) =>
+    req<{ skill: SkillRecord }>("/api/skills", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateSkill: (
+    id: string,
+    input: {
+      name?: string;
+      description?: string;
+      content?: string;
+      enabled?: boolean;
+      projectId?: string | null;
+    },
+  ) =>
+    req<{ skill: SkillRecord }>(`/api/skills/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteSkill: (id: string, projectId?: string | null) => {
+    const q = withProject(new URLSearchParams(), projectId);
+    const qs = q.toString();
+    return req<{ ok: boolean }>(`/api/skills/${encodeURIComponent(id)}${qs ? `?${qs}` : ""}`, {
+      method: "DELETE",
+    });
+  },
+
+  // MCP
+  mcpServers: () => req<{ servers: McpServerState[] }>("/api/mcp"),
+  createMcpServer: (input: {
+    name: string;
+    transport: McpTransport;
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    url?: string;
+    headers?: Record<string, string>;
+    scope: McpScope;
+    projectId?: string | null;
+    enabled?: boolean;
+  }) =>
+    req<{ server: McpServerState }>("/api/mcp", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateMcpServer: (
+    id: string,
+    input: {
+      name?: string;
+      transport?: McpTransport;
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+      scope?: McpScope;
+      projectId?: string | null;
+      enabled?: boolean;
+    },
+  ) =>
+    req<{ server: McpServerState }>(`/api/mcp/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteMcpServer: (id: string) =>
+    req<{ ok: boolean }>(`/api/mcp/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  connectMcpServer: (id: string) =>
+    req<{ server: McpServerState }>(`/api/mcp/${encodeURIComponent(id)}/connect`, {
+      method: "POST",
+    }),
+  disconnectMcpServer: (id: string) =>
+    req<{ server: McpServerState }>(`/api/mcp/${encodeURIComponent(id)}/disconnect`, {
+      method: "POST",
+    }),
+  callMcpTool: (id: string, tool: string, args: Record<string, unknown>) =>
+    req<{ result: unknown }>(`/api/mcp/${encodeURIComponent(id)}/call`, {
+      method: "POST",
+      body: JSON.stringify({ tool, arguments: args }),
+    }),
+
+  // Context Preview
+  contextPreview: (projectId?: string | null) => {
+    const q = withProject(new URLSearchParams(), projectId);
+    const qs = q.toString();
+    return req<ContextPreviewResponse>(`/api/context-preview${qs ? `?${qs}` : ""}`);
+  },
+
+  // Stateful Sessions / Logs / Metrics
   sessions: () => req<{ sessions: SessionSummary[] }>("/api/sessions"),
-  session: (id: string) => req<{ session: FullSessionRecord }>(`/api/sessions/${encodeURIComponent(id)}`),
+  session: (id: string) =>
+    req<{ session: FullSessionRecord }>(`/api/sessions/${encodeURIComponent(id)}`),
   deleteSession: (id: string) =>
     req<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
@@ -124,7 +347,17 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(config),
     }),
-  createKey: () => req<{ key: string }>("/api/keys", { method: "POST" }),
+
+  // API Keys
+  keys: () => req<{ keys: ApiKeySummary[] }>("/api/keys"),
+  createKey: (input: { label?: string; expiresIn?: KeyExpiryOption; expiresAt?: number | null } = {}) =>
+    req<{ key: string; record: ApiKeySummary }>("/api/keys", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteKey: (id: string) =>
+    req<{ ok: boolean }>(`/api/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
   logs: (level?: string, limit = 200) => {
     const q = new URLSearchParams({ limit: String(limit) });
     if (level) q.set("level", level);
@@ -132,48 +365,75 @@ export const api = {
   },
   metrics: () => req<Record<string, unknown>>("/api/metrics"),
 
+  // Workspace & Agent Tools
   workspace: () => req<{ root: string }>("/api/workspace"),
   setWorkspace: (root: string) =>
     req<{ root: string }>("/api/workspace", {
       method: "PUT",
       body: JSON.stringify({ root }),
     }),
-  files: (path = "", depth = 2) => {
-    const q = new URLSearchParams({ path, depth: String(depth) });
+  files: (path = "", depth = 2, projectId?: string | null) => {
+    const q = withProject(new URLSearchParams({ path, depth: String(depth) }), projectId);
     return req<{ entries?: FileEntry[]; files?: FileEntry[]; root?: string }>(
       `/api/agent/files?${q.toString()}`,
     );
   },
-  readFile: (path: string) =>
-    req<{ path: string; content: string; size?: number }>(
-      `/api/agent/file?path=${encodeURIComponent(path)}`,
-    ),
-  writeFile: (path: string, content: string) =>
+  readFile: (path: string, projectId?: string | null) => {
+    const q = withProject(new URLSearchParams({ path }), projectId);
+    return req<{ path: string; content: string; size?: number }>(
+      `/api/agent/file?${q.toString()}`,
+    );
+  },
+  writeFile: (path: string, content: string, projectId?: string | null) =>
     req<{ ok: boolean; path: string; bytes?: number; created?: boolean; diffPreview?: string }>(
       "/api/agent/file",
       {
         method: "PUT",
-        body: JSON.stringify({ path, content }),
+        body: JSON.stringify({
+          path,
+          content,
+          ...(projectId && projectId !== "global" ? { projectId } : {}),
+        }),
       },
     ),
-  searchFiles: (query: string, path = "") => {
-    const q = new URLSearchParams({ q: query });
+  searchFiles: (query: string, path = "", projectId?: string | null) => {
+    const q = withProject(new URLSearchParams({ q: query }), projectId);
     if (path) q.set("path", path);
     return req<{ matches?: SearchMatch[] }>(`/api/agent/search?${q.toString()}`);
   },
-  agentTools: () => req<{ tools: OpenAIToolDef[] }>("/api/agent/tools"),
-  runAgentTool: (name: string, args: Record<string, unknown>) =>
+  agentTools: (projectId?: string | null) => {
+    const q = withProject(new URLSearchParams(), projectId);
+    const qs = q.toString();
+    return req<{ tools: OpenAIToolDef[]; toolMeta?: ToolMeta[] }>(
+      `/api/agent/tools${qs ? `?${qs}` : ""}`,
+    );
+  },
+  runAgentTool: (name: string, args: Record<string, unknown>, projectId?: string | null) =>
     req<Record<string, unknown>>("/api/agent/tool", {
       method: "POST",
-      body: JSON.stringify({ name, arguments: args }),
+      body: JSON.stringify({
+        name,
+        arguments: args,
+        ...(projectId && projectId !== "global" ? { projectId } : {}),
+      }),
     }),
 
+  // Tasks
   tasks: () => req<{ tasks: TaskSummary[] }>("/api/tasks"),
-  task: (id: string) => req<{ task?: TaskSummary } & TaskSummary>(`/api/tasks/${encodeURIComponent(id)}`),
-  startTask: (command: string, opts?: { cwd?: string; label?: string }) =>
+  task: (id: string) =>
+    req<{ task?: TaskSummary } & TaskSummary>(`/api/tasks/${encodeURIComponent(id)}`),
+  startTask: (
+    command: string,
+    opts?: { cwd?: string; label?: string; projectId?: string | null },
+  ) =>
     req<{ task?: TaskSummary } & TaskSummary>("/api/tasks", {
       method: "POST",
-      body: JSON.stringify({ command, ...opts }),
+      body: JSON.stringify({
+        command,
+        ...(opts?.cwd ? { cwd: opts.cwd } : {}),
+        ...(opts?.label ? { label: opts.label } : {}),
+        ...(opts?.projectId && opts.projectId !== "global" ? { projectId: opts.projectId } : {}),
+      }),
     }),
   killTask: (id: string) =>
     req<{ ok: boolean; task?: TaskSummary }>(`/api/tasks/${encodeURIComponent(id)}/kill`, {

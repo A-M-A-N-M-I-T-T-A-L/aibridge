@@ -20,10 +20,127 @@ export interface ParserOptions {
   chunkSize?: number;
 }
 
+const PIPE_SEP = "[|｜](?:\\s*[|｜])?";
+const DSML_OPEN_PREFIX = `<\\s*${PIPE_SEP}\\s*DSML\\s*${PIPE_SEP}\\s*`;
+const DSML_CLOSE_PREFIX = `<\\s*/\\s*${PIPE_SEP}\\s*DSML\\s*${PIPE_SEP}\\s*`;
+
+const XML_OPEN_TAG_RE = new RegExp(
+  `(?:${DSML_OPEN_PREFIX}(?<dsmlTag>function_calls|calls|invoke)(?:\\s[^>]*)?>|<(?<xmlTag>function_calls|invoke)(?:\\s[^>]*)?>)`,
+  "i",
+);
+
+const XML_CLOSE_RE: Record<string, RegExp> = {
+  "dsml-calls": new RegExp(`${DSML_CLOSE_PREFIX}calls\\s*>`, "i"),
+  "dsml-function_calls": new RegExp(`${DSML_CLOSE_PREFIX}function_calls\\s*>`, "i"),
+  "dsml-invoke": new RegExp(`${DSML_CLOSE_PREFIX}invoke\\s*>`, "i"),
+  "xml-function_calls": /<\/function_calls\s*>/i,
+  "xml-invoke": /<\/invoke\s*>/i,
+};
+
+const INVOKE_RE = new RegExp(
+  `(?:${DSML_OPEN_PREFIX}invoke\\s+(?<dsmlAttrs>[^>]*)>(?<dsmlBody>[\\s\\S]*?)${DSML_CLOSE_PREFIX}invoke\\s*>|<invoke\\s+(?<xmlAttrs>[^>]*)>(?<xmlBody>[\\s\\S]*?)</invoke\\s*>)`,
+  "gi",
+);
+
+const PARAM_RE = new RegExp(
+  `(?:${DSML_OPEN_PREFIX}parameter\\s+(?<dsmlAttrs>[^>]*)>(?<dsmlBody>[\\s\\S]*?)${DSML_CLOSE_PREFIX}parameter\\s*>|<parameter\\s+(?<xmlAttrs>[^>]*)>(?<xmlBody>[\\s\\S]*?)</parameter\\s*>)`,
+  "gi",
+);
+
+function isPipe(ch: string): boolean {
+  return ch === "|" || ch === "｜";
+}
+
+function isDsmlOpenPrefix(tail: string): boolean {
+  if (!tail.startsWith("<")) return false;
+  let i = 1;
+  const len = tail.length;
+  const skipWs = () => { while (i < len && /\s/.test(tail[i]!)) i++; };
+
+  skipWs();
+  if (i >= len) return true;
+  if (!isPipe(tail[i]!)) return false;
+  i++;
+  skipWs();
+  if (i >= len) return true;
+  if (isPipe(tail[i]!)) {
+    i++;
+    skipWs();
+    if (i >= len) return true;
+  }
+
+  const marker = "dsml";
+  for (let m = 0; m < marker.length; m++) {
+    if (i >= len) return true;
+    if (tail[i]!.toLowerCase() !== marker[m]) return false;
+    i++;
+  }
+
+  skipWs();
+  if (i >= len) return true;
+  if (!isPipe(tail[i]!)) return false;
+  i++;
+  skipWs();
+  if (i >= len) return true;
+  if (isPipe(tail[i]!)) {
+    i++;
+    skipWs();
+    if (i >= len) return true;
+  }
+
+  const rest = tail.slice(i).toLowerCase();
+  for (const tag of ["calls", "function_calls", "invoke"] as const) {
+    if (tag.startsWith(rest)) return true;
+    if (rest.startsWith(tag)) {
+      const after = rest.slice(tag.length);
+      if (tag === "invoke") return /^\s[^>]*$/.test(after);
+      return /^\s*$/.test(after);
+    }
+  }
+  return false;
+}
+
+function couldBeXmlOpenPrefix(tail: string): boolean {
+  if (!tail.startsWith("<")) return false;
+  const lower = tail.toLowerCase();
+  for (const tag of ["<function_calls", "<invoke"] as const) {
+    if (tag.startsWith(lower)) return true;
+    if (lower.startsWith(tag)) {
+      const after = lower.slice(tag.length);
+      if (tag === "<invoke") return /^\s[^>]*$/.test(after);
+      return /^\s*$/.test(after);
+    }
+  }
+  return isDsmlOpenPrefix(tail);
+}
+
+function parseXmlAttrs(attrText: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  for (const m of attrText.matchAll(/([a-zA-Z_][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    attrs[m[1]!.toLowerCase()] = m[2] ?? m[3] ?? "";
+  }
+  return attrs;
+}
+
+function decodeXmlParam(raw: string, stringAttr: string | undefined): unknown {
+  const flag = stringAttr?.trim().toLowerCase();
+  if (flag === "true") return raw;
+  const trimmed = raw.trim();
+  if (flag === "false") {
+    try { return JSON.parse(trimmed); } catch { return raw; }
+  }
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try { return JSON.parse(trimmed); } catch { return trimmed; }
+  }
+  return trimmed;
+}
+
 export class ToolStreamParser {
-  private state: "TEXT" | "IN_CALL" = "TEXT";
+  private state: "TEXT" | "IN_CALL" | "IN_XML" = "TEXT";
   private buf = "";
   private callBuf = "";
+  private xmlBuf = "";
+  private xmlCloseRe?: RegExp;
   private index = 0;
   readonly calls: Array<{ id: string; name: string; arguments: string }> = [];
 
@@ -49,10 +166,18 @@ export class ToolStreamParser {
       return out;
     }
 
+    if (this.state === "IN_XML") {
+      this.xmlBuf += text;
+      return this.consumeXml(out);
+    }
+
     this.buf += text;
     for (;;) {
-      if (this.buf.startsWith(this.profile.openTag)) {
-        const rest = this.buf.slice(this.profile.openTag.length);
+      const openAt = this.buf.indexOf(this.profile.openTag);
+      const xmlMatch = XML_OPEN_TAG_RE.exec(this.buf);
+      if (openAt >= 0 && (!xmlMatch || openAt <= xmlMatch.index)) {
+        if (openAt > 0) out.push({ content: this.buf.slice(0, openAt) });
+        const rest = this.buf.slice(openAt + this.profile.openTag.length);
         this.state = "IN_CALL";
         this.callBuf = rest;
         this.buf = "";
@@ -69,11 +194,23 @@ export class ToolStreamParser {
         }
         break;
       }
+      if (xmlMatch) {
+        if (xmlMatch.index > 0) out.push({ content: this.buf.slice(0, xmlMatch.index) });
+        const dsmlTag = xmlMatch.groups?.dsmlTag?.toLowerCase();
+        const xmlTag = xmlMatch.groups?.xmlTag?.toLowerCase();
+        const key = dsmlTag ? `dsml-${dsmlTag}` : `xml-${xmlTag}`;
+        this.state = "IN_XML";
+        this.xmlCloseRe = XML_CLOSE_RE[key];
+        this.xmlBuf = this.buf.slice(xmlMatch.index);
+        this.buf = "";
+        this.consumeXml(out);
+        break;
+      }
       if (this.profile.bareJsonFallback && this.buf.trimStart().startsWith("{")) {
         const ready = this.tryBareJson(out);
         if (ready) continue;
       }
-      const hold = this.holdbackLength(this.buf);
+      const hold = Math.max(this.holdbackLength(this.buf), this.xmlHoldbackLength(this.buf));
       if (hold > 0) {
         if (hold < this.buf.length) out.push({ content: this.buf.slice(0, this.buf.length - hold) });
         this.buf = this.buf.slice(this.buf.length - hold);
@@ -94,9 +231,31 @@ export class ToolStreamParser {
       // retries with a corrective turn or emits a clean warning.
       this.callBuf = "";
     }
+    if (this.state === "IN_XML" && this.xmlBuf) {
+      this.opts.onInvalid?.("unterminated tool call (missing close tag)", this.xmlBuf);
+      this.xmlBuf = "";
+      this.xmlCloseRe = undefined;
+      this.state = "TEXT";
+    }
     if (this.buf) {
       out.push({ content: this.buf });
       this.buf = "";
+    }
+    return out;
+  }
+
+  private consumeXml(out: NormalizedDelta[]): NormalizedDelta[] {
+    const closeRe = this.xmlCloseRe;
+    const closeMatch = closeRe ? closeRe.exec(this.xmlBuf) : null;
+    if (closeMatch) {
+      const endAt = closeMatch.index + closeMatch[0].length;
+      const block = this.xmlBuf.slice(0, endAt);
+      const tail = this.xmlBuf.slice(endAt);
+      this.xmlBuf = "";
+      this.xmlCloseRe = undefined;
+      this.state = "TEXT";
+      out.push(...this.finalizeXml(block));
+      if (tail) out.push(...this.push(tail));
     }
     return out;
   }
@@ -109,6 +268,42 @@ export class ToolStreamParser {
       if (buf.slice(-k) === tag.slice(0, k)) return k;
     }
     return 0;
+  }
+
+  /** How many trailing characters could still become a DSML/XML tool tag. */
+  private xmlHoldbackLength(buf: string): number {
+    const lt = buf.lastIndexOf("<");
+    if (lt < 0) return 0;
+    const tail = buf.slice(lt);
+    return couldBeXmlOpenPrefix(tail) ? tail.length : 0;
+  }
+
+  private finalizeXml(block: string): NormalizedDelta[] {
+    const out: NormalizedDelta[] = [];
+    let count = 0;
+    for (const inv of block.matchAll(INVOKE_RE)) {
+      count++;
+      const attrsStr = inv.groups?.dsmlAttrs ?? inv.groups?.xmlAttrs ?? "";
+      const body = inv.groups?.dsmlBody ?? inv.groups?.xmlBody ?? "";
+      const attrs = parseXmlAttrs(attrsStr);
+      const name = attrs.name ?? "";
+      const args: Record<string, unknown> = {};
+      for (const pm of body.matchAll(PARAM_RE)) {
+        const pAttrs = parseXmlAttrs(pm.groups?.dsmlAttrs ?? pm.groups?.xmlAttrs ?? "");
+        const pRaw = pm.groups?.dsmlBody ?? pm.groups?.xmlBody ?? "";
+        if (pAttrs.name) args[pAttrs.name] = decodeXmlParam(pRaw, pAttrs.string);
+      }
+      const validated = validateToolCall({ name, arguments: args }, this.opts.knownTools ?? []);
+      if (!validated.ok) {
+        this.opts.onInvalid?.(validated.error ?? "invalid tool call", inv[0]);
+        continue;
+      }
+      out.push(...this.emitCall(validated.name, validated.arguments, validated.fuzzyName, validated.repaired));
+    }
+    if (count === 0) {
+      this.opts.onInvalid?.("could not parse DSML/XML tool call", block);
+    }
+    return out;
   }
 
   private tryBareJson(out: NormalizedDelta[]): boolean {

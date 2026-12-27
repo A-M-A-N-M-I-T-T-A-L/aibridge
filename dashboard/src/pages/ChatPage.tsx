@@ -18,6 +18,7 @@ import {
   type ChatModelAdapter,
   type ThreadAssistantMessagePart,
   type ThreadMessage,
+  type ThreadMessageLike,
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
 import ReactMarkdown from "react-markdown";
@@ -25,34 +26,88 @@ import remarkGfm from "remark-gfm";
 import {
   AlertCircle,
   ArrowUp,
+  BookOpen,
   Bot,
   Brain,
+  BrainCircuit,
   Check,
   ChevronDown,
   ChevronRight,
   Cpu,
   FileCode2,
   FilePenLine,
+  FileText,
   Folder,
   FolderOpen,
-  GitCompare,
+  FolderPlus,
+  Globe,
+  Layers,
   Loader2,
   LogIn,
+  MessageSquare,
+  Mic,
+  MicOff,
+  MoreHorizontal,
+  PanelLeft,
+  Paperclip,
+  Pencil,
+  Plug,
   Plus,
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Square,
   TerminalSquare,
+  Trash2,
+  Upload,
   User,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from "lucide-react";
-import { api, getApiBase } from "../lib/api";
-import { cn, formatDuration, providerStatus } from "../lib/format";
-import type { OpenAIToolDef, ProviderInfo, TaskSummary } from "../lib/types";
-import { ProviderAvatar, StatusPill } from "../components/StatusBadge";
+import { api, getApiBase } from "@/lib/api";
+import { formatBytes, formatDuration, providerStatus, relativeTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type {
+  ChatFileAttachment,
+  ChatImageAttachment,
+  ChatMessageRecord,
+  ChatRecord,
+  ContextPreviewResponse,
+  OpenAIToolDef,
+  ProjectRecord,
+  ProviderInfo,
+  TaskSummary,
+  ToolMeta,
+} from "@/lib/types";
+import { ProviderAvatar, StatusDot, StatusPill } from "@/components/StatusBadge";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 type ReasoningEffort = "auto" | "none" | "low" | "medium" | "high" | "max";
 type ApprovalMode = "ask" | "auto";
@@ -66,26 +121,60 @@ const EFFORT_OPTIONS: Array<{ value: ReasoningEffort; label: string; hint: strin
   { value: "max", label: "Max", hint: "Maximum thinking budget" },
 ];
 
-const APPROVAL_REQUIRED_TOOLS = new Set(["write_file", "edit_file", "run_task"]);
+const DEFAULT_APPROVAL_TOOLS = new Set(["write_file", "edit_file", "run_task", "memory_delete"]);
 const MAX_TOOL_TURNS = 12;
+const MAX_FILE_BYTES = 512 * 1024;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const STARTER_PROMPTS = [
   {
-    title: "Inspect this repository",
-    description: "List workspace files and map the architecture",
-    prompt: "Inspect this repository structure and explain the main modules and how to run it.",
+    title: "Map repository layout",
+    description: "List files and outline key modules",
+    prompt: "Inspect this project structure and explain the main modules and how to run it.",
   },
   {
-    title: "Summarize README.md",
-    description: "Read local docs and pull out key commands",
+    title: "Review README & scripts",
+    description: "Summarize setup and commands",
     prompt: "Read README.md and summarize it concisely with key commands and setup steps.",
   },
   {
-    title: "Run a background task",
-    description: "Test the long-running task runner with live output",
-    prompt: "Run a quick background task that prints the Node version and current directory, then check its output.",
+    title: "Check environment",
+    description: "Run a quick task with live output",
+    prompt: "Run a background task that prints the Node version and current directory, then check its output.",
   },
 ];
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
 
 interface PendingApproval {
   toolCallId: string;
@@ -100,27 +189,45 @@ interface ToolUiMeta {
   diffPreview?: string;
   denied?: boolean;
   taskId?: string;
-  command?: string;
   status?: "pending-approval" | "running" | "done" | "denied" | "error";
+}
+
+interface AttachedMedia {
+  images: ChatImageAttachment[];
+  attachments: ChatFileAttachment[];
 }
 
 interface ChatToolContextValue {
   pendingApprovals: Record<string, PendingApproval>;
   decideApproval: (toolCallId: string, approved: boolean) => void;
   toolMeta: Record<string, ToolUiMeta>;
-  approvalMode: ApprovalMode;
+  toolMetaCatalog: Record<string, ToolMeta>;
+  activeProjectId: string | null;
+  messageMedia: Record<string, AttachedMedia>;
+  speakingId: string | null;
+  onSpeak: (id: string, text: string) => void;
+  speechSynthSupported: boolean;
 }
 
 const ChatToolContext = createContext<ChatToolContextValue>({
   pendingApprovals: {},
   decideApproval: () => {},
   toolMeta: {},
-  approvalMode: "ask",
+  toolMetaCatalog: {},
+  activeProjectId: null,
+  messageMedia: {},
+  speakingId: null,
+  onSpeak: () => {},
+  speechSynthSupported: false,
 });
+
+type OpenAIContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
 
 interface OpenAIMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
+  content: string | OpenAIContentPart[] | null;
   tool_calls?: Array<{
     id: string;
     type: "function";
@@ -136,24 +243,16 @@ interface AccumToolCall {
   argsText: string;
 }
 
-function modelSupportsReasoning(
-  selectedModel: string,
-  providers: ProviderInfo[],
-): boolean {
+function modelSupportsReasoning(selectedModel: string, providers: ProviderInfo[]): boolean {
   if (selectedModel === "auto" || selectedModel === "aibridge/auto") return true;
   const slash = selectedModel.indexOf("/");
   const provId = slash > 0 ? selectedModel.slice(0, slash) : selectedModel;
   const modelId = slash > 0 ? selectedModel.slice(slash + 1) : "";
   const prov = providers.find((p) => p.id === provId);
-  const caps = prov?.capabilities as
-    | { reasoning?: string; deepThinkToggle?: boolean }
-    | undefined;
+  const caps = prov?.capabilities as { reasoning?: string; deepThinkToggle?: boolean } | undefined;
   if (caps?.reasoning && caps.reasoning !== "none") return true;
   if (caps?.deepThinkToggle === true) return true;
-  if (/(reason|think|r1|o1|o3|o4|opus|sonnet|pro|max|deep|flash-thinking|qwq)/i.test(modelId)) {
-    return true;
-  }
-  return false;
+  return /(reason|think|r1|o1|o3|o4|opus|sonnet|pro|max|deep|flash-thinking|qwq)/i.test(modelId);
 }
 
 function computeSimpleDiff(oldText: string, newText: string, maxLines = 80): string {
@@ -196,15 +295,194 @@ function safeParseArgs(raw: string): Record<string, unknown> {
   return {};
 }
 
-function extractUserAssistantHistory(messages: readonly ThreadMessage[]): OpenAIMessage[] {
+function buildContextSystemPrompt(ctx: ContextPreviewResponse | null): string {
+  if (!ctx) return "";
+  const sections: string[] = [];
+  if (ctx.project) {
+    sections.push(`Active project: ${ctx.project.name} (${ctx.project.root})`);
+  }
+  if (ctx.memories.length > 0) {
+    const memLines = ctx.memories.map(
+      (m) => `- [${m.scope}] ${m.title}: ${m.content.replace(/\s+/g, " ").slice(0, 600)}`,
+    );
+    sections.push(`Persistent memories:\n${memLines.join("\n")}`);
+  }
+  if (ctx.enabledSkills.length > 0) {
+    const skillLines = ctx.enabledSkills.map(
+      (s) => `- ${s.name} (id: ${s.id})${s.description ? `: ${s.description}` : ""}`,
+    );
+    sections.push(
+      `Available skills (call skill_read with id to load full SKILL.md instructions):\n${skillLines.join("\n")}`,
+    );
+  }
+  if (ctx.mcpTools.length > 0) {
+    const mcpLines = ctx.mcpTools.map((t) => `- ${t.exposedName} (${t.serverName}): ${t.description}`);
+    sections.push(`Connected MCP tools:\n${mcpLines.join("\n")}`);
+  }
+  return sections.join("\n\n");
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function makeUid(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function toInitialThreadMessages(records: ChatMessageRecord[]): {
+  initialMessages: ThreadMessageLike[];
+  mediaMap: Record<string, AttachedMedia>;
+} {
+  const mediaMap: Record<string, AttachedMedia> = {};
+  const initialMessages: ThreadMessageLike[] = [];
+  for (const r of records) {
+    if (r.role !== "user" && r.role !== "assistant" && r.role !== "system") continue;
+    if ((r.images && r.images.length > 0) || (r.attachments && r.attachments.length > 0)) {
+      mediaMap[r.id] = {
+        images: r.images ?? [],
+        attachments: r.attachments ?? [],
+      };
+    }
+    if (r.role === "user") {
+      initialMessages.push({
+        id: r.id,
+        role: "user",
+        content: [{ type: "text", text: r.content }],
+        createdAt: new Date(r.createdAt || Date.now()),
+        metadata: {
+          custom: {
+            ...(r.images?.length ? { images: r.images } : {}),
+            ...(r.attachments?.length ? { attachments: r.attachments } : {}),
+          },
+        },
+      });
+    } else if (r.role === "assistant") {
+      const parts: Array<Record<string, unknown>> = [];
+      if (r.reasoning) parts.push({ type: "reasoning", text: r.reasoning });
+      if (r.toolCalls && r.toolCalls.length > 0) {
+        for (const tc of r.toolCalls) {
+          parts.push({
+            type: "tool-call",
+            toolCallId: tc.id,
+            toolName: tc.name,
+            args: tc.args,
+            argsText: JSON.stringify(tc.args ?? {}),
+            ...(tc.result !== undefined ? { result: tc.result } : {}),
+            ...(tc.isError ? { isError: true } : {}),
+          });
+        }
+      }
+      if (r.content) parts.push({ type: "text", text: r.content });
+      if (parts.length === 0) parts.push({ type: "text", text: "" });
+      initialMessages.push({
+        id: r.id,
+        role: "assistant",
+        content: parts as unknown as ThreadMessageLike["content"],
+        createdAt: new Date(r.createdAt || Date.now()),
+        metadata: {
+          custom: {
+            ...(r.routedTo ? { routedTo: r.routedTo } : {}),
+          },
+        },
+      });
+    }
+  }
+  return { initialMessages, mediaMap };
+}
+
+function serializeThreadMessages(
+  messages: readonly ThreadMessage[],
+  mediaMap: Record<string, AttachedMedia>,
+): ChatMessageRecord[] {
+  const out: ChatMessageRecord[] = [];
+  for (const m of messages) {
+    if (m.role !== "user" && m.role !== "assistant" && m.role !== "system") continue;
+    const textParts: string[] = [];
+    const reasoningParts: string[] = [];
+    const toolCalls: NonNullable<ChatMessageRecord["toolCalls"]> = [];
+    for (const part of m.content) {
+      if (part.type === "text") textParts.push(part.text);
+      else if (part.type === "reasoning") reasoningParts.push(part.text);
+      else if (part.type === "tool-call") {
+        toolCalls.push({
+          id: part.toolCallId,
+          name: part.toolName,
+          args: (part.args && typeof part.args === "object" ? part.args : {}) as Record<string, unknown>,
+          ...(part.result !== undefined ? { result: part.result } : {}),
+          ...(part.isError ? { isError: true } : {}),
+        });
+      }
+    }
+    const custom = (m.metadata?.custom ?? {}) as {
+      routedTo?: string;
+      images?: ChatImageAttachment[];
+      attachments?: ChatFileAttachment[];
+    };
+    const media = mediaMap[m.id];
+    const images = media?.images ?? custom.images;
+    const attachments = media?.attachments ?? custom.attachments;
+    const rec: ChatMessageRecord = {
+      id: m.id,
+      role: m.role,
+      content: textParts.join("\n"),
+      createdAt: m.createdAt ? m.createdAt.getTime() : Date.now(),
+    };
+    if (reasoningParts.length > 0) rec.reasoning = reasoningParts.join("\n");
+    if (custom.routedTo) rec.routedTo = custom.routedTo;
+    if (toolCalls.length > 0) rec.toolCalls = toolCalls;
+    if (images && images.length > 0) rec.images = images;
+    if (attachments && attachments.length > 0) rec.attachments = attachments;
+    out.push(rec);
+  }
+  return out;
+}
+
+function buildOpenAIHistory(
+  messages: readonly ThreadMessage[],
+  contextPrompt: string,
+  mediaMap: Record<string, AttachedMedia>,
+): OpenAIMessage[] {
   const out: OpenAIMessage[] = [];
+  if (contextPrompt.trim()) {
+    out.push({ role: "system", content: contextPrompt });
+  }
   for (const m of messages) {
     if (m.role === "system") {
       const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n").trim();
       if (text) out.push({ role: "system", content: text });
     } else if (m.role === "user") {
       const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n").trim();
-      if (text) out.push({ role: "user", content: text });
+      const custom = (m.metadata?.custom ?? {}) as {
+        images?: ChatImageAttachment[];
+        attachments?: ChatFileAttachment[];
+      };
+      const media = mediaMap[m.id];
+      const images = media?.images ?? custom.images ?? [];
+      const files = media?.attachments ?? custom.attachments ?? [];
+      let fullText = text;
+      if (files.length > 0) {
+        const blocks = files.map(
+          (f) =>
+            `\n\n<attached_file name="${f.name}" mime="${f.mime}" bytes="${f.size}">\n${f.content}\n</attached_file>`,
+        );
+        fullText = `${fullText}${blocks.join("")}`.trim();
+      }
+      if (images.length > 0) {
+        const parts: OpenAIContentPart[] = [];
+        if (fullText) parts.push({ type: "text", text: fullText });
+        for (const img of images) {
+          parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+        }
+        out.push({ role: "user", content: parts });
+      } else if (fullText) {
+        out.push({ role: "user", content: fullText });
+      }
     } else if (m.role === "assistant") {
       const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n").trim();
       if (text) out.push({ role: "assistant", content: text });
@@ -216,15 +494,15 @@ function extractUserAssistantHistory(messages: readonly ThreadMessage[]): OpenAI
 function DiffBlock({ diff }: { diff: string }) {
   const lines = diff.split("\n");
   return (
-    <pre className="max-h-60 overflow-auto rounded-lg bg-[var(--terminal-bg)] p-2.5 font-mono text-[11px] leading-[1.45] border border-white/10">
+    <pre className="max-h-60 overflow-auto rounded-md border border-zinc-800 bg-[#09090b] p-2.5 font-mono text-[11px] leading-[1.45]">
       {lines.map((line, i) => {
         const cls = line.startsWith("+")
-          ? "bg-emerald-500/20 text-emerald-200"
+          ? "bg-emerald-500/15 text-emerald-300"
           : line.startsWith("-")
-            ? "bg-rose-500/20 text-rose-200"
+            ? "bg-rose-500/15 text-rose-300"
             : line.startsWith("...")
-              ? "text-slate-400 italic"
-              : "text-slate-300";
+              ? "text-zinc-500 italic"
+              : "text-zinc-300";
         return (
           <div key={i} className={cn("px-1.5 -mx-1 whitespace-pre-wrap break-all", cls)}>
             {line || " "}
@@ -235,13 +513,7 @@ function DiffBlock({ diff }: { diff: string }) {
   );
 }
 
-function LiveTaskPanel({
-  taskId,
-  initialCommand,
-}: {
-  taskId: string;
-  initialCommand?: string;
-}) {
+function LiveTaskPanel({ taskId, initialCommand }: { taskId: string; initialCommand?: string }) {
   const [task, setTask] = useState<TaskSummary | null>(null);
   const [killing, setKilling] = useState(false);
   const [, setTick] = useState(0);
@@ -250,8 +522,7 @@ function LiveTaskPanel({
   const poll = useCallback(async () => {
     try {
       const res = await api.task(taskId);
-      const t = (res.task ?? res) as TaskSummary;
-      setTask(t);
+      setTask((res.task ?? res) as TaskSummary);
     } catch {
       /* ignore transient */
     }
@@ -272,9 +543,7 @@ function LiveTaskPanel({
   }, [task, poll]);
 
   useEffect(() => {
-    if (termRef.current) {
-      termRef.current.scrollTop = termRef.current.scrollHeight;
-    }
+    if (termRef.current) termRef.current.scrollTop = termRef.current.scrollHeight;
   }, [task?.output]);
 
   const handleKill = async () => {
@@ -297,43 +566,46 @@ function LiveTaskPanel({
   return (
     <div className="mt-2 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <StatusPill
             kind={
               status === "running"
                 ? "ready"
                 : status === "killed"
-                  ? "beta"
+                  ? "warning"
                   : status === "error"
-                    ? "expired"
-                    : "signin"
+                    ? "error"
+                    : "neutral"
             }
-            label={status === "running" ? "Running" : status === "killed" ? "Killed" : status === "error" ? "Error" : `Exit ${task?.exitCode ?? 0}`}
+            label={
+              status === "running"
+                ? "Running"
+                : status === "killed"
+                  ? "Killed"
+                  : status === "error"
+                    ? "Error"
+                    : `Exit ${task?.exitCode ?? 0}`
+            }
           />
-          <span className="font-mono text-[var(--text-muted)] truncate">
+          <span className="truncate font-mono text-muted-foreground">
             {task?.command ?? initialCommand ?? taskId}
           </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="font-mono text-[var(--text-faint)] tabular-nums">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="font-mono text-muted-foreground tabular-nums">
             {formatDuration(elapsed)}
           </span>
           {status === "running" && (
-            <button
-              type="button"
-              onClick={handleKill}
-              disabled={killing}
-              className="inline-flex items-center gap-1 rounded-md bg-rose-500 px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-rose-600 disabled:opacity-60"
-            >
-              <Square className="h-2.5 w-2.5 fill-current" />
+            <Button variant="destructive" size="xs" disabled={killing} onClick={handleKill}>
+              <Square className="size-2.5 fill-current" />
               <span>{killing ? "…" : "Kill"}</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
       <pre
         ref={termRef}
-        className="max-h-52 overflow-auto rounded-lg bg-[var(--terminal-bg)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--terminal-text)] whitespace-pre-wrap break-words border border-white/10"
+        className="max-h-52 overflow-auto rounded-md border border-zinc-800 bg-[#09090b] p-2.5 font-mono text-[11px] leading-relaxed text-zinc-200 whitespace-pre-wrap break-words"
       >
         {task?.output || (status === "running" ? "Waiting for output…" : "(no output)")}
       </pre>
@@ -349,12 +621,17 @@ function ToolCallCard({
   result,
   isError,
 }: ToolCallMessagePartProps) {
-  const { pendingApprovals, decideApproval, toolMeta } = useContext(ChatToolContext);
+  const { pendingApprovals, decideApproval, toolMeta, toolMetaCatalog } = useContext(ChatToolContext);
   const pending = pendingApprovals[toolCallId];
   const meta = toolMeta[toolCallId];
-  const [expanded, setExpanded] = useState(
-    toolName === "write_file" || toolName === "edit_file" || toolName === "run_task" || toolName === "get_task_status",
-  );
+  const catalogInfo = toolMetaCatalog[toolName];
+  const isMcp = toolName.startsWith("mcp__") || catalogInfo?.category === "mcp";
+  const isMemory = toolName.startsWith("memory_") || catalogInfo?.category === "memory";
+  const isSkill = toolName.startsWith("skill_") || catalogInfo?.category === "skill";
+  const isDiffTool = toolName === "write_file" || toolName === "edit_file";
+  const isTaskTool = toolName === "run_task" || toolName === "get_task_status";
+
+  const [expanded, setExpanded] = useState(isDiffTool || isTaskTool);
 
   const parsedArgs = useMemo(() => {
     if (args && typeof args === "object" && Object.keys(args).length > 0) {
@@ -368,38 +645,60 @@ function ToolCallCard({
       ? (result as Record<string, unknown>)
       : null;
 
-  const isDiffTool = toolName === "write_file" || toolName === "edit_file";
-  const isTaskTool = toolName === "run_task" || toolName === "get_task_status";
-  const diffPreview = pending?.diffPreview ?? meta?.diffPreview ?? (typeof resObj?.diffPreview === "string" ? resObj.diffPreview : undefined);
-  const taskId = meta?.taskId ?? (typeof resObj?.taskId === "string" ? resObj.taskId : undefined) ?? (typeof parsedArgs.taskId === "string" ? parsedArgs.taskId : undefined);
+  const diffPreview =
+    pending?.diffPreview ??
+    meta?.diffPreview ??
+    (typeof resObj?.diffPreview === "string" ? resObj.diffPreview : undefined);
+  const taskId =
+    meta?.taskId ??
+    (typeof resObj?.taskId === "string" ? resObj.taskId : undefined) ??
+    (typeof parsedArgs.taskId === "string" ? parsedArgs.taskId : undefined);
   const denied = meta?.denied || resObj?.denied === true;
+
   const targetLabel = String(
-    parsedArgs.path ?? parsedArgs.query ?? parsedArgs.command ?? parsedArgs.taskId ?? "",
+    parsedArgs.path ??
+      parsedArgs.query ??
+      parsedArgs.command ??
+      parsedArgs.taskId ??
+      parsedArgs.title ??
+      parsedArgs.id ??
+      parsedArgs.slug ??
+      "",
   );
+
+  const displayName = catalogInfo?.label ?? toolName;
 
   const icon = isDiffTool ? (
-    <FilePenLine className="h-3.5 w-3.5 text-amber-500" />
+    <FilePenLine className="size-3.5 text-amber-600 dark:text-amber-400" />
   ) : isTaskTool ? (
-    <TerminalSquare className="h-3.5 w-3.5 text-emerald-500" />
+    <TerminalSquare className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+  ) : isMemory ? (
+    <BrainCircuit className="size-3.5 text-foreground" />
+  ) : isSkill ? (
+    <BookOpen className="size-3.5 text-foreground" />
+  ) : isMcp ? (
+    <Plug className="size-3.5 text-foreground" />
   ) : toolName === "search_files" ? (
-    <Search className="h-3.5 w-3.5 text-[var(--accent)]" />
+    <Search className="size-3.5 text-muted-foreground" />
   ) : toolName === "list_files" ? (
-    <FolderOpen className="h-3.5 w-3.5 text-sky-500" />
+    <FolderOpen className="size-3.5 text-muted-foreground" />
   ) : (
-    <FileCode2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+    <FileCode2 className="size-3.5 text-muted-foreground" />
   );
 
+  const categoryTag = isMcp ? "MCP" : isMemory ? "Memory" : isSkill ? "Skill" : isTaskTool ? "Task" : "FS";
+
   const statusBadge = pending ? (
-    <StatusPill kind="beta" label="Awaiting approval" />
+    <StatusPill kind="warning" label="Approval required" />
   ) : denied ? (
-    <StatusPill kind="expired" label="Denied" />
+    <StatusPill kind="error" label="Denied" />
   ) : isError ? (
-    <StatusPill kind="expired" label="Error" />
+    <StatusPill kind="error" label="Error" />
   ) : result !== undefined ? (
     <StatusPill kind="ready" label="Done" />
   ) : (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--accent)]">
-      <Loader2 className="h-3 w-3 animate-spin" />
+    <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-foreground">
+      <Loader2 className="size-3 animate-spin" />
       Running
     </span>
   );
@@ -407,12 +706,12 @@ function ToolCallCard({
   return (
     <div
       className={cn(
-        "my-2 rounded-xl border bg-[var(--surface-subtle)]/80 p-3 text-xs transition-colors",
+        "my-2 rounded-md border bg-background p-2.5 text-xs",
         pending
-          ? "border-amber-500/45 bg-amber-500/5"
+          ? "border-amber-500/40"
           : isError || denied
             ? "border-rose-500/30"
-            : "border-[var(--border)]",
+            : "border-border",
       )}
     >
       <button
@@ -421,57 +720,59 @@ function ToolCallCard({
         className="flex w-full items-center gap-2 text-left"
       >
         {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="shrink-0">{icon}</span>
-        <span className="font-mono font-semibold text-[var(--text)] shrink-0">{toolName}</span>
+        <Badge variant="outline" className="font-mono text-[9.5px] px-1 py-0 shrink-0">
+          {categoryTag}
+        </Badge>
+        <span className="font-mono font-medium text-foreground shrink-0">{displayName}</span>
         {targetLabel && (
-          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--text-muted)]">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
             {targetLabel}
           </span>
         )}
         <span className="ml-auto shrink-0">{statusBadge}</span>
       </button>
 
-      {/* Approval controls */}
       {pending && (
-        <div className="mt-2.5 space-y-2 border-t border-amber-500/20 pt-2.5">
+        <div className="mt-2.5 space-y-2 border-t border-border pt-2.5">
           {pending.previewNote && (
-            <div className="text-[11px] text-[var(--text-muted)]">{pending.previewNote}</div>
+            <div className="text-[11px] text-muted-foreground">{pending.previewNote}</div>
           )}
           {diffPreview && <DiffBlock diff={diffPreview} />}
           {toolName === "run_task" && (
-            <pre className="rounded-lg bg-[var(--terminal-bg)] px-3 py-2 font-mono text-[11px] text-amber-200 border border-white/10 overflow-x-auto">
+            <pre className="overflow-x-auto rounded-md border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-[11px] text-amber-300">
               $ {String(parsedArgs.command ?? "")}
               {parsedArgs.cwd ? `\n(cwd: ${String(parsedArgs.cwd)})` : ""}
             </pre>
           )}
+          {!diffPreview && toolName !== "run_task" && Object.keys(parsedArgs).length > 0 && (
+            <pre className="max-h-32 overflow-auto rounded-md border border-border bg-muted p-2 font-mono text-[11px] text-foreground">
+              {JSON.stringify(parsedArgs, null, 2)}
+            </pre>
+          )}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => decideApproval(toolCallId, true)}
-              className="btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold"
-            >
-              <Check className="h-3.5 w-3.5" />
+            <Button size="xs" onClick={() => decideApproval(toolCallId, true)}>
+              <Check />
               <span>Approve &amp; Run</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
               onClick={() => decideApproval(toolCallId, false)}
-              className="btn-ghost inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11.5px] font-medium hover:border-rose-400/50 hover:text-rose-500"
             >
-              <X className="h-3.5 w-3.5" />
+              <X />
               <span>Deny</span>
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Expanded result details */}
       {!pending && expanded && (
-        <div className="mt-2 border-t border-[var(--border)] pt-2">
+        <div className="mt-2 border-t border-border pt-2">
           {diffPreview && isDiffTool && <DiffBlock diff={diffPreview} />}
           {isTaskTool && taskId && !denied && !isError && (
             <LiveTaskPanel
@@ -480,14 +781,14 @@ function ToolCallCard({
             />
           )}
           {!isTaskTool && !diffPreview && result !== undefined && (
-            <pre className="max-h-48 overflow-auto rounded-lg bg-[var(--surface)] border border-[var(--border)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--text-muted)] whitespace-pre-wrap break-words">
+            <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/60 p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
               {typeof result === "string"
                 ? result.slice(0, 4000)
                 : JSON.stringify(result, null, 2).slice(0, 4000)}
             </pre>
           )}
           {isError && result !== undefined && (
-            <div className="mt-1 rounded-lg bg-rose-500/10 px-2.5 py-1.5 font-mono text-[11px] text-rose-600 dark:text-rose-300">
+            <div className="mt-1 rounded-md border border-rose-500/20 bg-rose-500/5 px-2.5 py-1.5 font-mono text-[11px] text-rose-700 dark:text-rose-400">
               {typeof resObj?.error === "string"
                 ? resObj.error
                 : typeof result === "string"
@@ -496,7 +797,7 @@ function ToolCallCard({
             </div>
           )}
           {result === undefined && Object.keys(parsedArgs).length > 0 && (
-            <pre className="max-h-36 overflow-auto rounded-lg bg-[var(--surface)] border border-[var(--border)] p-2 font-mono text-[11px] text-[var(--text-faint)]">
+            <pre className="max-h-36 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px] text-muted-foreground">
               {JSON.stringify(parsedArgs, null, 2)}
             </pre>
           )}
@@ -511,21 +812,19 @@ function ReasoningPanel({ text, status }: { text: string; status?: { type: strin
   const running = status?.type === "running";
   if (!text && !running) return null;
   return (
-    <div className="mb-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/70 overflow-hidden">
+    <div className="mb-2 rounded-md border border-border bg-muted/40 overflow-hidden">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] font-medium text-muted-foreground hover:text-foreground"
       >
-        {open ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
-        <Brain className={cn("h-3.5 w-3.5 shrink-0 text-[#8b5cf6]", running && "animate-pulse")} />
+        {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
+        <Brain className={cn("size-3 shrink-0", running && "animate-pulse")} />
         <span>{running ? "Thinking…" : "Reasoning"}</span>
-        <span className="ml-auto text-[10.5px] text-[var(--text-faint)] tabular-nums">
-          {text.length} chars
-        </span>
+        <span className="ml-auto font-mono text-[10px] tabular-nums">{text.length} chars</span>
       </button>
       {open && (
-        <div className="max-h-56 overflow-y-auto border-t border-[var(--border)] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-[var(--text-muted)] whitespace-pre-wrap">
+        <div className="max-h-56 overflow-y-auto border-t border-border px-3 py-2 font-mono text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
           {text}
         </div>
       )}
@@ -543,28 +842,67 @@ function MarkdownText({ text }: { text: string }) {
 }
 
 function UserMessageBubble() {
+  const { messageMedia } = useContext(ChatToolContext);
+  const msgId = useAuiState((s) => s.message.id);
+  const custom = useAuiState((s) => s.message.metadata?.custom) as
+    | { images?: ChatImageAttachment[]; attachments?: ChatFileAttachment[] }
+    | undefined;
+  const media = messageMedia[msgId];
+  const images = media?.images ?? custom?.images ?? [];
+  const files = media?.attachments ?? custom?.attachments ?? [];
+
   return (
     <MessagePrimitive.Root className="flex justify-end gap-2.5 py-2">
-      <div className="max-w-[82%] rounded-2xl rounded-tr-md bg-[var(--accent)] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-[0_6px_18px_-10px_rgba(79,110,247,0.75)]">
-        <MessagePrimitive.Parts
-          components={{
-            Text: ({ text }) => <div className="whitespace-pre-wrap break-words">{text}</div>,
-          }}
-        />
+      <div className="max-w-[80%] space-y-2">
+        {(images.length > 0 || files.length > 0) && (
+          <div className="flex flex-wrap justify-end gap-1.5">
+            {images.map((img) => (
+              <img
+                key={img.id}
+                src={img.dataUrl}
+                alt={img.name}
+                title={img.name}
+                className="max-h-36 max-w-[200px] rounded-md border border-border object-cover"
+              />
+            ))}
+            {files.map((f) => (
+              <span
+                key={f.id}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground"
+              >
+                <FileText className="size-3 text-muted-foreground" />
+                <span className="max-w-[160px] truncate font-mono">{f.name}</span>
+                <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                  {formatBytes(f.size)}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="rounded-lg bg-primary px-3.5 py-2 text-[13.5px] leading-relaxed text-primary-foreground">
+          <MessagePrimitive.Parts
+            components={{
+              Text: ({ text }) => <div className="whitespace-pre-wrap break-words">{text}</div>,
+            }}
+          />
+        </div>
       </div>
-      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]">
-        <User className="h-4 w-4" />
+      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground">
+        <User className="size-3.5" />
       </span>
     </MessagePrimitive.Root>
   );
 }
 
 function AssistantMessageBubble() {
+  const { speakingId, onSpeak, speechSynthSupported } = useContext(ChatToolContext);
+  const msgId = useAuiState((s) => s.message.id);
   const custom = useAuiState((s) => s.message.metadata?.custom) as
     | { routedTo?: string; requestedModel?: string; reasoningEffort?: string }
     | undefined;
   const isRunning = useAuiState((s) => s.message.status?.type === "running");
-  const hasParts = useAuiState((s) => s.message.content.length > 0);
+  const contentParts = useAuiState((s) => s.message.content);
+  const hasParts = contentParts.length > 0;
   const isError = useAuiState(
     (s) => s.message.status?.type === "incomplete" && s.message.status.reason === "error",
   );
@@ -574,41 +912,76 @@ function AssistantMessageBubble() {
       : "",
   );
 
+  const plainText = useMemo(
+    () =>
+      contentParts
+        .filter((p): p is { type: "text"; text: string } => p.type === "text")
+        .map((p) => p.text)
+        .join("\n")
+        .trim(),
+    [contentParts],
+  );
+
   const routedTo = custom?.routedTo;
   const requestedModel = custom?.requestedModel;
+  const isSpeaking = speakingId === msgId;
 
   return (
     <MessagePrimitive.Root className="flex items-start gap-2.5 py-2.5">
-      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/20">
-        <Bot className="h-4 w-4" />
+      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-foreground">
+        <Bot className="size-3.5" />
       </span>
-      <div className="min-w-0 flex-1 space-y-1.5">
-        {/* Model / Auto-router badge */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="font-semibold text-[var(--text)]">Assistant</span>
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="font-medium text-foreground">Assistant</span>
           {routedTo ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/25 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--accent)]">
-              <Zap className="h-3 w-3 shrink-0" />
+            <Badge variant="secondary" className="font-mono text-[10px] gap-1 py-0">
+              <Zap className="size-2.5" />
               <span>{requestedModel === "auto" ? `routed → ${routedTo}` : routedTo}</span>
-            </span>
+            </Badge>
           ) : requestedModel ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-              <Cpu className="h-3 w-3 shrink-0" />
+            <Badge variant="outline" className="font-mono text-[10px] gap-1 py-0">
+              <Cpu className="size-2.5" />
               <span>{requestedModel === "auto" ? "auto routing…" : requestedModel}</span>
-            </span>
+            </Badge>
           ) : null}
           {custom?.reasoningEffort && custom.reasoningEffort !== "auto" && (
-            <span className="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-faint)]">
-              effort: {custom.reasoningEffort}
+            <span className="font-mono text-[10px] text-muted-foreground">
+              effort:{custom.reasoningEffort}
             </span>
+          )}
+          {!isRunning && plainText && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  disabled={!speechSynthSupported}
+                  onClick={() => onSpeak(msgId, plainText)}
+                  className={cn(
+                    "ml-auto inline-flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40",
+                    isSpeaking && "bg-accent text-foreground",
+                  )}
+                  aria-label={isSpeaking ? "Stop reading" : "Read aloud"}
+                >
+                  {isSpeaking ? <VolumeX className="size-3" /> : <Volume2 className="size-3" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {speechSynthSupported
+                  ? isSpeaking
+                    ? "Stop reading"
+                    : "Read aloud"
+                  : "Speech synthesis not supported in this browser"}
+              </TooltipContent>
+            </Tooltip>
           )}
         </div>
 
-        <div className="rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="rounded-lg border border-border bg-card px-3.5 py-2.5">
           {!hasParts && isRunning && (
-            <div className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)]">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-              <span>{requestedModel === "auto" ? "Selecting best available provider…" : "Waiting for response…"}</span>
+            <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" />
+              <span>{requestedModel === "auto" ? "Routing request…" : "Generating…"}</span>
             </div>
           )}
           <MessagePrimitive.Parts
@@ -619,8 +992,8 @@ function AssistantMessageBubble() {
             }}
           />
           {isError && (
-            <div className="mt-2 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="mt-2 flex items-start gap-2 rounded-md border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs text-rose-700 dark:text-rose-400">
+              <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
               <span className="break-words">{errorText}</span>
             </div>
           )}
@@ -641,20 +1014,10 @@ function ModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const onDoc = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    if (open) {
-      document.addEventListener("mousedown", onDoc);
-      setTimeout(() => inputRef.current?.focus(), 10);
-    }
-    return () => document.removeEventListener("mousedown", onDoc);
+    if (open) setTimeout(() => inputRef.current?.focus(), 10);
   }, [open]);
 
   const { readyGroups, otherGroups } = useMemo(() => {
@@ -665,16 +1028,23 @@ function ModelPicker({
       const matched = q
         ? p.models.filter(
             (m) =>
-              `${p.id}/${m}`.toLowerCase().includes(q) ||
-              p.name.toLowerCase().includes(q),
+              `${p.id}/${m}`.toLowerCase().includes(q) || p.name.toLowerCase().includes(q),
           )
         : p.models;
       if (matched.length === 0) continue;
       if (p.saved || p.anonymous) ready.push({ provider: p, models: matched });
       else other.push({ provider: p, models: matched });
     }
-    ready.sort((a, b) => Number(a.provider.beta) - Number(b.provider.beta) || a.provider.name.localeCompare(b.provider.name));
-    other.sort((a, b) => Number(a.provider.beta) - Number(b.provider.beta) || a.provider.name.localeCompare(b.provider.name));
+    ready.sort(
+      (a, b) =>
+        Number(a.provider.beta) - Number(b.provider.beta) ||
+        a.provider.name.localeCompare(b.provider.name),
+    );
+    other.sort(
+      (a, b) =>
+        Number(a.provider.beta) - Number(b.provider.beta) ||
+        a.provider.name.localeCompare(b.provider.name),
+    );
     return { readyGroups: ready, otherGroups: other };
   }, [providers, search]);
 
@@ -683,210 +1053,199 @@ function ModelPicker({
   const activeProv = slash > 0 ? providers.find((p) => p.id === value.slice(0, slash)) : undefined;
 
   return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="input-surface inline-flex max-w-[280px] items-center gap-2 rounded-full pl-2 pr-3 py-1.5 text-xs font-medium hover:border-[var(--border-strong)]"
-      >
-        {value === "auto" ? (
-          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#7c5cff] via-[#c058e8] to-[#ff7a59] text-white">
-            <Sparkles className="h-3 w-3" />
-          </span>
-        ) : (
-          <ProviderAvatar id={activeProv?.id ?? value.slice(0, slash)} name={activeProv?.name} size="xs" />
-        )}
-        <span className="truncate font-mono text-[11.5px]">
-          {value === "auto" ? "Auto (best available)" : value}
-        </span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
-      </button>
-
-      {open && (
-        <div className="absolute left-0 top-full z-40 mt-2 w-[340px] max-w-[90vw] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl">
-          <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2.5">
-            <Search className="h-3.5 w-3.5 text-[var(--text-faint)] shrink-0" />
-            <input
-              ref={inputRef}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search 100+ models…"
-              className="w-full bg-transparent text-xs text-[var(--text)] placeholder:text-[var(--text-faint)] focus:outline-none"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" className="max-w-[240px] font-mono text-[11.5px]">
+          {value === "auto" ? (
+            <Zap className="size-3.5 shrink-0" />
+          ) : (
+            <ProviderAvatar
+              id={activeProv?.id ?? value.slice(0, slash)}
+              name={activeProv?.name}
+              size="xs"
             />
-            {search && (
-              <button type="button" onClick={() => setSearch("")} className="text-[var(--text-faint)] hover:text-[var(--text)]">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-[360px] overflow-y-auto p-2 space-y-2">
-            {showAuto && (
-              <button
-                type="button"
-                onClick={() => {
-                  onChange("auto");
-                  setOpen(false);
-                }}
-                className={cn(
-                  "flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors",
-                  value === "auto"
-                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "hover:bg-[var(--surface-subtle)]",
-                )}
-              >
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#7c5cff] via-[#c058e8] to-[#ff7a59] text-white">
-                  <Sparkles className="h-3.5 w-3.5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold">Auto (best available)</div>
-                  <div className="text-[10.5px] text-[var(--text-muted)]">
-                    Ranks healthy logged-in providers &amp; falls back cleanly
-                  </div>
-                </div>
-                {value === "auto" && <Check className="h-4 w-4 shrink-0" />}
-              </button>
-            )}
-
-            {readyGroups.length > 0 && (
-              <div>
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
-                  Ready &amp; Connected
-                </div>
-                {readyGroups.map(({ provider, models }) => {
-                  const st = providerStatus(provider);
-                  return (
-                    <div key={provider.id} className="mb-1">
-                      <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)]">
-                        <span className="flex items-center gap-1.5">
-                          <ProviderAvatar id={provider.id} name={provider.name} size="xs" />
-                          {provider.name}
-                        </span>
-                        <StatusPill kind={st.kind} label={st.label} className="scale-90 origin-right" />
-                      </div>
-                      {models.map((m) => {
-                        const full = `${provider.id}/${m}`;
-                        return (
-                          <button
-                            key={full}
-                            type="button"
-                            onClick={() => {
-                              onChange(full);
-                              setOpen(false);
-                            }}
-                            className={cn(
-                              "flex w-full items-center justify-between rounded-lg pl-9 pr-2.5 py-1.5 text-left font-mono text-[11px]",
-                              value === full
-                                ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
-                                : "text-[var(--text)] hover:bg-[var(--surface-subtle)]",
-                            )}
-                          >
-                            <span className="truncate">{m}</span>
-                            {value === full && <Check className="h-3.5 w-3.5 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {otherGroups.length > 0 && (
-              <div>
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
-                  Other Providers (Sign-in / Beta)
-                </div>
-                {otherGroups.map(({ provider, models }) => {
-                  const st = providerStatus(provider);
-                  return (
-                    <div key={provider.id} className="mb-1">
-                      <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)]">
-                        <span className="flex items-center gap-1.5">
-                          <ProviderAvatar id={provider.id} name={provider.name} size="xs" />
-                          {provider.name}
-                        </span>
-                        <StatusPill kind={st.kind} label={st.label} className="scale-90 origin-right" />
-                      </div>
-                      {models.map((m) => {
-                        const full = `${provider.id}/${m}`;
-                        return (
-                          <button
-                            key={full}
-                            type="button"
-                            onClick={() => {
-                              onChange(full);
-                              setOpen(false);
-                            }}
-                            className={cn(
-                              "flex w-full items-center justify-between rounded-lg pl-9 pr-2.5 py-1.5 text-left font-mono text-[11px]",
-                              value === full
-                                ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
-                                : "text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]",
-                            )}
-                          >
-                            <span className="truncate">{m}</span>
-                            {value === full && <Check className="h-3.5 w-3.5 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {!showAuto && readyGroups.length === 0 && otherGroups.length === 0 && (
-              <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-                No models match "{search}".
-              </div>
-            )}
-          </div>
+          )}
+          <span className="truncate">{value === "auto" ? "auto" : value}</span>
+          <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[330px] p-0" align="start">
+        <div className="flex items-center gap-2 border-b border-border px-2.5 h-9">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            ref={inputRef}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search 100+ models…"
+            className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+          />
+          {search && (
+            <button type="button" onClick={() => setSearch("")} className="text-muted-foreground hover:text-foreground">
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
-      )}
-    </div>
+
+        <div className="max-h-[340px] overflow-y-auto p-1.5 space-y-2">
+          {showAuto && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange("auto");
+                setOpen(false);
+              }}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-colors",
+                value === "auto" ? "bg-muted text-foreground" : "hover:bg-muted/60",
+              )}
+            >
+              <Zap className="size-3.5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium">auto (best available)</div>
+                <div className="text-[10.5px] text-muted-foreground">
+                  Routes across healthy connected providers
+                </div>
+              </div>
+              {value === "auto" && <Check className="size-3.5 shrink-0" />}
+            </button>
+          )}
+
+          {[
+            { title: "Connected", groups: readyGroups },
+            { title: "Other Providers", groups: otherGroups },
+          ].map(
+            (section) =>
+              section.groups.length > 0 && (
+                <div key={section.title}>
+                  <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    {section.title}
+                  </div>
+                  {section.groups.map(({ provider, models }) => {
+                    const st = providerStatus(provider);
+                    return (
+                      <div key={provider.id} className="mb-1">
+                        <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                          <span className="flex items-center gap-1.5">
+                            <ProviderAvatar id={provider.id} name={provider.name} size="xs" />
+                            {provider.name}
+                          </span>
+                          <StatusDot kind={st.kind} />
+                        </div>
+                        {models.map((m) => {
+                          const full = `${provider.id}/${m}`;
+                          return (
+                            <button
+                              key={full}
+                              type="button"
+                              onClick={() => {
+                                onChange(full);
+                                setOpen(false);
+                              }}
+                              className={cn(
+                                "flex w-full items-center justify-between rounded-sm pl-8 pr-2 py-1 text-left font-mono text-[11px]",
+                                value === full
+                                  ? "bg-muted font-medium text-foreground"
+                                  : "text-foreground/85 hover:bg-muted/60",
+                              )}
+                            >
+                              <span className="truncate">{m}</span>
+                              {value === full && <Check className="size-3 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              ),
+          )}
+
+          {!showAuto && readyGroups.length === 0 && otherGroups.length === 0 && (
+            <div className="py-6 text-center text-xs text-muted-foreground">
+              No models match "{search}".
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
 function ChatThreadInner({
+  chatId,
+  initialRecords,
+  initialTitle,
   providers,
   selectedModel,
   onSelectModel,
   reasoningEffort,
   onSelectEffort,
   supportsReasoning,
-  workspaceInput,
-  onWorkspaceInputChange,
-  onCommitWorkspace,
-  workspaceStatus,
+  activeProject,
+  activeProjectId,
+  workspaceRoot,
   approvalMode,
   onToggleApprovalMode,
-  onNewChat,
+  onToggleSidebar,
+  sidebarOpen,
   apiKey,
   agentTools,
+  toolMetaList,
+  contextPreview,
   onRefreshOverview,
+  onEnsureChat,
+  onChatUpdated,
 }: {
+  chatId: string | null;
+  initialRecords: ChatMessageRecord[];
+  initialTitle: string;
   providers: ProviderInfo[];
   selectedModel: string;
   onSelectModel: (m: string) => void;
   reasoningEffort: ReasoningEffort;
   onSelectEffort: (e: ReasoningEffort) => void;
   supportsReasoning: boolean;
-  workspaceInput: string;
-  onWorkspaceInputChange: (v: string) => void;
-  onCommitWorkspace: () => void;
-  workspaceStatus: { kind: "ok" | "error"; text: string } | null;
+  activeProject: ProjectRecord | null;
+  activeProjectId: string | null;
+  workspaceRoot: string;
   approvalMode: ApprovalMode;
   onToggleApprovalMode: () => void;
-  onNewChat: () => void;
+  onToggleSidebar: () => void;
+  sidebarOpen: boolean;
   apiKey: string;
   agentTools: OpenAIToolDef[];
+  toolMetaList: ToolMeta[];
+  contextPreview: ContextPreviewResponse | null;
   onRefreshOverview: () => void;
+  onEnsureChat: (titleHint: string) => Promise<string>;
+  onChatUpdated: (updated: ChatRecord) => void;
 }) {
+  const { initialMessages, mediaMap: initMediaMap } = useMemo(
+    () => toInitialThreadMessages(initialRecords),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const [pendingApprovals, setPendingApprovals] = useState<Record<string, PendingApproval>>({});
   const [toolMeta, setToolMeta] = useState<Record<string, ToolUiMeta>>({});
+  const [messageMedia, setMessageMedia] = useState<Record<string, AttachedMedia>>(initMediaMap);
+  const [pendingImages, setPendingImages] = useState<ChatImageAttachment[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<ChatFileAttachment[]>([]);
+  const [draggingOver, setDraggingOver] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectNotice, setConnectNotice] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const dragDepthRef = useRef(0);
+
+  const speechRecCtor = useMemo(() => getSpeechRecognitionCtor(), []);
+  const speechSynthSupported =
+    typeof window !== "undefined" && "speechSynthesis" in window;
 
   const modelRef = useRef(selectedModel);
   const effortRef = useRef(reasoningEffort);
@@ -894,12 +1253,74 @@ function ChatThreadInner({
   const approvalRef = useRef(approvalMode);
   const apiKeyRef = useRef(apiKey);
   const toolsRef = useRef(agentTools);
+  const toolMetaCatalogRef = useRef<Record<string, ToolMeta>>({});
+  const contextPreviewRef = useRef(contextPreview);
+  const projectIdRef = useRef(activeProjectId);
+  const pendingImagesRef = useRef(pendingImages);
+  const pendingFilesRef = useRef(pendingFiles);
+  const messageMediaRef = useRef(messageMedia);
+  const chatIdRef = useRef(chatId);
+  const chatTitleRef = useRef(initialTitle);
+  const runtimeRef = useRef<ReturnType<typeof useLocalRuntime> | null>(null);
+
+  const toolMetaCatalog = useMemo(() => {
+    const map: Record<string, ToolMeta> = {};
+    for (const m of toolMetaList) map[m.name] = m;
+    return map;
+  }, [toolMetaList]);
+
   modelRef.current = selectedModel;
   effortRef.current = reasoningEffort;
   supportsReasoningRef.current = supportsReasoning;
   approvalRef.current = approvalMode;
   apiKeyRef.current = apiKey;
   toolsRef.current = agentTools;
+  toolMetaCatalogRef.current = toolMetaCatalog;
+  contextPreviewRef.current = contextPreview;
+  projectIdRef.current = activeProjectId;
+  pendingImagesRef.current = pendingImages;
+  pendingFilesRef.current = pendingFiles;
+  messageMediaRef.current = messageMedia;
+  chatIdRef.current = chatId;
+  chatTitleRef.current = initialTitle;
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+      if (speechSynthSupported) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, [speechSynthSupported]);
+
+  const handleSpeak = useCallback(
+    (id: string, text: string) => {
+      if (!speechSynthSupported) return;
+      try {
+        window.speechSynthesis.cancel();
+        if (speakingId === id) {
+          setSpeakingId(null);
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(text.slice(0, 4000));
+        utter.onend = () => setSpeakingId((cur) => (cur === id ? null : cur));
+        utter.onerror = () => setSpeakingId((cur) => (cur === id ? null : cur));
+        setSpeakingId(id);
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setSpeakingId(null);
+      }
+    },
+    [speakingId, speechSynthSupported],
+  );
 
   const decideApproval = useCallback((toolCallId: string, approved: boolean) => {
     setPendingApprovals((prev) => {
@@ -911,40 +1332,177 @@ function ChatThreadInner({
     });
   }, []);
 
-  const selectedProv = useMemo(() => {
-    if (selectedModel === "auto" || selectedModel === "aibridge/auto") return null;
-    const slash = selectedModel.indexOf("/");
-    const id = slash > 0 ? selectedModel.slice(0, slash) : selectedModel;
-    return providers.find((p) => p.id === id) ?? null;
-  }, [selectedModel, providers]);
-
-  const needsLoginBanner = useMemo(() => {
-    if (selectedModel === "auto" || selectedModel === "aibridge/auto") {
-      return providers.length > 0 && !providers.some((p) => (p.saved || p.anonymous) && !p.beta);
-    }
-    if (!selectedProv) return false;
-    return !selectedProv.saved && !selectedProv.anonymous;
-  }, [selectedModel, selectedProv, providers]);
-
-  const handleConnect = async () => {
-    const target = selectedProv ?? providers.find((p) => p.anonymous) ?? providers[0];
-    if (!target) return;
-    setConnecting(true);
-    setConnectNotice(null);
-    try {
-      const res = await api.loginProvider(target.id);
-      if (res.ok) {
-        setConnectNotice(`Connected ${target.name}.`);
-        onRefreshOverview();
+  const ingestFiles = useCallback(async (fileList: FileList | File[]) => {
+    setAttachError(null);
+    const files = Array.from(fileList);
+    for (const file of files) {
+      if (file.type.startsWith("image/")) {
+        if (file.size > MAX_IMAGE_BYTES) {
+          setAttachError(`Image "${file.name}" exceeds 8 MB limit.`);
+          continue;
+        }
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
+          setPendingImages((prev) => [
+            ...prev,
+            {
+              id: makeUid("img"),
+              name: file.name || "pasted-image.png",
+              mime: file.type || "image/png",
+              size: file.size,
+              dataUrl,
+            },
+          ]);
+        } catch (err) {
+          setAttachError((err as Error).message);
+        }
       } else {
-        setConnectNotice(res.error ?? `Run \`aibridge login ${target.id}\` to sign in.`);
+        if (file.size > MAX_FILE_BYTES) {
+          setAttachError(`File "${file.name}" exceeds 512 KB text limit.`);
+          continue;
+        }
+        try {
+          const text = await file.text();
+          setPendingFiles((prev) => [
+            ...prev,
+            {
+              id: makeUid("file"),
+              name: file.name || "attachment.txt",
+              mime: file.type || "text/plain",
+              size: file.size,
+              content: text,
+            },
+          ]);
+        } catch (err) {
+          setAttachError((err as Error).message);
+        }
       }
-    } catch (err) {
-      setConnectNotice((err as Error).message);
-    } finally {
-      setConnecting(false);
     }
-  };
+  }, []);
+
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const imageFiles: File[] = [];
+      for (const item of Array.from(items)) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        ingestFiles(imageFiles);
+      }
+    },
+    [ingestFiles],
+  );
+
+  const toggleDictation = useCallback(() => {
+    if (!speechRecCtor) return;
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      setInterimTranscript("");
+      return;
+    }
+    try {
+      const rec = new speechRecCtor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = navigator.language || "en-US";
+      rec.onresult = (ev) => {
+        let finalText = "";
+        let interim = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const r = ev.results[i];
+          const t = r?.[0]?.transcript ?? "";
+          if (r?.isFinal) finalText += t;
+          else interim += t;
+        }
+        setInterimTranscript(interim);
+        if (finalText.trim() && runtimeRef.current) {
+          const cur = runtimeRef.current.thread.composer.getState().text;
+          const next = cur ? `${cur.trimEnd()} ${finalText.trim()}` : finalText.trim();
+          runtimeRef.current.thread.composer.setText(next);
+        }
+      };
+      rec.onerror = () => {
+        setListening(false);
+        setInterimTranscript("");
+      };
+      rec.onend = () => {
+        setListening(false);
+        setInterimTranscript("");
+      };
+      recognitionRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  }, [speechRecCtor, listening]);
+
+  const persistSnapshot = useCallback(
+    async (
+      currentMsgs: readonly ThreadMessage[],
+      assistantParts: ThreadAssistantMessagePart[],
+      routedTo?: string,
+      titleHint?: string,
+    ) => {
+      try {
+        let id = chatIdRef.current;
+        if (!id) {
+          id = await onEnsureChat(titleHint || "New chat");
+          chatIdRef.current = id;
+        }
+        const serialized = serializeThreadMessages(currentMsgs, messageMediaRef.current);
+        const textParts = assistantParts
+          .filter((p): p is { type: "text"; text: string } => p.type === "text")
+          .map((p) => p.text)
+          .join("\n");
+        const reasoningParts = assistantParts
+          .filter((p): p is { type: "reasoning"; text: string } => p.type === "reasoning")
+          .map((p) => p.text)
+          .join("\n");
+        const toolCalls = assistantParts
+          .filter((p): p is Extract<ThreadAssistantMessagePart, { type: "tool-call" }> => p.type === "tool-call")
+          .map((p) => ({
+            id: p.toolCallId,
+            name: p.toolName,
+            args: (p.args && typeof p.args === "object" ? p.args : {}) as Record<string, unknown>,
+            ...(p.result !== undefined ? { result: p.result } : {}),
+            ...(p.isError ? { isError: true } : {}),
+          }));
+        serialized.push({
+          id: makeUid("msg"),
+          role: "assistant",
+          content: textParts,
+          ...(reasoningParts ? { reasoning: reasoningParts } : {}),
+          ...(routedTo ? { routedTo } : {}),
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
+          createdAt: Date.now(),
+        });
+        const nextTitle =
+          (!chatTitleRef.current || chatTitleRef.current === "New chat") && titleHint
+            ? titleHint.slice(0, 48)
+            : undefined;
+        if (nextTitle) chatTitleRef.current = nextTitle;
+        const res = await api.updateChat(id, {
+          ...(nextTitle ? { title: nextTitle } : {}),
+          projectId: projectIdRef.current,
+          model: modelRef.current,
+          reasoningEffort: effortRef.current,
+          messages: serialized,
+        });
+        onChatUpdated(res.chat);
+      } catch {
+        /* non-fatal persistence */
+      }
+    },
+    [onEnsureChat, onChatUpdated],
+  );
 
   const adapter = useMemo<ChatModelAdapter>(() => {
     return {
@@ -952,7 +1510,33 @@ function ChatThreadInner({
         const requestedModel = modelRef.current;
         const activeEffort = effortRef.current;
         const includeEffort = supportsReasoningRef.current && activeEffort !== "auto";
-        const openaiMessages: OpenAIMessage[] = extractUserAssistantHistory(messages);
+        const activePid = projectIdRef.current;
+
+        // Bind any pending images / files to the newest user turn
+        const lastUser = [...messages].reverse().find((m) => m.role === "user");
+        let nextMediaMap = messageMediaRef.current;
+        if (lastUser && (pendingImagesRef.current.length > 0 || pendingFilesRef.current.length > 0)) {
+          const attached: AttachedMedia = {
+            images: pendingImagesRef.current.slice(),
+            attachments: pendingFilesRef.current.slice(),
+          };
+          nextMediaMap = { ...nextMediaMap, [lastUser.id]: attached };
+          messageMediaRef.current = nextMediaMap;
+          setMessageMedia(nextMediaMap);
+          setPendingImages([]);
+          setPendingFiles([]);
+        }
+
+        const titleHint = lastUser
+          ? lastUser.content.map((p) => (p.type === "text" ? p.text : "")).join(" ").trim()
+          : "";
+
+        const contextPrompt = buildContextSystemPrompt(contextPreviewRef.current);
+        const openaiMessages: OpenAIMessage[] = buildOpenAIHistory(
+          messages,
+          contextPrompt,
+          nextMediaMap,
+        );
         const allParts: ThreadAssistantMessagePart[] = [];
         let routedTo: string | undefined;
 
@@ -978,12 +1562,8 @@ function ChatThreadInner({
             messages: openaiMessages,
             stream: true,
           };
-          if (toolsRef.current.length > 0) {
-            payload.tools = toolsRef.current;
-          }
-          if (includeEffort) {
-            payload.reasoning_effort = activeEffort;
-          }
+          if (toolsRef.current.length > 0) payload.tools = toolsRef.current;
+          if (includeEffort) payload.reasoning_effort = activeEffort;
 
           const resp = await fetch(`${getApiBase()}/v1/chat/completions`, {
             method: "POST",
@@ -1000,10 +1580,7 @@ function ChatThreadInner({
             let msg = `HTTP ${resp.status}`;
             try {
               const obj = JSON.parse(errText) as { error?: { message?: string } | string };
-              msg =
-                typeof obj.error === "string"
-                  ? obj.error
-                  : obj.error?.message ?? msg;
+              msg = typeof obj.error === "string" ? obj.error : obj.error?.message ?? msg;
             } catch {
               if (errText) msg = errText.slice(0, 300);
             }
@@ -1064,7 +1641,7 @@ function ChatThreadInner({
               type: "tool-call",
               toolCallId: tc.id || `call_${turn}_${idx}`,
               toolName: tc.name || "tool",
-              args: safeParseArgs(tc.argsText) as any,
+              args: safeParseArgs(tc.argsText) as unknown as never,
               argsText: tc.argsText,
             };
             const existing = toolPartIndices.get(idx);
@@ -1098,7 +1675,8 @@ function ChatThreadInner({
                 }
                 if (parsed.error) {
                   const errObj = parsed.error as { message?: string } | string;
-                  streamError = typeof errObj === "string" ? errObj : errObj.message ?? "Stream error";
+                  streamError =
+                    typeof errObj === "string" ? errObj : errObj.message ?? "Stream error";
                   continue;
                 }
                 const xa = parsed.x_aibridge as { routed_to?: string } | undefined;
@@ -1106,7 +1684,9 @@ function ChatThreadInner({
                   routedTo = xa.routed_to;
                   dirty = true;
                 }
-                const choices = parsed.choices as Array<{ delta?: Record<string, unknown> }> | undefined;
+                const choices = parsed.choices as
+                  | Array<{ delta?: Record<string, unknown> }>
+                  | undefined;
                 const delta = choices?.[0]?.delta;
                 if (!delta) continue;
 
@@ -1139,7 +1719,8 @@ function ChatThreadInner({
                     if (typeof tcRaw.id === "string" && tcRaw.id) cur.id = tcRaw.id;
                     const fn = tcRaw.function as { name?: string; arguments?: string } | undefined;
                     if (typeof fn?.name === "string" && fn.name) cur.name += fn.name;
-                    if (typeof fn?.arguments === "string" && fn.arguments) cur.argsText += fn.arguments;
+                    if (typeof fn?.arguments === "string" && fn.arguments)
+                      cur.argsText += fn.arguments;
                     toolCalls.set(idx, cur);
                     syncToolPart(idx);
                     dirty = true;
@@ -1159,6 +1740,7 @@ function ChatThreadInner({
               status: { type: "incomplete", reason: "error", error: streamError },
               metadata: { custom: { requestedModel, routedTo } },
             };
+            void persistSnapshot(messages, allParts, routedTo, titleHint);
             return;
           }
 
@@ -1176,10 +1758,10 @@ function ChatThreadInner({
                 },
               },
             };
+            void persistSnapshot(messages, allParts, routedTo, titleHint);
             return;
           }
 
-          // Append assistant tool_calls message to loop history
           const orderedCalls = [...toolCalls.entries()].sort((a, b) => a[0] - b[0]);
           openaiMessages.push({
             role: "assistant",
@@ -1191,38 +1773,47 @@ function ChatThreadInner({
             })),
           });
 
-          // Execute each tool call (respecting Ask vs Auto approval mode)
           for (const [idx, tc] of orderedCalls) {
             if (abortSignal.aborted) break;
             const args = safeParseArgs(tc.argsText);
             const partIndex = toolPartIndices.get(idx);
+            const catalogEntry = toolMetaCatalogRef.current[tc.name];
+            const needsApproval =
+              catalogEntry?.requiresApproval ??
+              (DEFAULT_APPROVAL_TOOLS.has(tc.name) || tc.name.startsWith("mcp__"));
 
             let approved = true;
-            if (approvalRef.current === "ask" && APPROVAL_REQUIRED_TOOLS.has(tc.name)) {
+            if (approvalRef.current === "ask" && needsApproval) {
               let diffPreview: string | undefined;
               let previewNote: string | undefined;
               if (tc.name === "write_file" && typeof args.path === "string") {
                 try {
-                  const existing = await api.readFile(args.path);
+                  const existing = await api.readFile(args.path, activePid);
                   diffPreview = computeSimpleDiff(existing.content, String(args.content ?? ""));
                   previewNote = `Overwrite ${args.path}`;
                 } catch {
                   diffPreview = computeSimpleDiff("", String(args.content ?? ""));
-                  previewNote = `Create new file ${args.path}`;
+                  previewNote = `Create ${args.path}`;
                 }
               } else if (tc.name === "edit_file" && typeof args.path === "string") {
                 try {
-                  const existing = await api.readFile(args.path);
+                  const existing = await api.readFile(args.path, activePid);
                   const target = String(args.target ?? "");
                   const replacement = String(args.replacement ?? "");
-                  const next = target ? existing.content.split(target).join(replacement) : existing.content;
+                  const next = target
+                    ? existing.content.split(target).join(replacement)
+                    : existing.content;
                   diffPreview = computeSimpleDiff(existing.content, next);
                   previewNote = `Edit ${args.path}`;
                 } catch (e) {
-                  previewNote = `Could not preview diff: ${(e as Error).message}`;
+                  previewNote = `Preview unavailable: ${(e as Error).message}`;
                 }
               } else if (tc.name === "run_task") {
-                previewNote = "Run a shell command in the workspace background runner";
+                previewNote = "Execute shell command in background runner";
+              } else if (tc.name === "memory_delete") {
+                previewNote = `Delete memory record ${String(args.id ?? "")}`;
+              } else if (tc.name.startsWith("mcp__")) {
+                previewNote = `Invoke MCP tool ${catalogEntry?.label ?? tc.name}`;
               }
 
               setToolMeta((prev) => ({
@@ -1260,14 +1851,21 @@ function ChatThreadInner({
             let toolResult: Record<string, unknown>;
             let isError = false;
             if (!approved) {
-              toolResult = { denied: true, error: abortSignal.aborted ? "Cancelled by user" : "Denied by user" };
+              toolResult = {
+                denied: true,
+                error: abortSignal.aborted ? "Cancelled by user" : "Denied by user",
+              };
               isError = true;
-              setToolMeta((prev) => ({ ...prev, [tc.id]: { ...prev[tc.id], denied: true, status: "denied" } }));
+              setToolMeta((prev) => ({
+                ...prev,
+                [tc.id]: { ...prev[tc.id], denied: true, status: "denied" },
+              }));
             } else {
               try {
-                toolResult = await api.runAgentTool(tc.name, args);
+                toolResult = await api.runAgentTool(tc.name, args, activePid);
                 const taskId = typeof toolResult.taskId === "string" ? toolResult.taskId : undefined;
-                const diffPreview = typeof toolResult.diffPreview === "string" ? toolResult.diffPreview : undefined;
+                const diffPreview =
+                  typeof toolResult.diffPreview === "string" ? toolResult.diffPreview : undefined;
                 setToolMeta((prev) => ({
                   ...prev,
                   [tc.id]: {
@@ -1280,7 +1878,10 @@ function ChatThreadInner({
               } catch (err) {
                 toolResult = { error: (err as Error).message };
                 isError = true;
-                setToolMeta((prev) => ({ ...prev, [tc.id]: { ...prev[tc.id], status: "error" } }));
+                setToolMeta((prev) => ({
+                  ...prev,
+                  [tc.id]: { ...prev[tc.id], status: "error" },
+                }));
               }
             }
 
@@ -1289,9 +1890,9 @@ function ChatThreadInner({
                 type: "tool-call",
                 toolCallId: tc.id,
                 toolName: tc.name,
-                args: args as any,
+                args: args as unknown as never,
                 argsText: tc.argsText,
-                result: toolResult as any,
+                result: toolResult as unknown as never,
                 isError,
               };
             }
@@ -1310,344 +1911,1037 @@ function ChatThreadInner({
           status: { type: "complete", reason: "stop" },
           metadata: { custom: { requestedModel, routedTo } },
         };
+        void persistSnapshot(messages, allParts, routedTo, titleHint);
       },
     };
-  }, []);
+  }, [persistSnapshot]);
 
-  const runtime = useLocalRuntime(adapter);
+  const runtime = useLocalRuntime(adapter, { initialMessages });
+  runtimeRef.current = runtime;
+
+  const selectedProv = useMemo(() => {
+    if (selectedModel === "auto" || selectedModel === "aibridge/auto") return null;
+    const slash = selectedModel.indexOf("/");
+    const id = slash > 0 ? selectedModel.slice(0, slash) : selectedModel;
+    return providers.find((p) => p.id === id) ?? null;
+  }, [selectedModel, providers]);
+
+  const needsLoginBanner = useMemo(() => {
+    if (selectedModel === "auto" || selectedModel === "aibridge/auto") {
+      return providers.length > 0 && !providers.some((p) => (p.saved || p.anonymous) && !p.beta);
+    }
+    if (!selectedProv) return false;
+    return !selectedProv.saved && !selectedProv.anonymous;
+  }, [selectedModel, selectedProv, providers]);
+
+  const handleConnect = async () => {
+    const target = selectedProv ?? providers.find((p) => p.anonymous) ?? providers[0];
+    if (!target) return;
+    setConnecting(true);
+    setConnectNotice(null);
+    try {
+      const res = await api.loginProvider(target.id);
+      if (res.ok) {
+        setConnectNotice(`Connected ${target.name}.`);
+        onRefreshOverview();
+      } else {
+        setConnectNotice(res.error ?? `Run \`aibridge login ${target.id}\` to sign in.`);
+      }
+    } catch (err) {
+      setConnectNotice((err as Error).message);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleSendWithAttachmentsFallback = () => {
+    const hasMedia = pendingImages.length > 0 || pendingFiles.length > 0;
+    const text = runtime.thread.composer.getState().text;
+    if (!text.trim() && hasMedia) {
+      runtime.thread.composer.setText("Inspect the attached item(s).");
+      setTimeout(() => runtime.thread.composer.send(), 0);
+    }
+  };
+
+  const memCount = contextPreview?.memories.length ?? 0;
+  const skillCount = contextPreview?.enabledSkills.length ?? 0;
+  const mcpCount = contextPreview?.mcpTools.length ?? 0;
+  const hasAttachments = pendingImages.length > 0 || pendingFiles.length > 0;
 
   const toolContextValue = useMemo<ChatToolContextValue>(
-    () => ({ pendingApprovals, decideApproval, toolMeta, approvalMode }),
-    [pendingApprovals, decideApproval, toolMeta, approvalMode],
+    () => ({
+      pendingApprovals,
+      decideApproval,
+      toolMeta,
+      toolMetaCatalog,
+      activeProjectId,
+      messageMedia,
+      speakingId,
+      onSpeak: handleSpeak,
+      speechSynthSupported,
+    }),
+    [
+      pendingApprovals,
+      decideApproval,
+      toolMeta,
+      toolMetaCatalog,
+      activeProjectId,
+      messageMedia,
+      speakingId,
+      handleSpeak,
+      speechSynthSupported,
+    ],
   );
 
   return (
-    <ChatToolContext.Provider value={toolContextValue}>
-      <AssistantRuntimeProvider runtime={runtime}>
-        <div className="flex h-full min-h-0 flex-col">
-          {/* Compact chat toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 shrink-0">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <ModelPicker value={selectedModel} providers={providers} onChange={onSelectModel} />
-
-              {/* Reasoning Effort selector */}
-              {supportsReasoning ? (
-                <div
-                  className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5"
-                  role="group"
-                  aria-label="Reasoning effort"
-                >
-                  <span className="hidden sm:inline-flex items-center gap-1 pl-2 pr-1 text-[10.5px] font-medium text-[var(--text-faint)]">
-                    <Brain className="h-3 w-3 text-[#8b5cf6]" />
-                  </span>
-                  {EFFORT_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      title={opt.hint}
-                      onClick={() => onSelectEffort(opt.value)}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
-                        reasoningEffort === opt.value
-                          ? "bg-[var(--surface)] text-[var(--accent)] shadow-xs font-semibold"
-                          : "text-[var(--text-muted)] hover:text-[var(--text)]",
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+    <TooltipProvider delayDuration={200}>
+      <ChatToolContext.Provider value={toolContextValue}>
+        <AssistantRuntimeProvider runtime={runtime}>
+          <div
+            className="relative flex min-w-0 flex-1 flex-col h-full min-h-0"
+            onDragEnter={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              dragDepthRef.current++;
+              setDraggingOver(true);
+            }}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+            }}
+            onDragLeave={() => {
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+              if (dragDepthRef.current === 0) setDraggingOver(false);
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.files?.length) return;
+              e.preventDefault();
+              dragDepthRef.current = 0;
+              setDraggingOver(false);
+              ingestFiles(e.dataTransfer.files);
+            }}
+          >
+            {/* Drag-and-drop overlay */}
+            {draggingOver && (
+              <div className="pointer-events-none fixed inset-0 lg:absolute z-50 flex items-center justify-center bg-background/85 backdrop-blur-[1px] border-2 border-dashed border-foreground/40 m-2 rounded-lg">
+                <div className="flex flex-col items-center gap-2 text-center">
+                  <Upload className="size-7 text-foreground" />
+                  <p className="text-sm font-medium text-foreground">Drop images or files to attach</p>
+                  <p className="text-xs text-muted-foreground">Images sent as vision input · text/code attached cleanly</p>
                 </div>
-              ) : (
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-faint)]"
-                  title="This model does not advertise reasoning controls"
-                >
-                  <Brain className="h-3 w-3 opacity-50" />
-                  <span>Reasoning: not supported</span>
-                </span>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Workspace root input */}
-              <div className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] pl-2.5 pr-1 py-0.5">
-                <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
-                <input
-                  value={workspaceInput}
-                  onChange={(e) => onWorkspaceInputChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      onCommitWorkspace();
-                    }
-                  }}
-                  onBlur={onCommitWorkspace}
-                  placeholder="Workspace path"
-                  title={workspaceStatus?.text ?? "Workspace folder for file & task tools"}
-                  className="w-36 sm:w-48 bg-transparent font-mono text-[11px] text-[var(--text)] placeholder:text-[var(--text-faint)] focus:outline-none"
-                />
-                {workspaceStatus && (
-                  <span
-                    className={cn(
-                      "pr-1 text-[10px]",
-                      workspaceStatus.kind === "ok" ? "text-emerald-500" : "text-rose-500",
-                    )}
-                    title={workspaceStatus.text}
+            {/* Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onToggleSidebar}
+                  title={sidebarOpen ? "Hide threads" : "Show threads"}
+                  aria-label="Toggle threads sidebar"
+                >
+                  <PanelLeft className="size-3.5" />
+                </Button>
+
+                <ModelPicker value={selectedModel} providers={providers} onChange={onSelectModel} />
+
+                {supportsReasoning ? (
+                  <div
+                    className="hidden sm:inline-flex items-center rounded-md border border-border bg-muted p-0.5"
+                    role="group"
+                    aria-label="Reasoning effort"
                   >
-                    {workspaceStatus.kind === "ok" ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
-                  </span>
-                )}
-              </div>
-
-              {/* Tool approval toggle */}
-              <button
-                type="button"
-                onClick={onToggleApprovalMode}
-                title={
-                  approvalMode === "ask"
-                    ? "Ask for approval before editing files or running shell commands"
-                    : "Automatically execute all tool calls without prompting"
-                }
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors",
-                  approvalMode === "ask"
-                    ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                    : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-                )}
-              >
-                {approvalMode === "ask" ? (
-                  <ShieldAlert className="h-3.5 w-3.5" />
+                    <Brain className="mx-1.5 size-3 text-muted-foreground" />
+                    {EFFORT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        title={opt.hint}
+                        onClick={() => onSelectEffort(opt.value)}
+                        className={cn(
+                          "rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
+                          reasoningEffort === opt.value
+                            ? "bg-card text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 ) : (
-                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <Badge variant="outline" className="hidden sm:inline-flex text-[10.5px]">
+                    No reasoning
+                  </Badge>
                 )}
-                <span>{approvalMode === "ask" ? "Ask before edit/run" : "Auto-run"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onNewChat}
-                className="btn-ghost inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium"
-                title="Start a new chat"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>New Chat</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Inline login/connect banner */}
-          {(needsLoginBanner || connectNotice) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span className="truncate">
-                  {connectNotice ??
-                    (selectedProv
-                      ? `${selectedProv.name} requires a logged-in session before chatting.`
-                      : "No non-beta provider is ready yet — Auto will use anonymous LongCat or connect a browser session.")}
-                </span>
               </div>
-              {needsLoginBanner && (
-                <button
-                  type="button"
-                  onClick={handleConnect}
-                  disabled={connecting}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 shrink-0"
-                >
-                  <LogIn className="h-3 w-3" />
-                  <span>{connecting ? "Connecting…" : "Connect"}</span>
-                </button>
-              )}
-            </div>
-          )}
 
-          {/* @assistant-ui/react Thread */}
-          <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
-            <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-              <div className="mx-auto flex w-full max-w-[860px] flex-col">
-                <ThreadPrimitive.Empty>
-                  <div className="flex flex-col items-center justify-center py-10 text-center">
-                    <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#4f6ef7] via-[#8b5cf6] to-[#c058e8] text-white shadow-[0_12px_28px_-10px_rgba(79,110,247,0.6)]">
-                      <Sparkles className="h-7 w-7" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* Active project badge */}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex h-7 max-w-[180px] items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground">
+                      {activeProject ? (
+                        <Folder className="size-3 shrink-0" />
+                      ) : (
+                        <Globe className="size-3 shrink-0" />
+                      )}
+                      <span className="truncate font-mono">
+                        {activeProject ? activeProject.name : "Global"}
+                      </span>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {activeProject ? activeProject.root : workspaceRoot || "Global workspace"}
+                  </TooltipContent>
+                </Tooltip>
+
+                {/* Context preview popover */}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="outline" size="xs" className="h-7 gap-1.5 font-mono text-[10.5px] tabular-nums">
+                      <Layers className="size-3" />
+                      <span>
+                        {memCount}M · {skillCount}S · {mcpCount}T
+                      </span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-80 space-y-2.5 p-3">
+                    <div className="text-xs font-semibold text-foreground">Injected Context</div>
+                    <div className="space-y-2 text-[11px]">
+                      <div>
+                        <div className="font-medium text-muted-foreground mb-1">
+                          Memories ({memCount})
+                        </div>
+                        {memCount === 0 ? (
+                          <div className="text-muted-foreground/70">None active</div>
+                        ) : (
+                          <ul className="space-y-0.5 max-h-24 overflow-y-auto">
+                            {contextPreview!.memories.map((m) => (
+                              <li key={m.id} className="truncate text-foreground">
+                                · {m.title} <span className="text-muted-foreground">({m.scope})</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div>
+                        <div className="font-medium text-muted-foreground mb-1">
+                          Enabled Skills ({skillCount})
+                        </div>
+                        {skillCount === 0 ? (
+                          <div className="text-muted-foreground/70">None enabled</div>
+                        ) : (
+                          <ul className="space-y-0.5 max-h-24 overflow-y-auto">
+                            {contextPreview!.enabledSkills.map((s) => (
+                              <li key={s.id} className="truncate text-foreground">
+                                · {s.name}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div>
+                        <div className="font-medium text-muted-foreground mb-1">
+                          Connected MCP Tools ({mcpCount})
+                        </div>
+                        {mcpCount === 0 ? (
+                          <div className="text-muted-foreground/70">No connected MCP tools</div>
+                        ) : (
+                          <ul className="space-y-0.5 max-h-24 overflow-y-auto font-mono">
+                            {contextPreview!.mcpTools.map((t) => (
+                              <li key={t.exposedName} className="truncate text-foreground">
+                                · {t.serverName}: {t.toolName}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </div>
-                    <h2 className="mt-4 text-[22px] font-semibold tracking-tight text-[var(--text)]">
-                      Ask anything or work on your workspace
-                    </h2>
-                    <p className="mt-1.5 max-w-lg text-sm text-[var(--text-muted)]">
-                      Powered by{" "}
-                      <span className="font-semibold text-[var(--text)]">Auto Router</span> across
-                      your healthy providers with reasoning controls, local file diff approval, and
-                      live background tasks.
-                    </p>
-                    <div className="mt-6 grid w-full max-w-[740px] grid-cols-1 gap-3 sm:grid-cols-3 text-left">
-                      {STARTER_PROMPTS.map((s) => (
-                        <ThreadPrimitive.Suggestion
-                          key={s.title}
-                          prompt={s.prompt}
-                          send
-                          className="card group flex flex-col gap-1 p-4 hover:border-[var(--accent)]/45 hover:bg-[var(--accent-soft)]/35 transition-all text-left cursor-pointer"
+                  </PopoverContent>
+                </Popover>
+
+                {/* Approval mode toggle */}
+                <Button
+                  variant={approvalMode === "ask" ? "outline" : "secondary"}
+                  size="xs"
+                  className="h-7"
+                  onClick={onToggleApprovalMode}
+                  title={
+                    approvalMode === "ask"
+                      ? "Prompt before file writes, shell commands, memory deletes, and MCP calls"
+                      : "Execute tools automatically without prompting"
+                  }
+                >
+                  {approvalMode === "ask" ? (
+                    <ShieldAlert className="size-3 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <ShieldCheck className="size-3 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span>{approvalMode === "ask" ? "Ask" : "Auto-run"}</span>
+                </Button>
+              </div>
+            </div>
+
+            {/* Login banner */}
+            {(needsLoginBanner || connectNotice) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-amber-500/5 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-400 shrink-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <AlertCircle className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    {connectNotice ??
+                      (selectedProv
+                        ? `${selectedProv.name} has no saved session.`
+                        : "No non-beta provider connected yet. Auto will try anonymous providers.")}
+                  </span>
+                </div>
+                {needsLoginBanner && (
+                  <Button size="xs" variant="outline" disabled={connecting} onClick={handleConnect}>
+                    <LogIn />
+                    <span>{connecting ? "Connecting…" : "Connect"}</span>
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* Thread */}
+            <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+              <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+                <div className="mx-auto flex w-full max-w-[820px] flex-col">
+                  <ThreadPrimitive.Empty>
+                    <div className="flex flex-col items-center justify-center py-12 text-center">
+                      <span className="inline-flex size-10 items-center justify-center rounded-lg border border-border bg-card text-foreground">
+                        <MessageSquare className="size-5" />
+                      </span>
+                      <h2 className="mt-3 text-base font-semibold tracking-tight text-foreground">
+                        {activeProject ? activeProject.name : "New conversation"}
+                      </h2>
+                      <p className="mt-1 max-w-md text-xs text-muted-foreground tabular-nums">
+                        {agentTools.length} tools loaded · {memCount} memories · {skillCount} skills · {mcpCount} MCP tools
+                      </p>
+                      <div className="mt-6 grid w-full max-w-[720px] grid-cols-1 gap-2.5 sm:grid-cols-3 text-left">
+                        {STARTER_PROMPTS.map((s) => (
+                          <ThreadPrimitive.Suggestion
+                            key={s.title}
+                            prompt={s.prompt}
+                            send
+                            className="flex flex-col gap-1 rounded-md border border-border bg-card p-3 transition-colors hover:bg-muted/60 text-left cursor-pointer"
+                          >
+                            <span className="text-xs font-medium text-foreground">{s.title}</span>
+                            <span className="text-[11px] text-muted-foreground">{s.description}</span>
+                          </ThreadPrimitive.Suggestion>
+                        ))}
+                      </div>
+                    </div>
+                  </ThreadPrimitive.Empty>
+
+                  <ThreadPrimitive.Messages>
+                    {({ message }) =>
+                      message.role === "user" ? <UserMessageBubble /> : <AssistantMessageBubble />
+                    }
+                  </ThreadPrimitive.Messages>
+                </div>
+              </ThreadPrimitive.Viewport>
+
+              {/* Composer */}
+              <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-6">
+                <div className="mx-auto w-full max-w-[820px] space-y-2">
+                  {attachError && (
+                    <div className="flex items-center justify-between rounded-md border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-400">
+                      <span>{attachError}</span>
+                      <button type="button" onClick={() => setAttachError(null)}>
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  {listening && (
+                    <div className="flex items-center gap-2 rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] text-foreground">
+                      <span className="size-1.5 rounded-full bg-rose-500 animate-pulse" />
+                      <span className="font-medium">Listening</span>
+                      {interimTranscript && (
+                        <span className="truncate text-muted-foreground italic">{interimTranscript}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {hasAttachments && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pendingImages.map((img) => (
+                        <div
+                          key={img.id}
+                          className="group relative size-14 overflow-hidden rounded-md border border-border bg-muted"
                         >
-                          <span className="text-[13px] font-semibold text-[var(--text)] group-hover:text-[var(--accent)]">
-                            {s.title}
+                          <img src={img.dataUrl} alt={img.name} className="size-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingImages((prev) => prev.filter((x) => x.id !== img.id))
+                            }
+                            className="absolute right-0.5 top-0.5 inline-flex size-4 items-center justify-center rounded-sm bg-black/75 text-white hover:bg-black"
+                            aria-label={`Remove ${img.name}`}
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                      {pendingFiles.map((f) => (
+                        <div
+                          key={f.id}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-1 text-[11px]"
+                        >
+                          <FileText className="size-3 text-muted-foreground" />
+                          <span className="max-w-[160px] truncate font-mono text-foreground">{f.name}</span>
+                          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                            {formatBytes(f.size)}
                           </span>
-                          <span className="text-xs text-[var(--text-muted)]">{s.description}</span>
-                        </ThreadPrimitive.Suggestion>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingFiles((prev) => prev.filter((x) => x.id !== f.id))
+                            }
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label={`Remove ${f.name}`}
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
                       ))}
                     </div>
-                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[var(--text-faint)]">
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1">
-                        <Zap className="h-3 w-3 text-[var(--accent)]" />
-                        Auto Router active
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1">
-                        <GitCompare className="h-3 w-3 text-amber-500" />
-                        {agentTools.length} workspace tools loaded
-                      </span>
-                    </div>
+                  )}
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    accept="image/*,.txt,.md,.json,.js,.ts,.tsx,.jsx,.css,.html,.yaml,.yml,.toml,.csv,.log,.py,.go,.rs,.sh,.ps1,.sql,.xml"
+                    onChange={(e) => {
+                      if (e.target.files?.length) ingestFiles(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+
+                  <ComposerPrimitive.Root className="flex items-end gap-1.5 rounded-lg border border-input bg-background p-1.5 focus-within:ring-2 focus-within:ring-ring/25">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => fileInputRef.current?.click()}
+                          aria-label="Attach files"
+                        >
+                          <Paperclip className="size-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Attach images or text/code files (or drop / paste Ctrl+V)</TooltipContent>
+                    </Tooltip>
+
+                    <ComposerPrimitive.Input
+                      onPaste={handlePaste}
+                      placeholder={
+                        selectedModel === "auto"
+                          ? "Message Auto Router (Ctrl+V images, drop files)…"
+                          : `Message ${selectedModel}…`
+                      }
+                      rows={1}
+                      maxRows={6}
+                      className="max-h-36 min-h-[34px] flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[13.5px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+                    />
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span>
+                          <Button
+                            variant={listening ? "destructive" : "ghost"}
+                            size="icon-sm"
+                            disabled={!speechRecCtor}
+                            onClick={toggleDictation}
+                            aria-label={listening ? "Stop voice input" : "Start voice input"}
+                          >
+                            {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {speechRecCtor
+                          ? listening
+                            ? "Stop dictation"
+                            : "Voice input"
+                          : "Voice input (Web Speech API) is not supported in this browser"}
+                      </TooltipContent>
+                    </Tooltip>
+
+                    <AuiIf condition={(s) => s.thread.isRunning}>
+                      <ComposerPrimitive.Cancel
+                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        title="Stop generating"
+                      >
+                        <Square className="size-3 fill-current" />
+                      </ComposerPrimitive.Cancel>
+                    </AuiIf>
+
+                    <AuiIf condition={(s) => !s.thread.isRunning}>
+                      {hasAttachments ? (
+                        <button
+                          type="button"
+                          onClick={handleSendWithAttachmentsFallback}
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90"
+                          title="Send"
+                        >
+                          <ArrowUp className="size-4" />
+                        </button>
+                      ) : (
+                        <ComposerPrimitive.Send
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+                          title="Send"
+                        >
+                          <ArrowUp className="size-4" />
+                        </ComposerPrimitive.Send>
+                      )}
+                    </AuiIf>
+                  </ComposerPrimitive.Root>
+
+                  <div className="flex items-center justify-between px-0.5 text-[10.5px] text-muted-foreground">
+                    <span className="truncate font-mono">
+                      {selectedModel === "auto" ? "auto" : selectedModel}
+                      {supportsReasoning ? ` · effort:${reasoningEffort}` : ""}
+                    </span>
+                    <span className="shrink-0">Enter send · Shift+Enter newline · Ctrl+V image</span>
                   </div>
-                </ThreadPrimitive.Empty>
-
-                <ThreadPrimitive.Messages>
-                  {({ message }) =>
-                    message.role === "user" ? (
-                      <UserMessageBubble />
-                    ) : (
-                      <AssistantMessageBubble />
-                    )
-                  }
-                </ThreadPrimitive.Messages>
+                </div>
               </div>
-            </ThreadPrimitive.Viewport>
-
-            {/* Floating composer bar */}
-            <div className="shrink-0 border-t border-[var(--border)] bg-[var(--canvas)]/85 px-4 py-3 sm:px-6 backdrop-blur-sm">
-              <ComposerPrimitive.Root className="mx-auto flex w-full max-w-[860px] items-end gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-[0_8px_24px_-14px_rgba(15,23,42,0.2)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
-                <ComposerPrimitive.Input
-                  placeholder={
-                    selectedModel === "auto"
-                      ? "Message Auto Router (asks before editing files or running tasks)…"
-                      : `Message ${selectedModel}…`
-                  }
-                  rows={1}
-                  maxRows={6}
-                  className="max-h-40 min-h-[38px] flex-1 resize-none bg-transparent px-2.5 py-2 text-[14px] text-[var(--text)] placeholder:text-[var(--text-faint)] focus:outline-none"
-                />
-                <AuiIf condition={(s) => s.thread.isRunning}>
-                  <ComposerPrimitive.Cancel
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500 text-white hover:bg-rose-600 transition-colors"
-                    title="Stop streaming"
-                  >
-                    <Square className="h-3.5 w-3.5 fill-current" />
-                  </ComposerPrimitive.Cancel>
-                </AuiIf>
-                <AuiIf condition={(s) => !s.thread.isRunning}>
-                  <ComposerPrimitive.Send
-                    className="btn-primary inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl disabled:opacity-40"
-                    title="Send message"
-                  >
-                    <ArrowUp className="h-4 w-4" />
-                  </ComposerPrimitive.Send>
-                </AuiIf>
-              </ComposerPrimitive.Root>
-              <div className="mx-auto mt-1.5 flex w-full max-w-[860px] items-center justify-between px-1 text-[10.5px] text-[var(--text-faint)]">
-                <span>
-                  Model:{" "}
-                  <strong className="font-mono text-[var(--text-muted)]">
-                    {selectedModel === "auto" ? "auto (best available)" : selectedModel}
-                  </strong>
-                  {supportsReasoning ? ` · Reasoning: ${reasoningEffort}` : ""}
-                </span>
-                <span>Enter to send · Shift+Enter for newline</span>
-              </div>
-            </div>
-          </ThreadPrimitive.Root>
-        </div>
-      </AssistantRuntimeProvider>
-    </ChatToolContext.Provider>
+            </ThreadPrimitive.Root>
+          </div>
+        </AssistantRuntimeProvider>
+      </ChatToolContext.Provider>
+    </TooltipProvider>
   );
 }
 
 export function ChatPage({
   providers,
+  projects,
+  onProjectsChange,
+  activeProjectId,
+  onSelectProjectId,
   initialModel,
   workspaceRoot,
   onWorkspaceChange,
   onRefreshOverview,
 }: {
   providers: ProviderInfo[];
+  projects: ProjectRecord[];
+  onProjectsChange: (next: ProjectRecord[]) => void;
+  activeProjectId: string | null;
+  onSelectProjectId: (id: string | null) => void;
   initialModel?: string;
   workspaceRoot: string;
   onWorkspaceChange: (root: string) => void;
   onRefreshOverview: () => void;
 }) {
+  const [chats, setChats] = useState<ChatRecord[]>([]);
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [activeChatRecords, setActiveChatRecords] = useState<ChatMessageRecord[]>([]);
+  const [activeChatTitle, setActiveChatTitle] = useState("New chat");
+  const [threadKey, setThreadKey] = useState(0);
   const [selectedModel, setSelectedModel] = useState<string>(initialModel || "auto");
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("auto");
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>("ask");
-  const [workspaceInput, setWorkspaceInput] = useState(workspaceRoot);
-  const [workspaceStatus, setWorkspaceStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [agentTools, setAgentTools] = useState<OpenAIToolDef[]>([]);
+  const [toolMetaList, setToolMetaList] = useState<ToolMeta[]>([]);
+  const [contextPreview, setContextPreview] = useState<ContextPreviewResponse | null>(null);
   const [apiKey, setApiKey] = useState("");
-  const [threadKey, setThreadKey] = useState(0);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [threadSearch, setThreadSearch] = useState("");
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  // Project creation dialog
+  const [projDialogOpen, setProjDialogOpen] = useState(false);
+  const [projName, setProjName] = useState("");
+  const [projRoot, setProjRoot] = useState("");
+  const [projError, setProjError] = useState<string | null>(null);
+  const [creatingProj, setCreatingProj] = useState(false);
+
+  // Rename chat dialog
+  const [renameTarget, setRenameTarget] = useState<ChatRecord | null>(null);
+  const [renameText, setRenameText] = useState("");
 
   useEffect(() => {
     if (initialModel) setSelectedModel(initialModel);
   }, [initialModel]);
 
-  useEffect(() => {
-    if (workspaceRoot) setWorkspaceInput(workspaceRoot);
-  }, [workspaceRoot]);
+  const loadChats = useCallback(async () => {
+    try {
+      const res = await api.chats();
+      setChats(res.chats ?? []);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
-    api.agentTools().then((r) => setAgentTools(r.tools ?? [])).catch(() => {});
-    api.config().then((r) => setApiKey(r.config?.server?.apiKeys?.[0] ?? "")).catch(() => {});
+    loadChats();
+    api
+      .config()
+      .then((r) => {
+        const key =
+          r.config?.server?.apiKeyRecords?.[0]?.key ?? r.config?.server?.apiKeys?.[0] ?? "";
+        setApiKey(key);
+      })
+      .catch(() => {});
     api
       .workspace()
       .then((w) => {
-        if (w.root) {
-          setWorkspaceInput(w.root);
-          onWorkspaceChange(w.root);
-        }
+        if (w.root) onWorkspaceChange(w.root);
       })
       .catch(() => {});
-  }, [onWorkspaceChange]);
+  }, [loadChats, onWorkspaceChange]);
+
+  useEffect(() => {
+    api
+      .agentTools(activeProjectId)
+      .then((r) => {
+        setAgentTools(r.tools ?? []);
+        setToolMetaList(r.toolMeta ?? []);
+      })
+      .catch(() => {});
+    api
+      .contextPreview(activeProjectId)
+      .then(setContextPreview)
+      .catch(() => setContextPreview(null));
+  }, [activeProjectId]);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
+    [projects, activeProjectId],
+  );
 
   const supportsReasoning = useMemo(
     () => modelSupportsReasoning(selectedModel, providers),
     [selectedModel, providers],
   );
 
-  const commitWorkspace = useCallback(async () => {
-    const trimmed = workspaceInput.trim();
-    if (!trimmed || trimmed === workspaceRoot) return;
+  const handleOpenChat = async (chat: ChatRecord) => {
     try {
-      const res = await api.setWorkspace(trimmed);
-      setWorkspaceInput(res.root);
-      onWorkspaceChange(res.root);
-      setWorkspaceStatus({ kind: "ok", text: `Workspace set to ${res.root}` });
-    } catch (err) {
-      setWorkspaceStatus({ kind: "error", text: (err as Error).message });
+      const res = await api.chat(chat.id);
+      const full = res.chat;
+      setActiveChatId(full.id);
+      setActiveChatTitle(full.title);
+      setActiveChatRecords(full.messages ?? []);
+      onSelectProjectId(full.projectId ?? null);
+      setSelectedModel(full.model || "auto");
+      setReasoningEffort((full.reasoningEffort as ReasoningEffort) || "auto");
+      setThreadKey((k) => k + 1);
+    } catch {
+      /* fallback */
     }
-  }, [workspaceInput, workspaceRoot, onWorkspaceChange]);
+  };
+
+  const handleNewChat = async (projectId: string | null) => {
+    onSelectProjectId(projectId);
+    try {
+      const res = await api.createChat({
+        title: "New chat",
+        projectId,
+        model: selectedModel || "auto",
+        reasoningEffort,
+      });
+      const created = res.chat;
+      setChats((prev) => [created, ...prev]);
+      setActiveChatId(created.id);
+      setActiveChatTitle(created.title);
+      setActiveChatRecords([]);
+      setThreadKey((k) => k + 1);
+    } catch {
+      setActiveChatId(null);
+      setActiveChatTitle("New chat");
+      setActiveChatRecords([]);
+      setThreadKey((k) => k + 1);
+    }
+  };
+
+  const handleEnsureChat = useCallback(
+    async (titleHint: string): Promise<string> => {
+      const res = await api.createChat({
+        title: titleHint.trim().slice(0, 48) || "New chat",
+        projectId: activeProjectId,
+        model: selectedModel || "auto",
+        reasoningEffort,
+      });
+      setChats((prev) => [res.chat, ...prev]);
+      setActiveChatId(res.chat.id);
+      setActiveChatTitle(res.chat.title);
+      return res.chat.id;
+    },
+    [activeProjectId, selectedModel, reasoningEffort],
+  );
+
+  const handleChatUpdated = useCallback((updated: ChatRecord) => {
+    setChats((prev) => {
+      const exists = prev.some((c) => c.id === updated.id);
+      const next = exists ? prev.map((c) => (c.id === updated.id ? updated : c)) : [updated, ...prev];
+      return next.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+    });
+    setActiveChatTitle((cur) => (updated.id === activeChatId ? updated.title : cur));
+  }, [activeChatId]);
+
+  const handleDeleteChat = async (chat: ChatRecord) => {
+    try {
+      await api.deleteChat(chat.id);
+      setChats((prev) => prev.filter((c) => c.id !== chat.id));
+      if (activeChatId === chat.id) {
+        setActiveChatId(null);
+        setActiveChatTitle("New chat");
+        setActiveChatRecords([]);
+        setThreadKey((k) => k + 1);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget || !renameText.trim()) return;
+    try {
+      const res = await api.updateChat(renameTarget.id, { title: renameText.trim() });
+      handleChatUpdated(res.chat);
+      setRenameTarget(null);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProjError(null);
+    setCreatingProj(true);
+    try {
+      const res = await api.createProject({ name: projName.trim(), root: projRoot.trim() });
+      const next = [res.project, ...projects];
+      onProjectsChange(next);
+      onSelectProjectId(res.project.id);
+      setProjDialogOpen(false);
+      setProjName("");
+      setProjRoot("");
+    } catch (err) {
+      setProjError((err as Error).message);
+    } finally {
+      setCreatingProj(false);
+    }
+  };
+
+  const handleDeleteProject = async (p: ProjectRecord) => {
+    try {
+      await api.deleteProject(p.id);
+      onProjectsChange(projects.filter((x) => x.id !== p.id));
+      if (activeProjectId === p.id) onSelectProjectId(null);
+      await loadChats();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const filteredChats = useMemo(() => {
+    const q = threadSearch.trim().toLowerCase();
+    if (!q) return chats;
+    return chats.filter((c) => c.title.toLowerCase().includes(q));
+  }, [chats, threadSearch]);
+
+  const globalChats = useMemo(
+    () => filteredChats.filter((c) => !c.projectId),
+    [filteredChats],
+  );
+
+  const renderGroup = (
+    key: string,
+    title: string,
+    project: ProjectRecord | null,
+    groupChats: ChatRecord[],
+  ) => {
+    const collapsed = Boolean(collapsedGroups[key]);
+    return (
+      <div key={key} className="space-y-0.5">
+        <div className="group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-sidebar-accent/60">
+          <button
+            type="button"
+            onClick={() => setCollapsedGroups((g) => ({ ...g, [key]: !g[key] }))}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          >
+            {collapsed ? (
+              <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            )}
+            {project ? (
+              <Folder className="size-3 shrink-0 text-muted-foreground" />
+            ) : (
+              <Globe className="size-3 shrink-0 text-muted-foreground" />
+            )}
+            <span className="truncate text-[11.5px] font-medium text-foreground">{title}</span>
+            <span className="ml-auto font-mono text-[10px] text-muted-foreground tabular-nums">
+              {groupChats.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleNewChat(project?.id ?? null)}
+            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            title={`New chat in ${title}`}
+          >
+            <Plus className="size-3" />
+          </button>
+          {project && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  aria-label="Project menu"
+                >
+                  <MoreHorizontal className="size-3" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => onSelectProjectId(project.id)}>
+                  <FolderOpen />
+                  <span>Set active</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleNewChat(project.id)}>
+                  <Plus />
+                  <span>New chat</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem destructive onClick={() => handleDeleteProject(project)}>
+                  <Trash2 />
+                  <span>Remove project</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+
+        {!collapsed && (
+          <div className="space-y-0.5 pl-4">
+            {groupChats.length === 0 ? (
+              <div className="px-2 py-1 text-[10.5px] text-muted-foreground/70">No chats</div>
+            ) : (
+              groupChats.map((c) => {
+                const active = activeChatId === c.id;
+                return (
+                  <div
+                    key={c.id}
+                    className={cn(
+                      "group flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors",
+                      active
+                        ? "bg-card border border-border text-foreground shadow-xs"
+                        : "border border-transparent text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenChat(c)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="truncate text-[11.5px] font-medium">{c.title}</div>
+                      <div className="truncate font-mono text-[9.5px] text-muted-foreground tabular-nums">
+                        {relativeTime(c.updatedAt)}
+                      </div>
+                    </button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className="rounded p-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-foreground"
+                          aria-label="Chat menu"
+                        >
+                          <MoreHorizontal className="size-3" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setRenameTarget(c);
+                            setRenameText(c.title);
+                          }}
+                        >
+                          <Pencil />
+                          <span>Rename</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem destructive onClick={() => handleDeleteChat(c)}>
+                          <Trash2 />
+                          <span>Delete</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <ChatThreadInner
-      key={threadKey}
-      providers={providers}
-      selectedModel={selectedModel}
-      onSelectModel={setSelectedModel}
-      reasoningEffort={reasoningEffort}
-      onSelectEffort={setReasoningEffort}
-      supportsReasoning={supportsReasoning}
-      workspaceInput={workspaceInput}
-      onWorkspaceInputChange={setWorkspaceInput}
-      onCommitWorkspace={commitWorkspace}
-      workspaceStatus={workspaceStatus}
-      approvalMode={approvalMode}
-      onToggleApprovalMode={() => setApprovalMode((m) => (m === "ask" ? "auto" : "ask"))}
-      onNewChat={() => setThreadKey((k) => k + 1)}
-      apiKey={apiKey}
-      agentTools={agentTools}
-      onRefreshOverview={onRefreshOverview}
-    />
+    <div className="flex h-full min-h-0 w-full overflow-hidden">
+      {/* Left Project-grouped thread sidebar */}
+      {sidebarOpen && (
+        <aside className="flex w-[250px] shrink-0 flex-col border-r border-border bg-sidebar">
+          <div className="flex items-center justify-between gap-1.5 border-b border-sidebar-border p-2.5">
+            <Button
+              size="xs"
+              className="flex-1"
+              onClick={() => handleNewChat(activeProjectId)}
+            >
+              <Plus />
+              <span>New Chat</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                setProjError(null);
+                setProjRoot(workspaceRoot || "");
+                setProjDialogOpen(true);
+              }}
+              title="New Project"
+            >
+              <FolderPlus className="size-3.5" />
+            </Button>
+          </div>
+
+          <div className="p-2 pb-1">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={threadSearch}
+                onChange={(e) => setThreadSearch(e.target.value)}
+                placeholder="Search threads…"
+                className="h-7 pl-7 text-[11.5px]"
+              />
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-2 space-y-2">
+            {renderGroup("global", "Global", null, globalChats)}
+            {projects.map((p) =>
+              renderGroup(
+                p.id,
+                p.name,
+                p,
+                filteredChats.filter((c) => c.projectId === p.id),
+              ),
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Main Chat panel */}
+      <ChatThreadInner
+        key={`${activeChatId ?? "draft"}-${threadKey}`}
+        chatId={activeChatId}
+        initialRecords={activeChatRecords}
+        initialTitle={activeChatTitle}
+        providers={providers}
+        selectedModel={selectedModel}
+        onSelectModel={setSelectedModel}
+        reasoningEffort={reasoningEffort}
+        onSelectEffort={setReasoningEffort}
+        supportsReasoning={supportsReasoning}
+        activeProject={activeProject}
+        activeProjectId={activeProjectId}
+        workspaceRoot={workspaceRoot}
+        approvalMode={approvalMode}
+        onToggleApprovalMode={() => setApprovalMode((m) => (m === "ask" ? "auto" : "ask"))}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        sidebarOpen={sidebarOpen}
+        apiKey={apiKey}
+        agentTools={agentTools}
+        toolMetaList={toolMetaList}
+        contextPreview={contextPreview}
+        onRefreshOverview={onRefreshOverview}
+        onEnsureChat={handleEnsureChat}
+        onChatUpdated={handleChatUpdated}
+      />
+
+      {/* New Project dialog */}
+      <Dialog open={projDialogOpen} onOpenChange={setProjDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>New Project</DialogTitle>
+            <DialogDescription>
+              Scope chats, file tools, tasks, memories, and skills to a folder on this PC.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateProject} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="proj-name">Name</Label>
+              <Input
+                id="proj-name"
+                required
+                value={projName}
+                onChange={(e) => setProjName(e.target.value)}
+                placeholder="my-app"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="proj-root">Folder Path</Label>
+              <Input
+                id="proj-root"
+                required
+                value={projRoot}
+                onChange={(e) => setProjRoot(e.target.value)}
+                placeholder="D:\projects\my-app"
+                className="font-mono"
+              />
+            </div>
+            {projError && (
+              <div className="rounded-md border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-400">
+                {projError}
+              </div>
+            )}
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={() => setProjDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={creatingProj || !projName.trim() || !projRoot.trim()}>
+                {creatingProj ? "Adding…" : "Create Project"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Chat dialog */}
+      <Dialog open={Boolean(renameTarget)} onOpenChange={(v) => (!v ? setRenameTarget(null) : undefined)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Rename Chat</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleRenameSubmit} className="space-y-3">
+            <Input
+              autoFocus
+              value={renameText}
+              onChange={(e) => setRenameText(e.target.value)}
+              placeholder="Thread title"
+            />
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={() => setRenameTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={!renameText.trim()}>
+                Save
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }

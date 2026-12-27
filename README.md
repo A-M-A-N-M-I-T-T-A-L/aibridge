@@ -16,11 +16,15 @@ Source: <https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge>
 
 <p>
   <img src="docs/images/dashboard-overview-dark.png" alt="aibridge dashboard — dark mode overview" width="49%" />
-  <img src="docs/images/dashboard-chat.png" alt="aibridge AI Chat powered by assistant-ui with Auto Router and reasoning effort" width="49%" />
+  <img src="docs/images/dashboard-chat.png" alt="aibridge AI Chat powered by assistant-ui with projects, attachments, voice, Auto Router and reasoning effort" width="49%" />
 </p>
 <p>
-  <img src="docs/images/dashboard-files.png" alt="aibridge workspace file browser and editor" width="49%" />
-  <img src="docs/images/dashboard-tasks.png" alt="aibridge long-running background task runner" width="49%" />
+  <img src="docs/images/dashboard-memory.png" alt="aibridge global and project memory" width="49%" />
+  <img src="docs/images/dashboard-skills.png" alt="aibridge SKILL.md discovery and editor" width="49%" />
+</p>
+<p>
+  <img src="docs/images/dashboard-mcp.png" alt="aibridge MCP stdio and HTTP server manager" width="49%" />
+  <img src="docs/images/dashboard-keys.png" alt="aibridge API keys with expiry, indefinite option, and delete" width="49%" />
 </p>
 <p>
   <img src="docs/images/tui-dashboard.png" alt="aibridge interactive Ink TUI" width="49%" />
@@ -270,7 +274,7 @@ official one; this project exists for personal interoperability.
 ## Development
 
 ```bash
-npm test            # 367 offline tests / 37 files (msw replays captured wire formats)
+npm test            # 381 offline tests / 38 files (msw replays captured wire formats)
 npx tsc --noEmit    # typecheck
 npm run build       # tsup → dist/ + Vite dashboard → dist/ui/
 ```

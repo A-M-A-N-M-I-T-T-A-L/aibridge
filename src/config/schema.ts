@@ -6,11 +6,22 @@ const limitSchema = z.object({
   concurrency: z.number().int().positive().default(2),
 });
 
+export const apiKeyRecordSchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  label: z.string().default("API Key"),
+  createdAt: z.number(),
+  expiresAt: z.number().nullable().default(null),
+});
+
+export type ApiKeyRecord = z.infer<typeof apiKeyRecordSchema>;
+
 export const configSchema = z.object({
   server: z.object({
     host: z.string().default("127.0.0.1"),
     port: z.number().int().positive().max(65535).default(8787),
     apiKeys: z.array(z.string()).default([]),
+    apiKeyRecords: z.array(apiKeyRecordSchema).default([]),
   }).default({}),
   session: z.object({
     ttlMinutes: z.number().int().positive().default(120),

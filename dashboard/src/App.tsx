@@ -1,14 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, getWsUrl } from "./lib/api";
-import type { ActivityEvent, OverviewResponse, PageId, ThemeMode } from "./lib/types";
-import { Shell } from "./components/Shell";
-import { CommandPalette } from "./components/CommandPalette";
-import { OverviewPage } from "./pages/OverviewPage";
-import { ChatPage } from "./pages/ChatPage";
-import { FilesPage } from "./pages/FilesPage";
-import { TasksPage } from "./pages/TasksPage";
-import { SessionsPage } from "./pages/SessionsPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import { api, getWsUrl } from "@/lib/api";
+import type {
+  ActivityEvent,
+  OverviewResponse,
+  PageId,
+  ProjectRecord,
+  ThemeMode,
+} from "@/lib/types";
+import { Shell } from "@/components/Shell";
+import { CommandPalette } from "@/components/CommandPalette";
+import { OverviewPage } from "@/pages/OverviewPage";
+import { ChatPage } from "@/pages/ChatPage";
+import { FilesPage } from "@/pages/FilesPage";
+import { TasksPage } from "@/pages/TasksPage";
+import { MemoryPage } from "@/pages/MemoryPage";
+import { SkillsPage } from "@/pages/SkillsPage";
+import { McpPage } from "@/pages/McpPage";
+import { SessionsPage } from "@/pages/SessionsPage";
+import { SettingsPage } from "@/pages/SettingsPage";
 
 const THEME_KEY = "aibridge-theme";
 
@@ -30,6 +39,9 @@ function readInitialPage(): PageId {
       hash === "chat" ||
       hash === "files" ||
       hash === "tasks" ||
+      hash === "memory" ||
+      hash === "skills" ||
+      hash === "mcp" ||
       hash === "sessions" ||
       hash === "settings"
     ) {
@@ -44,6 +56,8 @@ function readInitialPage(): PageId {
 export function App() {
   const [page, setPage] = useState<PageId>(readInitialPage);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [liveEvents, setLiveEvents] = useState<ActivityEvent[]>([]);
   const [lastEvent, setLastEvent] = useState<ActivityEvent | null>(null);
@@ -102,6 +116,16 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  const refreshProjects = useCallback(async () => {
+    try {
+      const res = await api.projects();
+      setProjects(res.projects ?? []);
+      if (res.activeWorkspaceRoot) setWorkspaceRoot(res.activeWorkspaceRoot);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const refreshOverview = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -118,11 +142,11 @@ export function App() {
 
   useEffect(() => {
     refreshOverview();
+    refreshProjects();
     const timer = setInterval(refreshOverview, 15_000);
     return () => clearInterval(timer);
-  }, [refreshOverview]);
+  }, [refreshOverview, refreshProjects]);
 
-  // Live WebSocket stream with automatic reconnect
   useEffect(() => {
     let disposed = false;
     let attempt = 0;
@@ -183,7 +207,6 @@ export function App() {
     };
   }, [refreshOverview]);
 
-  // Cmd/Ctrl+K command palette shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -216,7 +239,10 @@ export function App() {
         themeMode={themeMode}
         onToggleTheme={handleToggleTheme}
         onOpenPalette={() => setPaletteOpen(true)}
-        onRefresh={refreshOverview}
+        onRefresh={() => {
+          refreshOverview();
+          refreshProjects();
+        }}
         refreshing={refreshing}
       >
         {page === "overview" && (
@@ -232,6 +258,10 @@ export function App() {
         {page === "chat" && (
           <ChatPage
             providers={providers}
+            projects={projects}
+            onProjectsChange={setProjects}
+            activeProjectId={activeProjectId}
+            onSelectProjectId={setActiveProjectId}
             initialModel={chatModel}
             workspaceRoot={workspaceRoot}
             onWorkspaceChange={setWorkspaceRoot}
@@ -239,11 +269,38 @@ export function App() {
           />
         )}
         {page === "files" && (
-          <FilesPage initialRoot={workspaceRoot} onRootChange={setWorkspaceRoot} />
+          <FilesPage
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onSelectProjectId={setActiveProjectId}
+            initialRoot={workspaceRoot}
+            onRootChange={setWorkspaceRoot}
+          />
         )}
         {page === "tasks" && (
-          <TasksPage lastEvent={lastEvent} onTasksChange={setActiveTasks} />
+          <TasksPage
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onSelectProjectId={setActiveProjectId}
+            lastEvent={lastEvent}
+            onTasksChange={setActiveTasks}
+          />
         )}
+        {page === "memory" && (
+          <MemoryPage
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onSelectProjectId={setActiveProjectId}
+          />
+        )}
+        {page === "skills" && (
+          <SkillsPage
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onSelectProjectId={setActiveProjectId}
+          />
+        )}
+        {page === "mcp" && <McpPage projects={projects} />}
         {page === "sessions" && <SessionsPage liveEvents={liveEvents} />}
         {page === "settings" && (
           <SettingsPage

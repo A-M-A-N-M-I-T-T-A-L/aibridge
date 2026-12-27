@@ -1,4 +1,13 @@
-export type PageId = "overview" | "chat" | "files" | "tasks" | "sessions" | "settings";
+export type PageId =
+  | "overview"
+  | "chat"
+  | "files"
+  | "tasks"
+  | "memory"
+  | "skills"
+  | "mcp"
+  | "sessions"
+  | "settings";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -90,11 +99,6 @@ export interface SessionSummary {
   action?: string;
 }
 
-export interface SessionDetail extends SessionSummary {
-  turnsList?: Array<{ role: string; content: string; at?: number }>;
-  turns: number;
-}
-
 export interface FullSessionRecord {
   id: string;
   provider: string;
@@ -142,6 +146,8 @@ export interface SearchMatch {
   text: string;
 }
 
+export type ToolCategory = "fs" | "task" | "memory" | "skill" | "mcp";
+
 export interface OpenAIToolDef {
   type: "function";
   function: {
@@ -151,24 +157,171 @@ export interface OpenAIToolDef {
   };
 }
 
+export interface ToolMeta {
+  name: string;
+  category: ToolCategory;
+  label: string;
+  description: string;
+  requiresApproval: boolean;
+  serverId?: string;
+  serverName?: string;
+  originalName?: string;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  key: string;
+  label: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+export type KeyExpiryOption = "1h" | "24h" | "7d" | "30d" | "90d" | "1y" | "indefinite";
+
+export interface ApiKeySummary {
+  id: string;
+  label: string;
+  preview: string;
+  createdAt: number | null;
+  expiresAt: number | null;
+  expired: boolean;
+  legacy: boolean;
+}
+
 export interface BridgeConfig {
   server: {
     host: string;
     port: number;
     apiKeys: string[];
+    apiKeyRecords?: ApiKeyRecord[];
   };
   [key: string]: unknown;
 }
 
 export type ProviderStatusKind = "ready" | "beta" | "expired" | "anon" | "signin";
 
-export interface ToolExecutionRecord {
+export interface ProjectRecord {
   id: string;
   name: string;
-  args: Record<string, unknown>;
-  status: "pending-approval" | "running" | "done" | "denied" | "error";
-  result?: Record<string, unknown>;
-  error?: string;
-  taskId?: string;
+  root: string;
   createdAt: number;
+  lastUsedAt: number;
+}
+
+export interface ChatImageAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  dataUrl: string;
+}
+
+export interface ChatFileAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  content: string;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  images?: ChatImageAttachment[];
+  attachments?: ChatFileAttachment[];
+  reasoning?: string;
+  routedTo?: string;
+  toolCalls?: Array<{
+    id: string;
+    name: string;
+    args: Record<string, unknown>;
+    result?: unknown;
+    isError?: boolean;
+  }>;
+  createdAt: number;
+}
+
+export interface ChatRecord {
+  id: string;
+  projectId: string | null;
+  title: string;
+  model: string;
+  reasoningEffort: string;
+  messages: ChatMessageRecord[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MemoryScope = "global" | "project";
+
+export interface MemoryRecord {
+  id: string;
+  scope: MemoryScope;
+  projectId: string | null;
+  title: string;
+  content: string;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SkillScope = "global" | "project" | "system";
+
+export interface SkillRecord {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  scope: SkillScope;
+  projectId: string | null;
+  path: string;
+  enabled: boolean;
+  editable: boolean;
+  body?: string;
+}
+
+export type McpTransport = "stdio" | "http";
+export type McpScope = "global" | "project";
+export type McpStatus = "connected" | "disconnected" | "error" | "disabled";
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface McpServerState {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  scope: McpScope;
+  projectId: string | null;
+  enabled: boolean;
+  status: McpStatus;
+  error?: string;
+  tools: McpToolInfo[];
+  lastConnectedAt?: number;
+  stderrTail?: string;
+}
+
+export interface ExposedMcpTool {
+  exposedName: string;
+  serverId: string;
+  serverName: string;
+  toolName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ContextPreviewResponse {
+  project: ProjectRecord | null;
+  memories: MemoryRecord[];
+  enabledSkills: SkillRecord[];
+  mcpTools: ExposedMcpTool[];
 }
