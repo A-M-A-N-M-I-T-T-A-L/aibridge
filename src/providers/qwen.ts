@@ -724,7 +724,7 @@ export const qwenProvider: ProviderDefinition = {
             version: spaVersion,
             "x-request-id": reqId,
             "x-accel-buffering": "no",
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
             origin: QWEN_ORIGIN,
             referer: `${QWEN_ORIGIN}/c/${chatId}`,
           },

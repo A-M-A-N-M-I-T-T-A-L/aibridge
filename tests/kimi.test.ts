@@ -6,6 +6,7 @@ import {
   detectTokenType,
   normalizeRefreshToken,
   generateCookie,
+  fakeLegacyHeaders,
   messagesPrepare,
   wrapUrlsToTags,
   connectPrepare,
@@ -72,7 +73,7 @@ beforeAll(() => {
       expect(body.messages).toHaveLength(1);
       expect(body.messages?.[0].role).toBe("user");
       expect(body.messages?.[0].content).toContain("user:hi\n");
-      expect(body.messages?.[0].content).toContain("system:关注用户最新的消息\n");
+      expect(body.messages?.[0].content).toContain("system:Focus on the user's latest message\n");
       const sse =
         `data: {"event":"req","id":"cmpl-abc123x"}\n\n` +
         `data: {"event":"cmpl","text":"你好"}\n\n` +
@@ -99,6 +100,9 @@ beforeAll(() => {
       if (request.headers.get("connect-protocol-version") !== "1") return new HttpResponse("proto", { status: 400 });
       if (request.headers.get("x-traffic-id") !== "u1") return new HttpResponse("traffic", { status: 400 });
       if (request.headers.get("x-msh-device-id") !== "d1") return new HttpResponse("device", { status: 400 });
+      expect(request.headers.get("accept-language")).toBe("en-US,en;q=0.9");
+      expect(request.headers.get("x-language")).toBe("en-US");
+      expect(request.headers.get("r-timezone")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
       const bytes = new Uint8Array(await request.arrayBuffer());
       const len = bytes[1] << 24 | bytes[2] << 16 | bytes[3] << 8 | bytes[4];
       const reqFrame = JSON.parse(new TextDecoder().decode(bytes.slice(5, 5 + len))) as {
@@ -176,6 +180,12 @@ describe("kimi token handling", () => {
     expect(c).toMatch(/_ga_YXD8W70SZP=GS1\.1\.\d+\.1\.1\.\d+\.0\.0\.0/);
     expect(c.split("; ")).toHaveLength(4);
   });
+
+  it("uses en-US accept-language and local/UTC timezone instead of hardcoded zh-CN/Asia/Shanghai", () => {
+    const h = fakeLegacyHeaders();
+    expect(h["accept-language"]).toBe("en-US,en;q=0.9");
+    expect(h["r-timezone"]).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  });
 });
 
 describe("kimi message preparation (verified shapes)", () => {
@@ -192,7 +202,7 @@ describe("kimi message preparation (verified shapes)", () => {
     ];
     const out = messagesPrepare(messages);
     expect(out[0].role).toBe("user");
-    expect(out[0].content).toBe("user:hi\nassistant:hey\nsystem:关注用户最新的消息\nuser:more\n");
+    expect(out[0].content).toBe("user:hi\nassistant:hey\nsystem:Focus on the user's latest message\nuser:more\n");
   });
 
   it("wraps user URLs like the web client", () => {
@@ -204,7 +214,7 @@ describe("kimi message preparation (verified shapes)", () => {
   it("connect prepare keeps multi-round context in one message", () => {
     expect(connectPrepare([{ role: "user", content: "q" }])).toBe("q");
     expect(connectPrepare([{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }])).toBe(
-      "user:a\n\nassistant:b\n\nsystem:关注用户最新的消息\n\nuser:c",
+      "user:a\n\nassistant:b\n\nsystem:Focus on the user's latest message\n\nuser:c",
     );
   });
 });
@@ -220,7 +230,7 @@ describe("kimi legacy REST path (msw)", () => {
     ], {}));
     expect(chunks.map((c) => c.content ?? "").join("")).toBe("你好【检索 1】 [Example](https://example.com/a)\n\n！");
     // fabricated char-based usage (prompt = merged transcript, completion = emitted text)
-    const merged = "user:hi\nassistant:hey\nsystem:关注用户最新的消息\nuser:more\n";
+    const merged = "user:hi\nassistant:hey\nsystem:Focus on the user's latest message\nuser:more\n";
     const emitted = "你好【检索 1】 [Example](https://example.com/a)\n\n！";
     expect(chunks.at(-1)?.usage).toEqual({
       prompt_tokens: merged.length,

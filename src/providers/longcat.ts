@@ -31,7 +31,7 @@ export const LONGCAT_HEADERS: Record<string, string> = {
   "user-agent":
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   "x-requested-with": "XMLHttpRequest",
-  "x-client-language": "zh",
+  "x-client-language": "en",
   accept: "text/event-stream,application/json",
   origin: LONGCAT_ORIGIN,
   referer: `${LONGCAT_ORIGIN}/t`,

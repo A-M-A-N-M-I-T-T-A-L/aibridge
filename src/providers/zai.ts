@@ -143,7 +143,7 @@ export interface ZaiQueryInput {
  */
 export function zaiQuery(input: ZaiQueryInput): string {
   const now = input.now ?? new Date();
-  const tz = input.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+  const tz = input.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const pad = (n: number) => String(n).padStart(2, "0");
   const localDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const localTime = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
@@ -755,7 +755,7 @@ export const zaiProvider: ProviderDefinition = {
     const feV = String(auth.meta?.feVersion ?? feVersion);
     const deviceId = String(auth.meta?.deviceId ?? "") || newZaiDeviceId();
     const userAgent = String(auth.headers?.["user-agent"] ?? ZAI_UA);
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const enableThinking = opts.thinking !== false;
     const allowBrowserFallback = hasCustomBrowserTransport || auth.meta?.browserFallback === true;
 

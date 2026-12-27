@@ -133,17 +133,21 @@ export function mshSessionId(): string {
   return `${Math.random() * 99_999_999_999_999_999 + 1_700_000_000_000_000_000}`;
 }
 
+function kimiTimezone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
 /** FAKE_HEADERS, lower-cased for clean merging in http(). */
 export function fakeLegacyHeaders(): Record<string, string> {
   return {
     accept: "*/*",
     "accept-encoding": "gzip, deflate, br, zstd",
-    "accept-language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "accept-language": "en-US,en;q=0.9",
     "cache-control": "no-cache",
     pragma: "no-cache",
     origin: KIMI_LEGACY_ORIGIN,
     cookie: generateCookie(),
-    "r-timezone": "Asia/Shanghai",
+    "r-timezone": kimiTimezone(),
     "sec-ch-ua": `"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"`,
     "sec-ch-ua-mobile": "?0",
     "sec-ch-ua-platform": `"Windows"`,
@@ -173,7 +177,7 @@ export function wrapUrlsToTags(content: string): string {
 /**
  * Legacy path takes exactly ONE user message: this folds the transcript in.
  * Round 1: transparent concat. Round 2+: `${role}:${text}\n` lines with an
- * attention system message ("关注用户最新的消息") injected before the last
+ * attention system message ("Focus on the user's latest message") injected before the last
  * entry (verified messagesPrepare behaviour).
  */
 export function messagesPrepare(messages: ChatMessage[]): { role: "user"; content: string }[] {
@@ -183,7 +187,7 @@ export function messagesPrepare(messages: ChatMessage[]): { role: "user"; conten
     return [{ role: "user", content }];
   }
   const withNotice = [...messages];
-  withNotice.splice(withNotice.length - 1, 0, { role: "system", content: "关注用户最新的消息" });
+  withNotice.splice(withNotice.length - 1, 0, { role: "system", content: "Focus on the user's latest message" });
   let content = "";
   for (const m of withNotice) {
     content += `${m.role}:${m.role === "user" ? wrapUrlsToTags(m.content) : m.content}\n`;
@@ -199,7 +203,7 @@ export function connectPrepare(messages: ChatMessage[]): string {
   if (messages.length === 0) return "";
   if (messages.length === 1) return messages[0].content;
   const withNotice = [...messages];
-  withNotice.splice(withNotice.length - 1, 0, { role: "system", content: "关注用户最新的消息" });
+  withNotice.splice(withNotice.length - 1, 0, { role: "system", content: "Focus on the user's latest message" });
   return withNotice.map((m) => `${m.role}:${m.content}`).join("\n\n");
 }
 
@@ -790,11 +794,11 @@ async function* chatConnect(jwt: string, messages: ChatMessage[], opts: ChatOpts
     headers: {
       "content-type": "application/connect+json",
       "connect-protocol-version": "1",
-      "accept-language": "zh-CN,zh;q=0.9",
+      "accept-language": "en-US,en;q=0.9",
       origin: KIMI_CONNECT_ORIGIN,
       referer: `${KIMI_CONNECT_ORIGIN}/`,
-      "r-timezone": "Asia/Shanghai",
-      "x-language": "zh-CN",
+      "r-timezone": kimiTimezone(),
+      "x-language": "en-US",
       "x-msh-platform": "web",
       "user-agent": KIMI_UA_CONNECT,
       authorization: `Bearer ${jwt}`,

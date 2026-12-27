@@ -168,7 +168,7 @@ describe("mimo wire helpers (live-verified shapes)", () => {
     const h = mimoHeaders(AUTH());
     expect(h.origin).toBe(MIMO_ORIGIN);
     expect(h.referer).toBe(`${MIMO_STUDIO}/`);
-    expect(h["x-timezone"]).toBe("Asia/Shanghai");
+    expect(h["x-timezone"]).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     expect(h["user-agent"]).toBe(MIMO_UA);
   });
 });

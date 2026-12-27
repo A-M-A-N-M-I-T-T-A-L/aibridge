@@ -167,7 +167,7 @@ export function mimoHeaders(auth: AuthData, extra: Record<string, string> = {}):
     "content-type": "application/json",
     origin: MIMO_ORIGIN,
     referer: `${MIMO_STUDIO}/`,
-    "x-timezone": "Asia/Shanghai",
+    "x-timezone": Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     "user-agent": ua,
     ...extra,
   };

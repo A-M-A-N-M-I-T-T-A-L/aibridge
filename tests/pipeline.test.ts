@@ -167,4 +167,83 @@ describe("adapter bridge + pipeline", () => {
       }())) { /* drain */ }
     }).rejects.toThrow(/slow/);
   });
+
+  it("sends full conversation history on Turn 2 for stateless adapters without duplicating committed turns", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { SessionServiceImpl } = await import("../src/sessions/manager.js");
+    const { ToolEmulatorImpl } = await import("../src/tools/emulator.js");
+    const { getSessionState } = await import("../src/sessions/store.js");
+    const prevHome = process.env.AIBRIDGE_HOME;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aibridge-pipeline-"));
+    process.env.AIBRIDGE_HOME = tmp;
+    try {
+      const seenMessages: Array<Array<{ role: string; content: string }>> = [];
+      const seenTexts: string[] = [];
+      const adapter = {
+        id: "fake", displayName: "Fake",
+        capabilities: { ...capabilitiesFor("meta"), messageTree: false },
+        auth: { loginSpec: { startUrl: "x", successWhen: [] }, validate: async () => ({ state: "ACTIVE" as const, valid: true }) },
+        listModels: async () => [],
+        createConversation: async () => ({ id: "c1", providerId: "fake", accountId: "fake:default" }),
+        sendMessage: async function* (_cred: unknown, _conv: unknown, msg: { text: string; messages?: Array<{ role: string; content: string }> }) {
+          seenTexts.push(msg.text);
+          seenMessages.push(msg.messages ?? []);
+          yield { type: "text-delta" as const, text: seenMessages.length === 1 ? "I remember blue." : "Blue!" };
+          yield { type: "done" as const, reason: "stop" as const };
+        },
+      };
+      const target: RouteTarget = {
+        providerId: "fake", accountId: "fake:default", model: "fake/m", adapter,
+        credential: authToCredential({ provider: "fake", origin: "x", cookies: {}, capturedAt: new Date().toISOString() }),
+        capabilities: adapter.capabilities,
+      };
+      const sessions = new SessionServiceImpl();
+      const tools = new ToolEmulatorImpl();
+      const router = { select: async () => target, onSuccess: () => {}, onFailure: () => {} };
+
+      const turn1 = handleChat(
+        normalizeRequest({ model: "fake/m", messages: [{ role: "user", content: "My favorite color is blue." }], stream: true }),
+        { router, sessions, tools },
+      );
+      for await (const _ of turn1) { /* drain */ }
+
+      const turn2 = handleChat(
+        normalizeRequest({
+          model: "fake/m",
+          messages: [
+            { role: "user", content: "My favorite color is blue." },
+            { role: "assistant", content: "I remember blue." },
+            { role: "user", content: "What is my favorite color?" },
+          ],
+          stream: true,
+        }),
+        { router, sessions, tools },
+      );
+      for await (const _ of turn2) { /* drain */ }
+
+      expect(seenMessages[1]?.map(({ role, content }) => ({ role, content }))).toEqual([
+        { role: "user", content: "My favorite color is blue." },
+        { role: "assistant", content: "I remember blue." },
+        { role: "user", content: "What is my favorite color?" },
+      ]);
+      expect(seenTexts[1]).toContain("My favorite color is blue.");
+      expect(seenTexts[1]).toContain("I remember blue.");
+      expect(seenTexts[1]).toContain("What is my favorite color?");
+      const state = await getSessionState();
+      const allSessions = Object.values(state.sessions);
+      expect(allSessions).toHaveLength(1);
+      expect(allSessions[0]!.turns.map((t) => t.content)).toEqual([
+        "My favorite color is blue.",
+        "I remember blue.",
+        "What is my favorite color?",
+        "Blue!",
+      ]);
+    } finally {
+      if (prevHome === undefined) delete process.env.AIBRIDGE_HOME;
+      else process.env.AIBRIDGE_HOME = prevHome;
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  });
 });

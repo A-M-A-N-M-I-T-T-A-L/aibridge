@@ -29,7 +29,7 @@ export function LoginScreen({ pid, name, loginUrl, anonymous, running, lines, re
       <Text dimColor>
         {anonymous
           ? " anonymous provider — press ⏎ to capture a session with no browser required."
-          : " checks a running CDP browser first, then falls back to an installed Chrome/Brave/Edge window."}
+          : " reuses a tab in your running CDP browser when detected (otherwise opens a Chrome/Brave/Edge window)."}
       </Text>
       {anonymous ? null : (
         <Text dimColor>

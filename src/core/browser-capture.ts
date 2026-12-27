@@ -30,13 +30,56 @@ interface CdpTarget {
 interface Rpc {
   send<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
   close(): void;
+  isClosed(): boolean;
+  isClosedByRemote(): boolean;
+  onClose(cb: () => void): () => void;
+}
+
+function abortError(providerId: string): Error {
+  const err = new Error(`${providerId}: login cancelled`);
+  err.name = "AbortError";
+  return err;
+}
+
+function tabClosedError(providerId: string): Error {
+  return new Error(`${providerId}: browser tab was closed before login completed`);
+}
+
+function waitAbortable(ms: number, signal?: AbortSignal, rpc?: Rpc): Promise<void> {
+  if (ms <= 0 || signal?.aborted || rpc?.isClosed()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let offClose: (() => void) | undefined;
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      offClose?.();
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    if (rpc) offClose = rpc.onClose(done);
+  });
 }
 
 async function openRpc(wsUrl: string): Promise<Rpc> {
   const { default: WebSocketClient } = (await import("ws")) as { default: typeof WebSocket };
   const ws = new WebSocketClient(wsUrl, { perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });
   let nextId = 0;
+  let closed = false;
+  let closedByClient = false;
+  const closeListeners = new Set<() => void>();
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+  const markClosed = (reason: string) => {
+    if (closed) return;
+    closed = true;
+    const err = new Error(reason);
+    for (const p of pending.values()) p.reject(err);
+    pending.clear();
+    for (const cb of closeListeners) cb();
+    closeListeners.clear();
+  };
+
   ws.on("message", (raw: Buffer | string) => {
     const msg = JSON.parse(String(raw)) as { id?: number; result?: unknown; error?: { message?: string } };
     if (typeof msg.id !== "number") return;
@@ -46,24 +89,71 @@ async function openRpc(wsUrl: string): Promise<Rpc> {
     if (msg.error) p.reject(new Error(msg.error.message ?? "CDP error"));
     else p.resolve(msg.result);
   });
+
   await new Promise<void>((resolve, reject) => {
-    ws.once("open", () => resolve());
-    ws.once("error", (e) => reject(e));
+    const onOpen = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (e: Error) => {
+      cleanup();
+      reject(e);
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new Error("CDP tab was closed"));
+    };
+    const cleanup = () => {
+      ws.off("open", onOpen);
+      ws.off("error", onError);
+      ws.off("close", onClose);
+    };
+    ws.once("open", onOpen);
+    ws.once("error", onError);
+    ws.once("close", onClose);
   });
+
+  ws.on("close", () => markClosed(closedByClient ? "CDP connection closed" : "CDP tab was closed"));
+  ws.on("error", (err: Error) => markClosed(`CDP websocket error: ${err.message}`));
+
   return {
     send<T>(method: string, params: Record<string, unknown> = {}) {
+      if (closed) return Promise.reject(new Error(closedByClient ? "CDP connection closed" : "CDP tab was closed"));
       const id = ++nextId;
       return new Promise<T>((resolve, reject) => {
         pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-        ws.send(JSON.stringify({ id, method, params }));
+        try {
+          ws.send(JSON.stringify({ id, method, params }));
+        } catch (err) {
+          pending.delete(id);
+          reject(err as Error);
+        }
       });
     },
     close() {
+      closedByClient = true;
+      markClosed("CDP connection closed");
       try {
         ws.terminate();
       } catch {
         /* already gone */
       }
+    },
+    isClosed() {
+      return closed;
+    },
+    isClosedByRemote() {
+      return closed && !closedByClient;
+    },
+    onClose(cb: () => void) {
+      if (closed) {
+        cb();
+        return () => {};
+      }
+      closeListeners.add(cb);
+      return () => {
+        closeListeners.delete(cb);
+      };
     },
   };
 }
@@ -96,6 +186,7 @@ export class CdpBrowserPage implements BrowserPage {
   constructor(
     private readonly rpc: Rpc,
     private readonly port: number,
+    private readonly signal?: AbortSignal,
   ) {}
 
   private async ensureEnabled(): Promise<void> {
@@ -110,31 +201,36 @@ export class CdpBrowserPage implements BrowserPage {
     return this.currentUrl;
   }
 
+  async syncUrl(): Promise<void> {
+    try {
+      const href = await this.evaluate(() => location.href);
+      if (typeof href === "string" && href) this.currentUrl = href;
+    } catch {
+      /* keep last known url */
+    }
+  }
+
   async goto(url: string): Promise<unknown> {
     await this.ensureEnabled();
     await this.rpc.send("Page.navigate", { url });
     this.currentUrl = url;
     await this.waitForLoad();
-    try {
-      const href = await this.evaluate(() => location.href);
-      if (typeof href === "string" && href) this.currentUrl = href;
-    } catch {
-      /* keep requested url */
-    }
+    await this.syncUrl();
     await this.waitForTimeout(800);
     return undefined;
   }
 
   private async waitForLoad(): Promise<void> {
     const deadline = Date.now() + 25_000;
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !this.signal?.aborted && !this.rpc.isClosed()) {
       try {
         const state = await this.evaluate(() => document.readyState);
         if (state === "complete") return;
       } catch {
+        if (this.signal?.aborted || this.rpc.isClosed()) return;
         /* execution context may not exist yet */
       }
-      await new Promise((r) => setTimeout(r, 200));
+      await this.waitForTimeout(200);
     }
   }
 
@@ -161,7 +257,7 @@ export class CdpBrowserPage implements BrowserPage {
   }
 
   async waitForTimeout(ms: number): Promise<void> {
-    await new Promise((r) => setTimeout(r, ms));
+    await waitAbortable(ms, this.signal, this.rpc);
   }
 
   context() {
@@ -177,11 +273,28 @@ export class CdpBrowserPage implements BrowserPage {
   }
 }
 
+export interface BrowserCaptureOptions {
+  /** Keep the tab open and wait for the user to finish signing in instead of failing fast. */
+  waitForSignIn?: boolean;
+  /** Progress callback for sign-in prompt and periodic heartbeat messages. */
+  onStep?: (msg: string) => void;
+  /** Abort signal to cancel polling promptly and close the opened tab. */
+  signal?: AbortSignal;
+  /** Max time to wait for sign-in (defaults to 10 min when `waitForSignIn` is true, 10 s otherwise). */
+  loginTimeoutMs?: number;
+  /** Fast initial check window when `waitForSignIn` is true before prompting the user (default 3 s). */
+  initialCheckMs?: number;
+  /** Polling interval override in ms. */
+  loginPollMs?: number;
+}
+
 export interface BrowserCaptureResult {
   auth: AuthData;
   cookieCount: number;
   userAgent: string;
 }
+
+const HEARTBEAT_MS = 30_000;
 
 /**
  * Open a temporary tab in the running browser, let the provider capture its
@@ -191,10 +304,13 @@ export interface BrowserCaptureResult {
 export async function captureFromRunningBrowser(
   provider: ProviderDefinition,
   port?: number,
-  opts: { loginTimeoutMs?: number; loginPollMs?: number } = {},
+  opts: BrowserCaptureOptions = {},
 ): Promise<BrowserCaptureResult> {
+  if (opts.signal?.aborted) throw abortError(provider.id);
+
   const resolvedPort = port ?? (await findCdpPort());
   if (resolvedPort === undefined) throw new CdpUnavailableError(DEFAULT_CDP_PORTS);
+  if (opts.signal?.aborted) throw abortError(provider.id);
 
   let target: CdpTarget;
   try {
@@ -204,35 +320,93 @@ export async function captureFromRunningBrowser(
   }
   if (!target.webSocketDebuggerUrl) throw new Error("CDP tab has no websocket url");
   let rpc: Rpc | undefined;
+  const onAbort = () => {
+    rpc?.close();
+  };
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+
   try {
+    if (opts.signal?.aborted) throw abortError(provider.id);
     rpc = await openRpc(target.webSocketDebuggerUrl);
-    const page = new CdpBrowserPage(rpc, resolvedPort);
+    if (opts.signal?.aborted) throw abortError(provider.id);
+
+    const page = new CdpBrowserPage(rpc, resolvedPort, opts.signal);
     await page.goto(provider.loginUrl);
 
     // Wait briefly for the SPA to hydrate its session, then require the
     // provider's own login check to pass before saving anything — otherwise a
-    // signed-out tab would persist an empty/bogus session.
+    // signed-out tab would persist an empty/bogus session. When `waitForSignIn`
+    // is true, keep this exact tab open and keep watching until sign-in completes.
     if (typeof provider.isLoggedIn === "function") {
-      let loggedIn = false;
-      const deadline = Date.now() + (opts.loginTimeoutMs ?? 10_000);
-      while (Date.now() < deadline) {
+      const waitForSignIn = opts.waitForSignIn === true;
+      const totalTimeoutMs = opts.loginTimeoutMs ?? (waitForSignIn ? 10 * 60_000 : 10_000);
+      const initialCheckMs = Math.min(opts.initialCheckMs ?? 3_000, totalTimeoutMs);
+      const start = Date.now();
+      const totalDeadline = start + totalTimeoutMs;
+      const initialDeadline = waitForSignIn ? start + initialCheckMs : totalDeadline;
+      const initialPollMs = opts.loginPollMs ?? 400;
+      const waitPollMs = opts.loginPollMs ?? 1_000;
+
+      const checkOnce = async (): Promise<boolean> => {
+        if (opts.signal?.aborted) throw abortError(provider.id);
+        if (rpc!.isClosedByRemote()) throw tabClosedError(provider.id);
         try {
-          if (await provider.isLoggedIn(page, null)) {
-            loggedIn = true;
-            break;
-          }
+          return await provider.isLoggedIn(page, null);
         } catch {
-          /* hydration still in flight */
+          if (opts.signal?.aborted) throw abortError(provider.id);
+          if (rpc!.isClosedByRemote()) throw tabClosedError(provider.id);
+          return false; /* hydration or redirect still in flight */
         }
-        await page.waitForTimeout(opts.loginPollMs ?? 400);
+      };
+
+      let loggedIn = false;
+      while (true) {
+        if (await checkOnce()) {
+          loggedIn = true;
+          break;
+        }
+        if (Date.now() >= initialDeadline) break;
+        await waitAbortable(Math.min(initialPollMs, Math.max(0, initialDeadline - Date.now())), opts.signal, rpc);
       }
+
+      if (!loggedIn && waitForSignIn) {
+        if (opts.signal?.aborted) throw abortError(provider.id);
+        if (rpc.isClosedByRemote()) throw tabClosedError(provider.id);
+        if (Date.now() < totalDeadline) {
+          opts.onStep?.(
+            "Not signed in yet — complete login in the tab opened in your browser (detecting automatically)…",
+          );
+          let lastHeartbeat = Date.now();
+          while (Date.now() < totalDeadline) {
+            await waitAbortable(Math.min(waitPollMs, Math.max(0, totalDeadline - Date.now())), opts.signal, rpc);
+            if (await checkOnce()) {
+              loggedIn = true;
+              break;
+            }
+            const now = Date.now();
+            if (now - lastHeartbeat >= HEARTBEAT_MS && now < totalDeadline) {
+              const elapsedSec = Math.round((now - start) / 1000);
+              opts.onStep?.(`Still waiting for ${provider.name} sign-in in your browser tab (${elapsedSec}s elapsed)…`);
+              lastHeartbeat = now;
+            }
+          }
+        }
+      }
+
+      if (opts.signal?.aborted) throw abortError(provider.id);
+      if (rpc.isClosedByRemote()) throw tabClosedError(provider.id);
       if (!loggedIn) {
         throw new Error(
-          `${provider.id}: not signed in in the running browser — log in at ${provider.loginUrl} first, then retry`,
+          waitForSignIn
+            ? `${provider.id}: login timed out after ${Math.round(totalTimeoutMs / 1000)}s — finish signing in at ${provider.loginUrl} and retry`
+            : `${provider.id}: not signed in in the running browser — log in at ${provider.loginUrl} first, then retry`,
         );
       }
     }
 
+    if (opts.signal?.aborted) throw abortError(provider.id);
+    if (rpc.isClosedByRemote()) throw tabClosedError(provider.id);
+    await page.syncUrl();
     const captured = await provider.capture(page, null);
 
     // Merge the full browser cookie jar (incl. httpOnly / parent-domain
@@ -251,8 +425,16 @@ export async function captureFromRunningBrowser(
       capturedAt: new Date().toISOString(),
     };
     return { auth, cookieCount: Object.keys(auth.cookies).length, userAgent: String(ua ?? "") };
+  } catch (err) {
+    if (opts.signal?.aborted) throw abortError(provider.id);
+    if (rpc?.isClosedByRemote()) throw tabClosedError(provider.id);
+    throw err;
   } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+    const shouldCloseTab = rpc ? !rpc.isClosedByRemote() : true;
     rpc?.close();
-    await closeTab(resolvedPort, target.id);
+    if (shouldCloseTab) {
+      await closeTab(resolvedPort, target.id);
+    }
   }
 }

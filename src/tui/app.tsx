@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { getProvider, providers } from "../core/registry.js";
 import { listSessions, loadSession, saveSession, sessionOverview } from "../core/session-store.js";
 import { captureFromRunningBrowser } from "../core/browser-capture.js";
-import { findCdpPort, relaunchCommand } from "../core/chrome-cookies.js";
+import { CdpUnavailableError, findCdpPort, relaunchCommand } from "../core/chrome-cookies.js";
 import { interactiveLogin } from "../core/login.js";
 import { setCopilotPromptSink } from "../providers/copilot.js";
 import type { DaemonHandle } from "../daemon/index.js";
@@ -37,6 +37,14 @@ export function App(): ReactNode {
   const [loginRunning, setLoginRunning] = useState(false);
   const [loginLines, setLoginLines] = useState<string[]>([]);
   const [loginResult, setLoginResult] = useState<string | undefined>(undefined);
+  const loginAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      loginAbortRef.current?.abort();
+      loginAbortRef.current = null;
+    };
+  }, []);
 
   const refresh = useCallback(async (): Promise<void> => {
     const savedIds = await listSessions();
@@ -113,11 +121,14 @@ export function App(): ReactNode {
         }
         const cdpPort = await findCdpPort();
         if (cdpPort !== undefined) {
-          pushLine(`found running browser on CDP port ${cdpPort} — checking ${prov.name}…`);
+          const ctrl = new AbortController();
+          loginAbortRef.current = ctrl;
+          pushLine(`found running browser on CDP port ${cdpPort} — checking ${prov.name} in a new tab…`);
           try {
             const captured = await captureFromRunningBrowser(prov, cdpPort, {
-              loginTimeoutMs: 5_000,
-              loginPollMs: 400,
+              waitForSignIn: true,
+              onStep: pushLine,
+              signal: ctrl.signal,
             });
             await saveSession(captured.auth);
             let msg = `✓ captured ${prov.id} from running browser (port ${cdpPort})`;
@@ -130,7 +141,17 @@ export function App(): ReactNode {
             void refresh();
             return;
           } catch (e) {
-            pushLine(`not signed in on CDP port ${cdpPort} (${(e as Error).message}) — opening browser window.`);
+            if (e instanceof CdpUnavailableError) {
+              pushLine(`CDP port ${cdpPort} became unavailable — opening a browser window instead.`);
+            } else if (ctrl.signal.aborted) {
+              setLoginResult(`✗ ${prov.id} login cancelled`);
+              return;
+            } else {
+              setLoginResult(`✗ ${prov.id} login failed: ${(e as Error).message}`);
+              return;
+            }
+          } finally {
+            if (loginAbortRef.current === ctrl) loginAbortRef.current = null;
           }
         } else {
           pushLine(`no CDP browser on port 9222 — to reuse your browser run: ${relaunchCommand(9222)}`);
@@ -158,6 +179,8 @@ export function App(): ReactNode {
 
   useInput((input, key) => {
     if (key.ctrl && (input === "c" || input === "C")) {
+      loginAbortRef.current?.abort();
+      loginAbortRef.current = null;
       void (async () => {
         try {
           if (gateway) await gateway.close();
@@ -205,8 +228,17 @@ export function App(): ReactNode {
       } else if (input === "q") exit();
     } else if (view === "login") {
       if (key.return && !loginRunning) void startLogin(IDS[sel] ?? IDS[0]!);
-      else if (key.escape) setView("dashboard");
-      else if (input === "q") exit();
+      else if (key.escape) {
+        if (loginAbortRef.current) {
+          loginAbortRef.current.abort();
+          loginAbortRef.current = null;
+        }
+        setView("dashboard");
+      } else if (input === "q") {
+        loginAbortRef.current?.abort();
+        loginAbortRef.current = null;
+        exit();
+      }
     }
   });
 
@@ -263,7 +295,7 @@ export function App(): ReactNode {
           />
         ) : null}
       </Box>
-      <Footer view={view} selected={selectedPid} modelPickerOpen={modelPickerOpen} />
+      <Footer view={view} selected={selectedPid} modelPickerOpen={modelPickerOpen} loginRunning={loginRunning} />
     </Box>
   );
 }
@@ -397,10 +429,12 @@ function Footer({
   view,
   selected,
   modelPickerOpen,
+  loginRunning,
 }: {
   view: View;
   selected: string;
   modelPickerOpen: boolean;
+  loginRunning: boolean;
 }): ReactNode {
   const pairs: [string, string][] =
     view === "dashboard"
@@ -408,7 +442,7 @@ function Footer({
         ? [["↑↓", "model"], ["⏎", "select"], ["esc", "cancel"]]
         : [["↑↓", "select"], ["⏎", `chat ${selected}`], ["m", "model"], ["l", "login"], ["R", "re-auth"], ["s", "serve"], ["u", "open /ui"], ["r", "re-probe"], ["q", "quit"]]
       : view === "login"
-        ? [["↑↓", "provider"], ["⏎", "start login"], ["esc", "back"], ["q", "quit"]]
+        ? [["↑↓", "provider"], ["⏎", "start login"], ["esc", loginRunning ? "cancel" : "back"], ["q", "quit"]]
         : view === "serve"
           ? [["⏎", "start/stop"], ["u", "open /ui"], ["esc", "back"]]
           : [["enter", "send"], ["ctrl+m", "model"], ["/model", "switch"], ["/back", "exit chat"], ["ctrl+c", "stop stream"]];

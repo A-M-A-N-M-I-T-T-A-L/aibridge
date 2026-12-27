@@ -75,6 +75,22 @@ function providerFromModel(model: string): string {
   return slash > 0 ? model.slice(0, slash) : "unknown";
 }
 
+const AUTO_FAILOVER_CODES = new Set([
+  "AUTH_EXPIRED",
+  "RATE_LIMITED",
+  "QUOTA_EXHAUSTED",
+  "PROVIDER_DEGRADED",
+  "PROVIDER_UPSTREAM_ERROR",
+  "TIMEOUT",
+]);
+
+interface FailedAttempt {
+  provider: string;
+  model?: string;
+  code: string;
+  message: string;
+}
+
 function usageTotal(raw: unknown): number | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const u = raw as { total_tokens?: number; totalTokens?: number; prompt_tokens?: number; completion_tokens?: number; promptTokens?: number; completionTokens?: number };
@@ -230,31 +246,106 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     log.info("request started", { model: req.model, stream: streaming, messages: req.messages.length, tools: req.tools?.length ?? 0 });
     metrics.inc(metricKeys.requests());
     const isAuto = req.model.toLowerCase() === "auto" || req.model.toLowerCase() === "aibridge/auto";
+    const maxAttempts = isAuto ? 6 : 1;
+    const baseExcluded = Array.isArray(req.extras?.excludeProviders)
+      ? (req.extras.excludeProviders as unknown[]).filter((v): v is string => typeof v === "string")
+      : [];
+    const excludedProviders = new Set<string>(baseExcluded);
+    const failedAttempts: FailedAttempt[] = [];
     let routedTarget: { providerId: string; model: string } | undefined;
-    const perReqServices = {
+    let resolvedProvider = providerId;
+    let emittedAny = false;
+    let streamFinished = false;
+
+    const makeAttemptReq = () => ({
+      ...req,
+      extras: {
+        ...(req.extras ?? {}),
+        ...(excludedProviders.size ? { excludeProviders: [...excludedProviders] } : {}),
+      },
+    });
+    const makeAttemptServices = () => ({
       ...ctx.services,
       router: {
         select: async (r: typeof req, s?: AbortSignal) => {
           const t = await router.select(r, s);
           routedTarget = { providerId: t.providerId, model: t.model };
+          resolvedProvider = t.providerId;
           return t;
         },
         onSuccess: (t: Parameters<typeof router.onSuccess>[0]) => router.onSuccess(t),
         onFailure: (t: Parameters<typeof router.onFailure>[0], e: unknown) => router.onFailure(t, e),
         status: () => router.status?.(),
       },
-    };
-    const result = handleChat(req, perReqServices);
+    });
+
+    async function* runWithAutoFailover() {
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        routedTarget = undefined;
+        emittedAny = false;
+        streamFinished = false;
+        try {
+          const gen = handleChat(makeAttemptReq(), makeAttemptServices());
+          const it = gen[Symbol.asyncIterator]();
+          for (;;) {
+            const step = await it.next();
+            if (step.done) {
+              if (step.value?.target?.providerId) {
+                resolvedProvider = step.value.target.providerId;
+                routedTarget = { providerId: step.value.target.providerId, model: step.value.target.model };
+              }
+              streamFinished = true;
+              return;
+            }
+            const d = step.value;
+            if (d.content || d.reasoning || d.toolCalls?.length) {
+              emittedAny = true;
+            }
+            yield d;
+          }
+        } catch (err) {
+          const e = mapToBridgeError(err, { requestId });
+          const failedProvider = routedTarget?.providerId;
+          const canRetry =
+            isAuto &&
+            attempt + 1 < maxAttempts &&
+            !emittedAny &&
+            !abort.signal.aborted &&
+            Boolean(failedProvider) &&
+            AUTO_FAILOVER_CODES.has(e.code);
+          if (!canRetry) throw e;
+          excludedProviders.add(failedProvider!);
+          failedAttempts.push({
+            provider: failedProvider!,
+            model: routedTarget?.model,
+            code: e.code,
+            message: e.message,
+          });
+          log.warn("auto failover retrying next provider", {
+            failedProvider,
+            code: e.code,
+            attempt: attempt + 1,
+            maxAttempts,
+          });
+        }
+      }
+    }
+
+    const result = runWithAutoFailover();
 
     if (!streaming) {
       try {
         const acc = await accumulateDeltas(result, { reasoningOutput });
         const body = completePayload(requestId, req.model, acc, reasoningOutput) as ReturnType<typeof completePayload> & { x_aibridge?: Record<string, unknown> };
-        const actualProvider = routedTarget?.providerId ?? providerId;
+        const actualProvider = routedTarget?.providerId ?? resolvedProvider;
         const routedId = routedTarget ? `${routedTarget.providerId}/${routedTarget.model}` : req.model;
         if (routedTarget) {
           reply.header("x-aibridge-routed-model", routedId);
-          body.x_aibridge = { ...(body.x_aibridge ?? {}), routed_to: routedId };
+          body.x_aibridge = {
+            ...(body.x_aibridge ?? {}),
+            routed_to: routedId,
+            ...(failedAttempts.length ? { failed_attempts: failedAttempts } : {}),
+          };
         }
         // stream-translator's accumulateDeltas forwards snake_case usage from NormalizedDelta
         // while completePayload reads camelCase UsageInfo; normalize non-zero counts here.
@@ -282,7 +373,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
         const e = mapToBridgeError(err, { requestId });
         recordRequestHistory(ctx, {
           at: started,
-          provider: routedTarget?.providerId ?? providerId,
+          provider: routedTarget?.providerId ?? resolvedProvider,
           model: req.model,
           status: e.status,
           latencyMs: Date.now() - started,
@@ -308,19 +399,9 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     let streamStatus = 200;
     let streamChars = 0;
     let streamUsageTokens: number | undefined;
-    let resolvedProvider = providerId;
     let sentRoutedMeta = false;
     async function* trackedDeltas() {
-      const it = result[Symbol.asyncIterator]();
-      for (;;) {
-        const step = await it.next();
-        if (step.done) {
-          if (step.value?.target?.providerId) resolvedProvider = step.value.target.providerId;
-          else if (routedTarget?.providerId) resolvedProvider = routedTarget.providerId;
-          return;
-        }
-        if (routedTarget?.providerId) resolvedProvider = routedTarget.providerId;
-        const d = step.value;
+      for await (const d of result) {
         if (d.content) streamChars += d.content.length;
         if (d.reasoning) streamChars += d.reasoning.length;
         if (d.toolCalls?.length) streamChars += JSON.stringify(d.toolCalls).length;
@@ -337,10 +418,14 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
         signal: abort.signal,
       })) {
         if (!reply.raw.destroyed) {
-          if (!sentRoutedMeta && routedTarget && line.startsWith("data: {")) {
+          if (!sentRoutedMeta && routedTarget && (emittedAny || streamFinished) && line.startsWith("data: {")) {
             try {
               const obj = JSON.parse(line.slice(6)) as Record<string, unknown>;
-              obj.x_aibridge = { ...((obj.x_aibridge as Record<string, unknown>) ?? {}), routed_to: `${routedTarget.providerId}/${routedTarget.model}` };
+              obj.x_aibridge = {
+                ...((obj.x_aibridge as Record<string, unknown>) ?? {}),
+                routed_to: `${routedTarget.providerId}/${routedTarget.model}`,
+                ...(failedAttempts.length ? { failed_attempts: failedAttempts } : {}),
+              };
               reply.raw.write(`data: ${JSON.stringify(obj)}\n\n`);
               sentRoutedMeta = true;
               continue;
@@ -379,8 +464,36 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
 
   const control: ControlApiHandle = registerControlApi(fastify, ctx, { noUi: opts.noUi });
 
-  const start = async (): Promise<void> => { await fastify.listen({ port, host }); };
+  let closing = false;
+  let validateTimer: NodeJS.Timeout | undefined;
+  const scheduleInitialValidation = (): void => {
+    if (validateTimer || closing) return;
+    validateTimer = setTimeout(() => {
+      validateTimer = undefined;
+      if (closing) return;
+      const accounts = auth.list().filter((s) => s.credential && s.state === "ACTIVE");
+      void Promise.allSettled(
+        accounts.map(async (s) => {
+          if (closing) return;
+          const cur = auth.get(s.accountId);
+          if (!cur || cur.state !== "ACTIVE") return;
+          await auth.validate(s.accountId);
+        }),
+      );
+    }, 250);
+    validateTimer.unref?.();
+  };
+
+  const start = async (): Promise<void> => {
+    await fastify.listen({ port, host });
+    scheduleInitialValidation();
+  };
   const close = async (): Promise<void> => {
+    closing = true;
+    if (validateTimer) {
+      clearTimeout(validateTimer);
+      validateTimer = undefined;
+    }
     await Promise.allSettled([taskManager.closeAll(), mcpManager.closeAll()]);
     control.close();
     sessions.close?.().catch(() => {});

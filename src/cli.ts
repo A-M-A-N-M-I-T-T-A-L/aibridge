@@ -22,7 +22,7 @@ import { parseCookieString } from "./core/cookies.js";
 import { sessionHome } from "./core/config.js";
 import { captureFromRunningBrowser } from "./core/browser-capture.js";
 import { describeInstalledBrowsers } from "./core/browser-http.js";
-import { findCdpPort } from "./core/chrome-cookies.js";
+import { CdpUnavailableError, findCdpPort } from "./core/chrome-cookies.js";
 import { findLocalPowWasm } from "./providers/deepseek/pow.js";
 import { createDaemon } from "./daemon/index.js";
 import { AuthExpiredError, UnknownProviderError, AibridgeError } from "./core/errors.js";
@@ -152,23 +152,54 @@ async function openLogin(
       return;
     }
 
-    // 3. Smart auto-detect: if a debug-enabled browser is already open, try capturing first
+    // 3. Smart auto-detect: if a debug-enabled browser is already open, reuse a tab in it
     if (!opts.chrome) {
       const cdpPort = await findCdpPort();
       if (cdpPort !== undefined) {
+        const waitForSignIn = Boolean(process.stdout.isTTY);
+        const ctrl = new AbortController();
+        const onSigint = () => ctrl.abort();
+        process.once("SIGINT", onSigint);
         startSpin(`Found a running browser on CDP port ${cdpPort} — checking ${provider.name}…`);
+        let captured;
+        let fallBackToWindow = false;
         try {
-          const captured = await captureFromRunningBrowser(provider, cdpPort, {
-            loginTimeoutMs: 5_000,
-            loginPollMs: 400,
+          captured = await captureFromRunningBrowser(provider, cdpPort, {
+            waitForSignIn,
+            loginTimeoutMs: waitForSignIn
+              ? opts.timeout
+                ? parseInt(opts.timeout, 10) * 1000
+                : undefined
+              : 5_000,
+            onStep: (m) => {
+              if (spinning) s.message(m);
+              else p.log.info(m);
+            },
+            signal: ctrl.signal,
           });
+        } catch (err) {
+          if (err instanceof CdpUnavailableError) {
+            stopSpin(`CDP port ${cdpPort} is unavailable — opening a browser window instead.`);
+            fallBackToWindow = true;
+          } else if (ctrl.signal.aborted) {
+            stopSpin(`Cancelled ${provider.name} login.`);
+            process.exitCode = 130;
+            return;
+          } else {
+            stopSpin(`Could not capture ${provider.name} from browser on port ${cdpPort}`);
+            p.log.error((err as Error).message);
+            process.exitCode = 1;
+            return;
+          }
+        } finally {
+          process.off("SIGINT", onSigint);
+        }
+        if (!fallBackToWindow && captured) {
           await saveSession(captured.auth);
           stopSpin(`Captured ${captured.cookieCount} cookies${captured.auth.token ? " + token" : ""} from browser on port ${cdpPort}.`);
           await validateSavedSession(providerId, provider, captured.auth, "Checking session…");
           p.outro(`Saved session in ${sessionHome()} (${providerId}). Try: aibridge call ${providerId}`);
           return;
-        } catch {
-          stopSpin(`Not signed in to ${provider.name} on CDP port ${cdpPort} — opening a browser window instead.`);
         }
       }
     }

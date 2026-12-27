@@ -384,6 +384,90 @@ describe("daemon control plane", () => {
 
     await daemon.fastify.inject({ method: "PUT", url: "/api/workspace", headers: h, payload: { root: prevWs } });
   });
+
+  it("fails over in auto mode (stream + non-stream) when the first provider throws AUTH_EXPIRED before any delta", async () => {
+    const { AuthExpiredError } = await import("../src/core/errors.js");
+    const { authToCredential } = await import("../src/providers/adapter-bridge.js");
+    let deadCalls = 0;
+    const deadProv: ProviderDefinition = {
+      id: "gwxdead", name: "Dead", loginUrl: "https://dead.invalid",
+      models: ["dead-m"], defaultModel: "dead-m",
+      async isLoggedIn() { return true; },
+      async capture() { throw new Error("n/a"); },
+      async validate() { throw new AuthExpiredError("gwxdead", "session expired"); },
+      async *chat(): AsyncGenerator<ChatChunk> {
+        deadCalls += 1;
+        throw new AuthExpiredError("gwxdead", "HTTP 401 expired");
+      },
+    };
+    const okProv: ProviderDefinition = {
+      id: "gwxok", name: "Ok", loginUrl: "https://ok.invalid",
+      models: ["ok-m"], defaultModel: "ok-m",
+      async isLoggedIn() { return true; },
+      async capture() { throw new Error("n/a"); },
+      async validate() {},
+      async *chat(): AsyncGenerator<ChatChunk> {
+        yield { content: "recovered" };
+      },
+    };
+    providers["gwxdead"] = deadProv;
+    providers["gwxok"] = okProv;
+    try {
+      await daemon.context.auth.register(
+        authToCredential({ provider: "gwxdead", origin: "https://dead.invalid", cookies: {}, capturedAt: new Date().toISOString() }, "gwxdead:default"),
+        false,
+      );
+      await daemon.context.auth.register(
+        authToCredential({ provider: "gwxok", origin: "https://ok.invalid", cookies: {}, capturedAt: new Date().toISOString() }, "gwxok:default"),
+        false,
+      );
+
+      // Non-stream failover
+      const ns = await daemon.fastify.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        payload: { model: "auto", messages: [{ role: "user", content: "hi" }], stream: false },
+      });
+      expect(ns.statusCode).toBe(200);
+      expect(ns.json().choices[0].message.content).toBe("recovered");
+      expect(ns.json().x_aibridge.routed_to).toBe("gwxok/ok-m");
+      expect(ns.json().x_aibridge.failed_attempts).toEqual([
+        expect.objectContaining({ provider: "gwxdead", code: "AUTH_EXPIRED" }),
+      ]);
+      expect(deadCalls).toBe(1);
+
+      // Fresh daemon verifies SSE stream failover before any delta with clean router health
+      const ssDaemon = await createDaemon({ port: 0, host: "127.0.0.1", logLevel: "error" });
+      try {
+        await ssDaemon.context.auth.register(
+          authToCredential({ provider: "gwxdead", origin: "https://dead.invalid", cookies: {}, capturedAt: new Date().toISOString() }, "gwxdead:default"),
+          false,
+        );
+        await ssDaemon.context.auth.register(
+          authToCredential({ provider: "gwxok", origin: "https://ok.invalid", cookies: {}, capturedAt: new Date().toISOString() }, "gwxok:default"),
+          false,
+        );
+        const ss = await ssDaemon.fastify.inject({
+          method: "POST",
+          url: "/v1/chat/completions",
+          payload: { model: "auto", messages: [{ role: "user", content: "hi" }], stream: true },
+        });
+        expect(ss.statusCode).toBe(200);
+        expect(ss.body).toContain('"content":"recovered"');
+        expect(ss.body).toContain('"routed_to":"gwxok/ok-m"');
+        expect(ss.body).toContain('"failed_attempts":[{"provider":"gwxdead"');
+        expect(ss.body).toContain("data: [DONE]");
+        expect(deadCalls).toBe(2);
+      } finally {
+        await ssDaemon.close();
+      }
+    } finally {
+      await daemon.context.auth.remove("gwxdead:default");
+      await daemon.context.auth.remove("gwxok:default");
+      delete providers["gwxdead"];
+      delete providers["gwxok"];
+    }
+  });
 });
 
 afterAll(async () => {

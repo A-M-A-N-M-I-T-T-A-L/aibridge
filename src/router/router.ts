@@ -115,8 +115,17 @@ export class RateLimitedRouter implements Router {
 
   /** Build/refresh the account pool from the auth manager and saved sessions. */
   private async pool(): Promise<Account[]> {
+    const knownAuthIds = new Set<string>();
     for (const state of this.opts.auth?.list() ?? []) {
-      if (!state.credential || state.state === "DISABLED" || state.state === "UNCONFIGURED") continue;
+      knownAuthIds.add(state.accountId);
+      if (!state.credential || state.state === "DISABLED" || state.state === "UNCONFIGURED") {
+        const existing = this.accounts.get(state.accountId);
+        if (existing) {
+          existing.authState = state.state;
+          existing.enabled = false;
+        }
+        continue;
+      }
       const limit = this.limitFor(state.providerId);
       const existing = this.accounts.get(state.accountId);
       this.accounts.set(state.accountId, {
@@ -133,7 +142,8 @@ export class RateLimitedRouter implements Router {
       });
     }
     // Fallback: saved provider sessions (e.g. anonymous longcat).
-    for (const providerId of await sessionProviderIds()) {
+    const savedIds = new Set(await sessionProviderIds());
+    for (const providerId of savedIds) {
       const id = `${providerId}:default`;
       if (this.accounts.has(id)) continue;
       const auth = await loadSession(providerId);
@@ -144,6 +154,10 @@ export class RateLimitedRouter implements Router {
         credential: authToCredential(auth), enabled: true,
         health: { inFlight: 0, rpm: limit.rpm, effectiveRpm: limit.rpm, latencyEwmaMs: 500, errorRate: 0, failures: 0 },
       });
+    }
+    for (const id of this.accounts.keys()) {
+      const isSavedDefault = id.endsWith(":default") && savedIds.has(id.slice(0, -8));
+      if (!knownAuthIds.has(id) && !isSavedDefault) this.accounts.delete(id);
     }
     return [...this.accounts.values()];
   }
@@ -191,6 +205,11 @@ export class RateLimitedRouter implements Router {
     const pool = await this.pool();
     const candidates: Candidate[] = [];
     let sawBusy = false;
+    const excluded = new Set(
+      Array.isArray(request.extras?.excludeProviders)
+        ? (request.extras.excludeProviders as unknown[]).filter((v): v is string => typeof v === "string")
+        : [],
+    );
     const models = this.expandModels(request);
     for (const model of models) {
       const target = resolveTarget(model);
@@ -198,6 +217,7 @@ export class RateLimitedRouter implements Router {
       for (const account of pool) {
         if (!account.enabled || account.authState !== "ACTIVE") continue;
         if (account.provider !== target.provider.id) continue;
+        if (excluded.has(account.provider)) continue;
         const adapter = this.adapterFor(account.provider);
         if (!adapter || !this.capabilitiesMatch(adapter, request, target.model, adapter.capabilities)) continue;
         const h = account.health;

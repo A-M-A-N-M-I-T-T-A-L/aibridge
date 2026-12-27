@@ -142,7 +142,32 @@ export async function* handleChat(
       };
     }
 
-    const outbound = session.outbound;
+    // Stateless web adapters never reuse server-side conversationId, so always
+    // forward the full prepared history even when SessionManager resolves CONTINUE.
+    // Keep session.outbound untouched so commit() records only the new delta turns.
+    const CN_PROVIDERS = new Set(["kimi", "deepseek", "qwen", "zai", "mimo", "tencent", "longcat"]);
+    let outboundMessages = target.capabilities.messageTree ? session.outbound.messages : prepared.messages;
+    if (
+      outboundMessages &&
+      CN_PROVIDERS.has(target.providerId) &&
+      !outboundMessages.some((m) => /[\u4e00-\u9fff]/.test(m.content)) &&
+      !outboundMessages.some((m) => m.role === "system" && /\b(language|english|chinese|reply in)\b/i.test(m.content))
+    ) {
+      outboundMessages = [
+        { role: "system", content: "Reply in the same language as the user's message (default to English for short greetings like 'hi')." },
+        ...outboundMessages,
+      ];
+    }
+    const outbound = target.capabilities.messageTree && outboundMessages === session.outbound.messages
+      ? session.outbound
+      : {
+          ...session.outbound,
+          messages: outboundMessages,
+          text:
+            outboundMessages && outboundMessages.length === 1
+              ? outboundMessages[0]!.content
+              : (outboundMessages ?? []).map((m) => `[${m.role}]\n${m.content}`).join("\n\n"),
+        };
     if (media.uploads.length) {
       outbound.attachments = [...(outbound.attachments ?? []), ...media.uploads];
     }

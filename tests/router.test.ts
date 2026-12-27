@@ -140,6 +140,23 @@ describe("router + limiter", () => {
     expect(normalizeRequest({ model: "auto", reasoning_effort: "low", messages: [{ role: "user", content: "hi" }] }).extras?.thinking).toBe(true);
     expect(normalizeRequest({ model: "auto", reasoning_effort: "max", messages: [{ role: "user", content: "hi" }] }).extras?.reasoningEffort).toBe("max");
   });
+
+  it("skips providers listed in extras.excludeProviders during auto selection", async () => {
+    const router = new RateLimitedRouter({
+      auth: fakeAuth([
+        { id: "claude:main", provider: "claude" },
+        { id: "deepseek:main", provider: "deepseek" },
+        { id: "kimi:main", provider: "kimi" },
+      ]),
+      config: { limits: { default: { rpm: 20, concurrency: 2 }, providers: {}, jitterMs: [0, 0] } } as never,
+      getAdapter: (id) => adapter(id),
+    });
+    const req = normalizeRequest({ model: "auto", messages: [{ role: "user", content: "hi" }] });
+    req.extras = { ...(req.extras ?? {}), excludeProviders: ["claude", "deepseek"] };
+    const picked = await router.select(req);
+    expect(picked.providerId).toBe("kimi");
+    router.close();
+  });
 });
 
 afterAll(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } });
