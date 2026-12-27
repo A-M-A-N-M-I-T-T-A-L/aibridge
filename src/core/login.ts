@@ -223,12 +223,13 @@ export async function interactiveLogin(
       context = await chromium.launchPersistentContext(profileDir, {
         executablePath,
         headless: opts.headless ?? false,
+        chromiumSandbox: true,
         viewport: { width: 1280, height: 860 },
         locale: "en-US",
         timezoneId: "UTC",
-        // Avoid Google's "This browser or app may not be secure" bot-screen:
-        // drop the --enable-automation default and the webdriver blink flag.
-        ignoreDefaultArgs: ["--enable-automation"],
+        // Avoid Google's "This browser or app may not be secure" bot-screen
+        // and Chromium's unsupported --no-sandbox banner.
+        ignoreDefaultArgs: ["--enable-automation", "--no-sandbox"],
         args: launchArgs,
       });
     } catch (err) {

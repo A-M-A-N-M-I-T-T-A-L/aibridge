@@ -7,7 +7,8 @@ import type { BridgeConfig } from "../config/schema.js";
 import { loadConfig, ensureApiKey, configFile } from "../config/index.js";
 import { EventBus } from "../control/events.js";
 import { registerControlApi, type ControlApiHandle } from "../control/api.js";
-import type { DaemonContext, OrchestratorRunRecord } from "../control/context.js";
+import { recordRequestHistory, type DaemonContext, type OrchestratorRunRecord } from "../control/context.js";
+import { TaskManager } from "../control/tasks.js";
 import { AuthManager } from "../auth/manager.js";
 import { createVault } from "../auth/vault.js";
 import { RateLimitedRouter } from "../router/router.js";
@@ -17,7 +18,10 @@ import { AttachmentServiceImpl } from "../media/attachments.js";
 import { handleChat, availableModels } from "../core/pipeline.js";
 import { normalizeRequest } from "../core/normalizer.js";
 import { translateToSse, accumulateDeltas, completePayload } from "../core/stream-translator.js";
-import { BridgeError, mapToBridgeError } from "../observability/errors.js";
+import { resolveTarget } from "../core/registry.js";
+import { loadSession, sessionOverview } from "../core/session-store.js";
+import { authToCredential } from "../providers/adapter-bridge.js";
+import { mapToBridgeError } from "../observability/errors.js";
 import { Logger, configureLogger, newRequestId, type LogRecord } from "../observability/logger.js";
 import { metrics, metricKeys } from "../observability/metrics.js";
 import { createOrchestrator } from "../orchestrator/index.js";
@@ -63,6 +67,24 @@ function corsHeaders(origin: string | undefined): Record<string, string> {
   };
 }
 
+function providerFromModel(model: string): string {
+  const target = resolveTarget(model);
+  if (target) return target.provider.id;
+  const slash = model.indexOf("/");
+  return slash > 0 ? model.slice(0, slash) : "unknown";
+}
+
+function usageTotal(raw: unknown): number | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const u = raw as { total_tokens?: number; totalTokens?: number; prompt_tokens?: number; completion_tokens?: number; promptTokens?: number; completionTokens?: number };
+  if (typeof u.total_tokens === "number" && u.total_tokens > 0) return u.total_tokens;
+  if (typeof u.totalTokens === "number" && u.totalTokens > 0) return u.totalTokens;
+  const p = u.prompt_tokens ?? u.promptTokens;
+  const c = u.completion_tokens ?? u.completionTokens;
+  if (typeof p === "number" || typeof c === "number") return (p ?? 0) + (c ?? 0);
+  return undefined;
+}
+
 export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHandle> {
   const config = opts.config ?? (opts.generateKey ? await ensureApiKey(opts.configPath) : await loadConfig(opts.configPath));
   const port = opts.port ?? config.server.port;
@@ -84,6 +106,24 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
   const vault = await createVault();
   if (vault.warning) logger.warn("vault key source", { warning: vault.warning });
   const auth = await new AuthManager({ vault, onEvent: (e) => eventBus.publish(e) }).init();
+
+  // Sync saved sessions from sessions.json into AuthManager without live network probes.
+  try {
+    const overview = await sessionOverview();
+    for (const rec of overview) {
+      const saved = await loadSession(rec.provider);
+      if (!saved) continue;
+      const accountId = `${rec.provider}:default`;
+      const existing = auth.get(accountId);
+      const savedTs = Date.parse(saved.capturedAt) || 0;
+      if (!existing || savedTs > (existing.credential?.capturedAt ?? 0)) {
+        await auth.register(authToCredential(saved, accountId), false);
+      }
+    }
+  } catch (err) {
+    logger.warn("failed to sync saved sessions", { message: (err as Error).message });
+  }
+
   const router = new RateLimitedRouter({ auth, config, onEvent: (e) => eventBus.publish(e) });
   const sessions = createSessionManager({
     ttlMinutes: config.session.ttlMinutes,
@@ -99,6 +139,8 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     onEvent: (e) => eventBus.publish({ type: "log", at: Date.now(), data: e }),
   });
   const attachments = new AttachmentServiceImpl({ maxPromptChars: 100_000 });
+  const workspaceRoot = process.cwd();
+  const taskManager = new TaskManager({ defaultCwd: workspaceRoot, eventBus });
 
   const fastify = Fastify({ logger: false, bodyLimit: 32 * 1024 * 1024 });
   const runs = new Map<string, OrchestratorRunRecord>();
@@ -106,6 +148,9 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
 
   const ctx: DaemonContext = {
     config, eventBus, auth, router, sessions, runs, logs,
+    requestHistory: [],
+    workspaceRoot,
+    taskManager,
     sessionToken: crypto.randomUUID(),
     startedAt: Date.now(),
     configPath: opts.configPath ?? configFile(),
@@ -136,10 +181,19 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     const now = Math.floor(Date.now() / 1000);
     return {
       object: "list",
-      data: availableModels().map((m) => ({
-        id: m.id, object: "model", created: now, owned_by: "aibridge:" + m.provider,
-        meta: { provider: m.provider, beta: Boolean(m.beta), capabilities: undefined },
-      })),
+      data: [
+        {
+          id: "auto",
+          object: "model",
+          created: now,
+          owned_by: "aibridge:router",
+          meta: { provider: "auto", beta: false, auto: true, reasoning: true },
+        },
+        ...availableModels().map((m) => ({
+          id: m.id, object: "model", created: now, owned_by: "aibridge:" + m.provider,
+          meta: { provider: m.provider, beta: Boolean(m.beta), capabilities: undefined },
+        })),
+      ],
     };
   });
 
@@ -160,23 +214,76 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
       return openaiError(reply, 400, (err as Error).message, "bad_request");
     }
     req.id = requestId;
+    const providerId = providerFromModel(req.model);
     const abort = new AbortController();
     req.signal = abort.signal;
     const streaming = req.stream;
     const reasoningOutput = ctx.config.reasoning.output;
     const includeUsage = Boolean(req.extras?.includeUsage);
 
-    log.info("request started", { model: req.model, stream: streaming, messages: req.messages.length });
+    log.info("request started", { model: req.model, stream: streaming, messages: req.messages.length, tools: req.tools?.length ?? 0 });
     metrics.inc(metricKeys.requests());
-    const result = handleChat(req, ctx.services);
+    const isAuto = req.model.toLowerCase() === "auto" || req.model.toLowerCase() === "aibridge/auto";
+    let routedTarget: { providerId: string; model: string } | undefined;
+    const perReqServices = {
+      ...ctx.services,
+      router: {
+        select: async (r: typeof req, s?: AbortSignal) => {
+          const t = await router.select(r, s);
+          routedTarget = { providerId: t.providerId, model: t.model };
+          return t;
+        },
+        onSuccess: (t: Parameters<typeof router.onSuccess>[0]) => router.onSuccess(t),
+        onFailure: (t: Parameters<typeof router.onFailure>[0], e: unknown) => router.onFailure(t, e),
+        status: () => router.status?.(),
+      },
+    };
+    const result = handleChat(req, perReqServices);
 
     if (!streaming) {
       try {
         const acc = await accumulateDeltas(result, { reasoningOutput });
-        const body = completePayload(requestId, req.model, acc, reasoningOutput);
-        log.info("request finished", { finishReason: acc.finishReason, ms: Date.now() - started });
+        const body = completePayload(requestId, req.model, acc, reasoningOutput) as ReturnType<typeof completePayload> & { x_aibridge?: Record<string, unknown> };
+        const actualProvider = routedTarget?.providerId ?? providerId;
+        const routedId = routedTarget ? `${routedTarget.providerId}/${routedTarget.model}` : req.model;
+        if (routedTarget) {
+          reply.header("x-aibridge-routed-model", routedId);
+          body.x_aibridge = { ...(body.x_aibridge ?? {}), routed_to: routedId };
+        }
+        // stream-translator's accumulateDeltas forwards snake_case usage from NormalizedDelta
+        // while completePayload reads camelCase UsageInfo; normalize non-zero counts here.
+        const rawUsage = acc.usage as unknown as { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; estimated?: boolean } | undefined;
+        if (rawUsage && body.usage.total_tokens === 0 && (rawUsage.total_tokens || rawUsage.prompt_tokens || rawUsage.completion_tokens)) {
+          body.usage.prompt_tokens = rawUsage.prompt_tokens ?? body.usage.prompt_tokens;
+          body.usage.completion_tokens = rawUsage.completion_tokens ?? body.usage.completion_tokens;
+          body.usage.total_tokens = rawUsage.total_tokens ?? body.usage.prompt_tokens + body.usage.completion_tokens;
+        }
+        const chars = acc.text.length + acc.reasoning.length + (acc.toolCalls.length ? JSON.stringify(acc.toolCalls).length : 0);
+        const tokensEst = usageTotal(acc.usage) ?? Math.ceil(chars / 4);
+        recordRequestHistory(ctx, {
+          at: started,
+          provider: actualProvider,
+          model: isAuto ? routedId : req.model,
+          status: 200,
+          latencyMs: Date.now() - started,
+          ok: true,
+          tokensEst,
+          stream: false,
+        });
+        log.info("request finished", { finishReason: body.choices[0]?.finish_reason, routedTo: routedId, ms: Date.now() - started });
         return reply.send(body);
       } catch (err) {
+        const e = mapToBridgeError(err, { requestId });
+        recordRequestHistory(ctx, {
+          at: started,
+          provider: routedTarget?.providerId ?? providerId,
+          model: req.model,
+          status: e.status,
+          latencyMs: Date.now() - started,
+          ok: false,
+          tokensEst: 0,
+          stream: false,
+        });
         return sendError(reply, err, requestId, log);
       }
     }
@@ -190,22 +297,75 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     });
     // Client disconnect aborts the upstream adapter and frees the account slot (§9).
     reply.raw.once("close", () => { if (!reply.raw.writableEnded) abort.abort(); });
+
+    let streamOk = true;
+    let streamStatus = 200;
+    let streamChars = 0;
+    let streamUsageTokens: number | undefined;
+    let resolvedProvider = providerId;
+    let sentRoutedMeta = false;
+    async function* trackedDeltas() {
+      const it = result[Symbol.asyncIterator]();
+      for (;;) {
+        const step = await it.next();
+        if (step.done) {
+          if (step.value?.target?.providerId) resolvedProvider = step.value.target.providerId;
+          else if (routedTarget?.providerId) resolvedProvider = routedTarget.providerId;
+          return;
+        }
+        if (routedTarget?.providerId) resolvedProvider = routedTarget.providerId;
+        const d = step.value;
+        if (d.content) streamChars += d.content.length;
+        if (d.reasoning) streamChars += d.reasoning.length;
+        if (d.toolCalls?.length) streamChars += JSON.stringify(d.toolCalls).length;
+        const t = usageTotal(d.usage);
+        if (t !== undefined) streamUsageTokens = t;
+        yield d;
+      }
+    }
+
     try {
-      for await (const line of translateToSse(result, {
+      for await (const line of translateToSse(trackedDeltas(), {
         id: requestId, model: req.model, reasoningOutput, includeUsage,
         keepAliveMs: 12_000,
         signal: abort.signal,
       })) {
-        if (!reply.raw.destroyed) reply.raw.write(line);
+        if (!reply.raw.destroyed) {
+          if (!sentRoutedMeta && routedTarget && line.startsWith("data: {")) {
+            try {
+              const obj = JSON.parse(line.slice(6)) as Record<string, unknown>;
+              obj.x_aibridge = { ...((obj.x_aibridge as Record<string, unknown>) ?? {}), routed_to: `${routedTarget.providerId}/${routedTarget.model}` };
+              reply.raw.write(`data: ${JSON.stringify(obj)}\n\n`);
+              sentRoutedMeta = true;
+              continue;
+            } catch {
+              /* fall through and write raw line */
+            }
+          }
+          reply.raw.write(line);
+        }
       }
     } catch (err) {
       const e = mapToBridgeError(err, { requestId });
+      streamOk = false;
+      streamStatus = e.status;
       log.error("stream error", { code: e.code, message: e.message });
       if (!reply.raw.destroyed) {
         reply.raw.write(`data: ${JSON.stringify(e.toOpenAI())}\n\n`);
         reply.raw.write("data: [DONE]\n\n");
       }
     } finally {
+      const routedId = routedTarget ? `${routedTarget.providerId}/${routedTarget.model}` : req.model;
+      recordRequestHistory(ctx, {
+        at: started,
+        provider: resolvedProvider,
+        model: isAuto && routedTarget ? routedId : req.model,
+        status: streamStatus,
+        latencyMs: Date.now() - started,
+        ok: streamOk && !abort.signal.aborted,
+        tokensEst: streamUsageTokens ?? Math.ceil(streamChars / 4),
+        stream: true,
+      });
       reply.raw.end();
     }
     return reply;
@@ -215,6 +375,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
 
   const start = async (): Promise<void> => { await fastify.listen({ port, host }); };
   const close = async (): Promise<void> => {
+    await taskManager.closeAll();
     control.close();
     sessions.close?.().catch(() => {});
     auth.stop();

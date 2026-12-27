@@ -115,6 +115,31 @@ describe("router + limiter", () => {
     setTimeout(() => ctrl.abort(), 20);
     await expect(router.select(req(), ctrl.signal)).rejects.toThrow(/aborted/i);
   });
+
+  it("auto-routes to best healthy live provider, skipping beta and cooling accounts", async () => {
+    const router = new RateLimitedRouter({
+      auth: fakeAuth([
+        { id: "qwen:main", provider: "qwen" },
+        { id: "longcat:main", provider: "longcat" },
+        { id: "deepseek:main", provider: "deepseek" },
+        { id: "claude:main", provider: "claude" },
+      ]),
+      config: { limits: { default: { rpm: 20, concurrency: 2 }, providers: {}, jitterMs: [0, 0] } } as never,
+      getAdapter: (id) => adapter(id),
+    });
+    const first = await router.select(normalizeRequest({ model: "auto", messages: [{ role: "user", content: "hi" }] }));
+    expect(first.providerId).toBe("claude");
+    router.onFailure(first, new ProviderRequestError("claude", "429", 429));
+    const second = await router.select(normalizeRequest({ model: "auto", messages: [{ role: "user", content: "hi" }] }));
+    expect(second.providerId).toBe("deepseek");
+    router.close();
+  });
+
+  it("normalizes reasoning_effort none/low/medium/high/max into explicit thinking flags", () => {
+    expect(normalizeRequest({ model: "auto", reasoning_effort: "none", messages: [{ role: "user", content: "hi" }] }).extras?.thinking).toBe(false);
+    expect(normalizeRequest({ model: "auto", reasoning_effort: "low", messages: [{ role: "user", content: "hi" }] }).extras?.thinking).toBe(true);
+    expect(normalizeRequest({ model: "auto", reasoning_effort: "max", messages: [{ role: "user", content: "hi" }] }).extras?.reasoningEffort).toBe("max");
+  });
 });
 
 afterAll(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } });

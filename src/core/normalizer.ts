@@ -150,8 +150,20 @@ export function normalizeRequest(raw: RawRequest): ChatRequest {
   }
   const messages = normalizeMessages(raw.messages);
   const tools = normalizeTools(raw);
-  const reasoning =
-    raw.reasoning_effort === "high" || raw.reasoning_effort === "medium" || raw.reasoning === true;
+  const rawEffort = typeof raw.reasoning_effort === "string" ? raw.reasoning_effort.toLowerCase().trim() : undefined;
+  const reasoningEffort =
+    rawEffort === "none" || rawEffort === "off"
+      ? "none"
+      : rawEffort === "low" || rawEffort === "medium" || rawEffort === "high" || rawEffort === "max"
+        ? rawEffort
+        : undefined;
+  const thinking =
+    reasoningEffort === "none" || raw.reasoning === false
+      ? false
+      : reasoningEffort !== undefined || raw.reasoning === true
+        ? true
+        : undefined;
+  const reasoning = thinking === true;
   return {
     id: typeof raw.id === "string" ? raw.id : `chatcmpl-${randomUUID()}`,
     model: raw.model.trim(),
@@ -165,6 +177,8 @@ export function normalizeRequest(raw: RawRequest): ChatRequest {
     ...(typeof raw.max_tokens === "number" ? { maxTokens: raw.max_tokens } : {}),
     extras: {
       includeUsage: raw.stream_options?.include_usage === true,
+      ...(thinking !== undefined ? { thinking } : {}),
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       ...Object.fromEntries(Object.entries(raw).filter(([k]) => !["model", "messages", "stream", "tools", "tool_choice"].includes(k))),
     },
   };

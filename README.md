@@ -12,6 +12,21 @@ Perplexity and experimental Copilot are implemented in beta.
 Docs & live overview: <https://a-m-a-n-m-i-t-t-a-l.github.io/aibridge> ·
 Source: <https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge>
 
+![aibridge dashboard — light mode overview](docs/images/dashboard-overview.png)
+
+<p>
+  <img src="docs/images/dashboard-overview-dark.png" alt="aibridge dashboard — dark mode overview" width="49%" />
+  <img src="docs/images/dashboard-chat.png" alt="aibridge AI Chat powered by assistant-ui with Auto Router and reasoning effort" width="49%" />
+</p>
+<p>
+  <img src="docs/images/dashboard-files.png" alt="aibridge workspace file browser and editor" width="49%" />
+  <img src="docs/images/dashboard-tasks.png" alt="aibridge long-running background task runner" width="49%" />
+</p>
+<p>
+  <img src="docs/images/tui-dashboard.png" alt="aibridge interactive Ink TUI" width="49%" />
+  <img src="docs/images/site-home.png" alt="aibridge documentation website (Cobalt theme)" width="49%" />
+</p>
+
 ```bash
 # run with NO arguments — the interactive TUI is the main interface
 npx aibridge
@@ -55,32 +70,51 @@ Running `aibridge` (or `aibridge tui`) opens a terminal dashboard:
 
 - **Providers** — every provider with logo chip + live session status
   (`✓ ready` / `✗ expired` / `◇ no login needed`), probed in the background.
-- **Chat** — pick a provider (⏎), stream answers with reasoning shown inline,
-  `/model` to switch models mid-conversation.
-- **Login** — run the capture flow from inside the TUI; the browser opens,
-  the dashboard wakes up when the session lands.
-- **Serve** — start/stop the gateway from the TUI with a live request log.
+- **Model picker (`m` / `Ctrl+M` / `/model`)** — switch models with arrow keys
+  on the dashboard (`m`) or mid-conversation inside chat (`/model` or `Ctrl+M`).
+- **Open dashboard (`u`)** — starts the local daemon if needed and opens
+  `http://127.0.0.1:8787/ui` directly in your browser.
+- **Chat** — pick a provider (⏎), stream answers with reasoning shown inline.
+- **Login (`l` / `R`)** — auto-detects your running Chrome/Brave/Edge CDP
+  session first (no relogin), or opens your installed browser cleanly with a
+  persistent profile (no Playwright download, no `--no-sandbox` banner).
+- **Serve (`s`)** — start/stop the gateway from the TUI with a live request log.
 
 Everything also exists as classic commands (below) for scripts.
 
 ## The daemon and the web dashboard
 
-`aibridge serve` now starts the **whole control plane**, not just the OpenAI
+`aibridge serve` starts the **whole control plane**, not just the OpenAI
 endpoint:
 
 ```
-http://127.0.0.1:8787/v1/chat/completions   OpenAI-compatible API
-http://127.0.0.1:8787/v1/models             model catalog
-http://127.0.0.1:8787/ui                    web dashboard (offline, self-contained)
+http://127.0.0.1:8787/v1/chat/completions   OpenAI-compatible API (supports "model": "auto" + reasoning_effort)
+http://127.0.0.1:8787/v1/models             model catalog (incl. "auto")
+http://127.0.0.1:8787/ui                    offline web dashboard (light + dark mode, charts, assistant-ui)
 http://127.0.0.1:8787/events                WebSocket event stream
-http://127.0.0.1:8787/api/*                 control REST API
+http://127.0.0.1:8787/api/*                 control, workspace file tools & background task API
 ```
 
-The dashboard has Overview, Providers, Accounts (add / re-auth), Sessions,
-Live Traffic, Orchestrator Runs, Files, Playground, Settings, Logs and a
-"Connect your tools" panel with copyable snippets. It is a single HTML file
-bundled into the package — no CDN, no build step, works offline. Try the
-Playground with `longcat/longcat-chat`; it needs no login.
+The bundled dashboard (`/ui`, built from `dashboard/` to `dist/ui/` — zero CDN
+calls, works fully offline) includes:
+
+- **Overview** — light & dark mode toggle, logged-in sessions strip with
+  one-click `Chat` / `Test`, `recharts` request/latency graphs and Session
+  Health arc gauge, live Activity Feed, and searchable providers table.
+- **AI Chat (`@assistant-ui/react`)** — defaults to **Auto Router**
+  (`"model": "auto"`, which ranks healthy live providers and shows which model
+  served each reply), includes a **Reasoning Effort** selector
+  (`Auto` / `Off` / `Low` / `Medium` / `High` / `Max`) whenever supported,
+  collapsible thinking blocks, markdown rendering, and inline approval cards
+  for local file edits (`list_files`, `read_file`, `write_file`, `edit_file`,
+  `search_files`) and background tasks (`run_task`, `get_task_status`).
+- **Files** — browse and edit files inside a configurable workspace root
+  (path-traversal and credential-file protected).
+- **Tasks** — run long-running shell commands with live streamed stdout/stderr,
+  stdin input, elapsed timer, exit codes, and process-tree kill.
+- **Traffic & Connect** — saved sessions, live WebSocket events, API key
+  generator, config editor, and copyable harness snippets (`curl`, Python,
+  JS/TS, opencode, Cline, Aider).
 
 Both UIs are thin clients of the same control API. Control routes require a
 per-session token (printed at startup and embedded in `/ui`); the daemon binds
@@ -236,9 +270,9 @@ official one; this project exists for personal interoperability.
 ## Development
 
 ```bash
-npm test            # 356 offline tests / 36 files (msw replays captured wire formats)
+npm test            # 367 offline tests / 37 files (msw replays captured wire formats)
 npx tsc --noEmit    # typecheck
-npm run build       # tsup → dist/ (ESM + types)
+npm run build       # tsup → dist/ + Vite dashboard → dist/ui/
 ```
 
 Agent/contributor context lives in [AGENTS.md](AGENTS.md); the reverse-engineered

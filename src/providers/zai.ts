@@ -692,8 +692,11 @@ export const zaiProvider: ProviderDefinition = {
     const url = page.url();
     if (!url.includes("chat.z.ai")) return false;
     try {
-      const token = await page.evaluate(() => window.localStorage.getItem("token"));
-      return Boolean(token);
+      const raw = await page.evaluate(() => window.localStorage.getItem("token"));
+      const token = typeof raw === "string" ? raw.trim() : "";
+      if (!token || token === "null" || token === "undefined" || token.length < 16) return false;
+      if (jwtPayloadOf(token).role === "guest") return false;
+      return true;
     } catch {
       return false;
     }

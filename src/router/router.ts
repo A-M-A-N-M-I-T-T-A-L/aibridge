@@ -13,10 +13,9 @@ import type {
   Credential,
 } from "../core/architecture-types.js";
 import type { Router, RouteTarget } from "../core/service-interfaces.js";
-import { resolveTarget } from "../core/registry.js";
+import { resolveTarget, getProvider, providers as registryProviders } from "../core/registry.js";
 import { loadSession } from "../core/session-store.js";
 import { authToCredential, legacyToAdapter, capabilitiesFor } from "../providers/adapter-bridge.js";
-import { getProvider } from "../core/registry.js";
 import type { AuthManager } from "../auth/manager.js";
 import type { BridgeConfig } from "../config/schema.js";
 import { sleep } from "../core/config.js";
@@ -65,6 +64,29 @@ export interface RouterOptions {
   onEvent?: (event: ControlEvent) => void;
   /** Maximum time to wait for a rate-limited account before failing over. */
   maxWaitMs?: number;
+}
+
+const AUTO_PROVIDER_PRIORITY: Record<string, number> = {
+  claude: 28,
+  deepseek: 26,
+  gemini: 24,
+  kimi: 20,
+  mistral: 18,
+  grok: 16,
+  mimo: 14,
+  tencent: 12,
+  meta: 10,
+  longcat: 6,
+  chatgpt: 4,
+  perplexity: 2,
+  qwen: 0,
+  zai: 0,
+  copilot: -2,
+};
+
+function isAutoModel(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  return m === "auto" || m === "aibridge/auto";
 }
 
 export class RateLimitedRouter implements Router {
@@ -141,6 +163,14 @@ export class RateLimitedRouter implements Router {
     s -= h.latencyEwmaMs / 50;
     s -= h.errorRate * 60;
     s -= h.failures * 10;
+    if (isAutoModel(request.model)) {
+      const provDef = registryProviders[c.account.provider];
+      s += AUTO_PROVIDER_PRIORITY[c.account.provider] ?? 0;
+      if (provDef?.beta) s -= 60;
+      if (provDef?.anonymous) s -= 4;
+      if (request.reasoningOutput && c.adapter.capabilities.reasoning !== "none") s += 16;
+      if (request.tools?.length && c.adapter.capabilities.contextTokens >= 64_000) s += 8;
+    }
     if (this.affinity.get(`${request.model}:${request.messages.length}`) === c.account.id) s += 25;
     return s + (c.account.priority ?? 0);
   }
@@ -152,7 +182,7 @@ export class RateLimitedRouter implements Router {
     const needsVision = request.messages.some((m) => m.parts?.some((p) => p.type === "image_url"));
     if (needsVision && !capabilities.images && !request.extras?.rerouteRequired) return false;
     if (request.extras?.rerouteRequired === "images" && !capabilities.images) return false;
-    if (request.reasoningOutput && capabilities.reasoning === "none") return false;
+    if (request.reasoningOutput && capabilities.reasoning === "none" && !isAutoModel(request.model)) return false;
     void model;
     return true;
   }
@@ -228,6 +258,16 @@ export class RateLimitedRouter implements Router {
   }
 
   private expandModels(request: ChatRequest): string[] {
+    if (isAutoModel(request.model)) {
+      const live: string[] = [];
+      const beta: string[] = [];
+      for (const p of Object.values(registryProviders)) {
+        const entry = `${p.id}/${p.defaultModel}`;
+        if (p.beta) beta.push(entry);
+        else live.push(entry);
+      }
+      return [...live, ...beta];
+    }
     const alias = request.aliases?.[request.model];
     if (alias) return alias.candidates;
     if (/^(swarm|orchestrator)\//.test(request.model)) return Object.keys(request.aliases ?? {}).slice(0, 1);

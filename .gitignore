@@ -30,6 +30,9 @@ website/node_modules/
 website/.astro/
 website/dist/
 
+# dashboard build
+dashboard/node_modules/
+
 # browser QA artifacts
 .playwright-mcp/
 .hallmark/

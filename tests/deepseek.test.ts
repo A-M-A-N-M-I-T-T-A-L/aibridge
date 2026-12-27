@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
-import { DeepSeekStreamParser, foldHistory } from "../src/providers/deepseek.js";
+import {
+  DeepSeekStreamParser,
+  deepseekProvider,
+  extractDeepSeekToken,
+  foldHistory,
+} from "../src/providers/deepseek.js";
 import { findLocalPowWasm, resolvePowWasmCandidates } from "../src/providers/deepseek/pow.js";
 
 /**
@@ -104,5 +109,52 @@ describe("deepseek PoW wasm resolution", () => {
     } finally {
       process.chdir(origCwd);
     }
+  });
+});
+
+describe("deepseek login token validation", () => {
+  const validToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.valid-token-value";
+  const fakePage = (url: string, raw: string | null) => ({
+    url: () => url,
+    evaluate: async () => raw,
+    goto: async () => {},
+    content: async () => "",
+    close: async () => {},
+  });
+
+  it("rejects signed-out JSON wrappers, placeholders, and short strings", () => {
+    expect(extractDeepSeekToken(null)).toBeNull();
+    expect(extractDeepSeekToken("")).toBeNull();
+    expect(extractDeepSeekToken("null")).toBeNull();
+    expect(extractDeepSeekToken("undefined")).toBeNull();
+    expect(extractDeepSeekToken("{}")).toBeNull();
+    expect(extractDeepSeekToken('{"value":null,"__version":"0"}')).toBeNull();
+    expect(extractDeepSeekToken('{"value":"","__version":"0"}')).toBeNull();
+    expect(extractDeepSeekToken("too-short")).toBeNull();
+    expect(extractDeepSeekToken(validToken)).toBe(validToken);
+    expect(extractDeepSeekToken(JSON.stringify({ value: validToken, __version: "0" }))).toBe(
+      validToken,
+    );
+  });
+
+  it("returns false on /sign_in and when userToken has null value, true for valid token on app", async () => {
+    expect(
+      await deepseekProvider.isLoggedIn(
+        fakePage("https://chat.deepseek.com/sign_in", JSON.stringify({ value: validToken })) as never,
+        null,
+      ),
+    ).toBe(false);
+    expect(
+      await deepseekProvider.isLoggedIn(
+        fakePage("https://chat.deepseek.com/", '{"value":null,"__version":"0"}') as never,
+        null,
+      ),
+    ).toBe(false);
+    expect(
+      await deepseekProvider.isLoggedIn(
+        fakePage("https://chat.deepseek.com/", JSON.stringify({ value: validToken })) as never,
+        null,
+      ),
+    ).toBe(true);
   });
 });

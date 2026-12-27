@@ -69,11 +69,15 @@ describe("daemon control plane", () => {
 
     const ui = await daemon.fastify.inject({ method: "GET", url: "/ui" });
     expect(ui.statusCode).toBe(200);
-    expect(ui.body).toContain("<title>aibridge");
-    expect(ui.body).toContain("x-aibridge-token");
-    expect(ui.body).not.toMatch(/webbridge/i);
-    expect(ui.body).toContain("raw.split(/;\\s*/)");
     expect(ui.body).toContain(token);
+    if (!fs.existsSync(path.resolve("dist", "ui", "index.html"))) {
+      expect(ui.body).toContain("<title>aibridge");
+      expect(ui.body).toContain("x-aibridge-token");
+      expect(ui.body).not.toMatch(/webbridge/i);
+      expect(ui.body).toContain("raw.split(/;\\s*/)");
+    } else {
+      expect(ui.body).toContain("__AIBRIDGE_TOKEN__");
+    }
   });
 
   it("allows GitHub Pages CORS origin and x-aibridge-token", async () => {
@@ -266,6 +270,113 @@ describe("daemon control plane", () => {
     expect(res.body).toContain('"reasoning_content":"thought"');
     expect(res.body).toContain('"total_tokens":3');
     expect(res.body).toContain("data: [DONE]");
+  });
+
+  it("surfaces sessions.json in /api/accounts, /api/providers, and /api/overview with telemetry", async () => {
+    const h = { "x-aibridge-token": token };
+    const accounts = await daemon.fastify.inject({ method: "GET", url: "/api/accounts", headers: h });
+    expect(accounts.statusCode).toBe(200);
+    expect(accounts.json().accounts.some((a: { id: string }) => a.id === "gwx:default")).toBe(true);
+
+    const provs = await daemon.fastify.inject({ method: "GET", url: "/api/providers", headers: h });
+    expect(provs.statusCode).toBe(200);
+    const gwxRow = provs.json().providers.find((p: { id: string }) => p.id === "gwx");
+    expect(gwxRow).toMatchObject({ id: "gwx", defaultModel: "gwx-m", saved: true, accountState: "ACTIVE" });
+    expect(gwxRow.requests).toBeGreaterThanOrEqual(1);
+
+    const overview = await daemon.fastify.inject({ method: "GET", url: "/api/overview", headers: h });
+    expect(overview.statusCode).toBe(200);
+    const body = overview.json();
+    expect(body.counts.saved).toBeGreaterThanOrEqual(1);
+    expect(body.counts.requests).toBeGreaterThanOrEqual(1);
+    expect(body.workspaceRoot).toBeTruthy();
+    expect(body.chart.timeline.length).toBeGreaterThanOrEqual(1);
+    expect(body.chart.byProvider.some((b: { provider: string }) => b.provider === "gwx")).toBe(true);
+
+    // Non-stream usage normalization check.
+    const ns = await daemon.fastify.inject({ method: "POST", url: "/v1/chat/completions", payload: {
+      model: "gwx/gwx-m", messages: [{ role: "user", content: "hi" }], stream: false,
+    } });
+    expect(ns.statusCode).toBe(200);
+    expect(ns.json().usage.total_tokens).toBe(3);
+  });
+
+  it("supports anonymous login, session removal, workspace file tools, and background tasks API", async () => {
+    const h = { "x-aibridge-token": token };
+    const prevWs = (await daemon.fastify.inject({ method: "GET", url: "/api/workspace", headers: h })).json().root as string;
+    const wsDir = fs.mkdtempSync(path.join(tmp, "ws-"));
+
+    const putWs = await daemon.fastify.inject({ method: "PUT", url: "/api/workspace", headers: h, payload: { root: wsDir } });
+    expect(putWs.statusCode).toBe(200);
+    expect(putWs.json().root).toBe(path.resolve(wsDir));
+
+    const toolsRes = await daemon.fastify.inject({ method: "GET", url: "/api/agent/tools", headers: h });
+    expect(toolsRes.statusCode).toBe(200);
+    expect(toolsRes.json().tools.length).toBe(7);
+
+    const writeRes = await daemon.fastify.inject({
+      method: "PUT", url: "/api/agent/file", headers: h,
+      payload: { path: "demo.txt", content: "hello dashboard\n" },
+    });
+    expect(writeRes.statusCode).toBe(200);
+    expect(writeRes.json().diffPreview).toContain("+hello dashboard");
+
+    const readRes = await daemon.fastify.inject({ method: "GET", url: "/api/agent/file?path=demo.txt", headers: h });
+    expect(readRes.statusCode).toBe(200);
+    expect(readRes.json().content).toBe("hello dashboard\n");
+
+    const listRes = await daemon.fastify.inject({ method: "GET", url: "/api/agent/files", headers: h });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().entries.some((e: { path: string }) => e.path === "demo.txt")).toBe(true);
+
+    const searchRes = await daemon.fastify.inject({ method: "GET", url: "/api/agent/search?q=dashboard", headers: h });
+    expect(searchRes.statusCode).toBe(200);
+    expect(searchRes.json().matches.length).toBe(1);
+
+    const blocked = await daemon.fastify.inject({ method: "GET", url: "/api/agent/file?path=../escape.txt", headers: h });
+    expect(blocked.statusCode).toBe(403);
+
+    const toolCall = await daemon.fastify.inject({
+      method: "POST", url: "/api/agent/tool", headers: h,
+      payload: { name: "edit_file", arguments: { path: "demo.txt", target: "dashboard", replacement: "aibridge" } },
+    });
+    expect(toolCall.statusCode).toBe(200);
+    expect(toolCall.json().replacements).toBe(1);
+
+    const cmd = process.platform === "win32" ? "Write-Output 'task-ok'; Start-Sleep -Seconds 10" : "echo 'task-ok'; sleep 10";
+    const startTask = await daemon.fastify.inject({
+      method: "POST", url: "/api/tasks", headers: h,
+      payload: { command: cmd, label: "api-task" },
+    });
+    expect(startTask.statusCode).toBe(200);
+    const taskId = startTask.json().id as string;
+    expect(taskId).toMatch(/^task_/);
+
+    const tasksList = await daemon.fastify.inject({ method: "GET", url: "/api/tasks", headers: h });
+    expect(tasksList.json().tasks.some((t: { id: string }) => t.id === taskId)).toBe(true);
+
+    const detail = await daemon.fastify.inject({ method: "GET", url: `/api/tasks/${taskId}`, headers: h });
+    expect(detail.statusCode).toBe(200);
+
+    const killed = await daemon.fastify.inject({ method: "POST", url: `/api/tasks/${taskId}/kill`, headers: h });
+    expect(killed.statusCode).toBe(200);
+
+    // Anonymous login + DELETE /api/providers/:id/session (100% offline via fake provider)
+    fake.anonymous = true;
+    try {
+      const anonLogin = await daemon.fastify.inject({ method: "POST", url: "/api/providers/gwx/login", headers: h });
+      expect(anonLogin.statusCode).toBe(200);
+      expect(anonLogin.json()).toMatchObject({ ok: true, mode: "anonymous", cookieCount: 0, port: null });
+    } finally {
+      fake.anonymous = false;
+    }
+    const delGwx = await daemon.fastify.inject({ method: "DELETE", url: "/api/providers/gwx/session", headers: h });
+    expect(delGwx.statusCode).toBe(200);
+    expect(delGwx.json().removedAccounts).toBeGreaterThanOrEqual(1);
+    const accountsAfter = await daemon.fastify.inject({ method: "GET", url: "/api/accounts", headers: h });
+    expect(accountsAfter.json().accounts.some((a: { id: string }) => a.id === "gwx:default")).toBe(false);
+
+    await daemon.fastify.inject({ method: "PUT", url: "/api/workspace", headers: h, payload: { root: prevWs } });
   });
 });
 

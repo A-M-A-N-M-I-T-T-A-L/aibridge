@@ -17,19 +17,28 @@ interface Msg {
 
 interface Props {
   provider: ProviderDefinition;
+  initialModel?: string;
+  onModelChange?: (model: string) => void;
   areaRows: number;
   onBack: () => void;
 }
 
-export function ChatScreen({ provider, areaRows, onBack }: Props) {
+export function ChatScreen({ provider, initialModel, onModelChange, areaRows, onBack }: Props) {
   const { stdout } = useStdout();
   const columns = stdout.columns ?? 100;
 
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
-  const [model, setModel] = useState<string>(provider.defaultModel);
+  const [model, setModel] = useState<string>(initialModel ?? provider.defaultModel);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSel, setPickerSel] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+
+  const openPicker = useCallback(() => {
+    setPickerSel(Math.max(0, provider.models.indexOf(model)));
+    setPickerOpen(true);
+  }, [model, provider.models]);
 
   const bufRef = useRef({ content: "", reasoning: "" });
   const abortRef = useRef<AbortController | null>(null);
@@ -76,13 +85,16 @@ export function ChatScreen({ provider, areaRows, onBack }: Props) {
         } else if (cmd === "model") {
           if (arg) {
             setModel(arg);
+            onModelChange?.(arg);
             setNotice(
               provider.models.includes(arg)
                 ? `model → ${arg}`
                 : `model → ${arg} (custom; known: ${provider.models.join(", ")})`,
             );
-          } else setNotice(`models: ${provider.models.join(" · ")}`);
-        } else setNotice("commands: /model <id> · /clear · /back");
+          } else {
+            openPicker();
+          }
+        } else setNotice("commands: /model [id] · /clear · /back");
         return;
       }
 
@@ -153,16 +165,34 @@ export function ChatScreen({ provider, areaRows, onBack }: Props) {
       setBusy(false);
       abortRef.current = null;
     },
-    [busy, model, provider, onBack],
+    [busy, model, provider, onBack, onModelChange, openPicker],
   );
 
   useInput((ch, key) => {
+    if (pickerOpen) {
+      if (key.upArrow) setPickerSel((s) => (s - 1 + provider.models.length) % provider.models.length);
+      else if (key.downArrow) setPickerSel((s) => (s + 1) % provider.models.length);
+      else if (key.return) {
+        const chosen = provider.models[pickerSel] ?? model;
+        setModel(chosen);
+        onModelChange?.(chosen);
+        setNotice(`model → ${chosen}`);
+        setPickerOpen(false);
+      } else if (key.escape || (key.ctrl && (ch === "c" || ch === "C"))) {
+        setPickerOpen(false);
+      }
+      return;
+    }
     if (key.ctrl && (ch === "c" || ch === "C")) {
       if (busy && abortRef.current) {
         abortRef.current.abort();
         return;
       }
       onBack();
+      return;
+    }
+    if (key.ctrl && (ch === "m" || ch === "M")) {
+      if (!busy) openPicker();
       return;
     }
     if (key.return) {
@@ -182,9 +212,26 @@ export function ChatScreen({ provider, areaRows, onBack }: Props) {
   });
 
   const width = Math.max(24, columns - 4);
+  const pickerRows = pickerOpen ? Math.min(provider.models.length + 2, 10) : 0;
   return (
     <Box flexDirection="column" height={areaRows}>
-      <Transcript msgs={msgs} provider={provider} model={model} width={width} budget={areaRows - 4} busy={busy} />
+      <Transcript msgs={msgs} provider={provider} model={model} width={width} budget={Math.max(4, areaRows - 4 - pickerRows)} busy={busy} />
+      {pickerOpen ? (
+        <Box flexDirection="column" borderStyle="single" borderColor={TUI.amber} paddingX={1}>
+          <Text color={TUI.amber} bold>
+            {`select model · ${provider.id} (↑↓ · ⏎ · esc)`}
+          </Text>
+          {provider.models.map((m, i) => (
+            <Box key={m} gap={1}>
+              <Text color={pickerSel === i ? TUI.amber : TUI.hairline}>{pickerSel === i ? "❯" : "·"}</Text>
+              <Text color={pickerSel === i ? TUI.ink : TUI.dim} bold={pickerSel === i}>
+                {m}
+              </Text>
+              {m === model ? <Text color={TUI.ok}>✓</Text> : null}
+            </Box>
+          ))}
+        </Box>
+      ) : null}
       <Box marginTop={1}>
         {notice ? <Text color={TUI.violet}>{notice} </Text> : null}
         <Text color={TUI.amber} bold>

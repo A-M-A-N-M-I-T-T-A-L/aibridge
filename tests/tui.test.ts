@@ -108,8 +108,31 @@ describe("TUI", () => {
         expect(frame).toContain(id);
       }
       expect(frame).toContain("select");
+      expect(frame).toContain("open /ui");
       expect(frame).not.toContain("beta/roadmap");
       expect(frame).not.toMatch(/webbridge/i);
+    } finally {
+      try {
+        instance.unmount();
+      } catch {
+        /* ignore */
+      }
+    }
+  }, 30000);
+
+  it("opens the dashboard model picker via m and selects a model", async () => {
+    const { stdout, stdin, instance } = await mount();
+    try {
+      stdin.type("m");
+      await wait(250);
+      const pickerFrame = stdout.frame();
+      expect(pickerFrame).toContain("select model ·");
+      stdin.type("\u001B[B"); // move to second model
+      await wait(150);
+      stdin.type("\r"); // select it
+      await wait(250);
+      expect(stdout.frame()).toContain("model ");
+      expect(stdout.frame()).toContain("→");
     } finally {
       try {
         instance.unmount();

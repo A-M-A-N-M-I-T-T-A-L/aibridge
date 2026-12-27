@@ -488,10 +488,12 @@ export const qwenProvider: ProviderDefinition = {
     const url = page.url();
     if (!url.includes("chat.qwen.ai")) return false;
     try {
-      const token =
+      const raw =
         (await page.evaluate(() => window.localStorage.getItem("token"))) ??
         (await page.evaluate(() => window.localStorage.getItem("active_token")));
-      return Boolean(token);
+      const token = typeof raw === "string" ? raw.trim() : "";
+      if (!token || token === "null" || token === "undefined" || token.length < 16) return false;
+      return true;
     } catch {
       return false;
     }

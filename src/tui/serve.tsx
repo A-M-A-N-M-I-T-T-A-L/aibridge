@@ -1,8 +1,30 @@
 import { useCallback, useState } from "react";
 import { Box, Text, useInput } from "ink";
+import { loadConfig } from "../config/index.js";
 import { createDaemon, type DaemonHandle } from "../daemon/index.js";
 import { TUI } from "./theme.js";
 import { Spinner } from "./spinner.js";
+
+export async function openUrlInBrowser(url: string): Promise<void> {
+  const { spawn } = await import("node:child_process");
+  const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+}
+
+export async function startDefaultDaemon(onLog?: (line: string) => void): Promise<DaemonHandle> {
+  const config = await loadConfig();
+  const g = await createDaemon({
+    port: config.server.port || 8787,
+    host: config.server.host || "127.0.0.1",
+    config,
+    logLevel: "info",
+    logRequests: true,
+    onLog,
+  });
+  await g.start();
+  return g;
+}
 
 interface Props {
   areaRows: number;
@@ -16,10 +38,24 @@ export function ServeScreen({ gateway, onBack, onGateway }: Props) {
   const [lines, setLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+
+  const startAndLog = useCallback(async (): Promise<DaemonHandle> => {
+    const g = await startDefaultDaemon((l) => setLines((prev) => [...prev.slice(-60), l]));
+    setGw(g);
+    onGateway(g);
+    setLines((prev) => [
+      ...prev.slice(-60),
+      `${g.url}/v1 — OPENAI_BASE_URL ready`,
+      `${g.url}/ui — aibridge dashboard (token: ${g.context.sessionToken.slice(0, 8)}…)`,
+    ]);
+    return g;
+  }, [onGateway]);
 
   const toggle = useCallback(async () => {
     if (busy) return;
     setError(undefined);
+    setNotice(undefined);
     if (gw) {
       setBusy(true);
       try {
@@ -34,28 +70,31 @@ export function ServeScreen({ gateway, onBack, onGateway }: Props) {
     }
     setBusy(true);
     try {
-      const g = await createDaemon({
-        host: "127.0.0.1",
-        logLevel: "info",
-        logRequests: true,
-        onLog: (l) => setLines((prev) => [...prev.slice(-60), l]),
-      });
-      await g.start();
-      setGw(g);
-      onGateway(g);
-      setLines((prev) => [
-        ...prev.slice(-60),
-        `${g.url}/v1 — OPENAI_BASE_URL ready`,
-        `${g.url}/ui — aibridge dashboard (token: ${g.context.sessionToken.slice(0, 8)}…)`,
-      ]);
+      await startAndLog();
     } catch (e) {
       setError((e as Error).message);
     }
     setBusy(false);
-  }, [busy, gw, onGateway]);
+  }, [busy, gw, onGateway, startAndLog]);
 
-  useInput((_ch, key) => {
+  const openUi = useCallback(async () => {
+    if (busy) return;
+    setError(undefined);
+    setBusy(true);
+    try {
+      const target = gw ?? (await startAndLog());
+      const uiUrl = `${target.url}/ui`;
+      await openUrlInBrowser(uiUrl);
+      setNotice(`opened ${uiUrl}`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  }, [busy, gw, startAndLog]);
+
+  useInput((ch, key) => {
     if (key.return) void toggle();
+    else if (ch === "u") void openUi();
     else if (key.escape && !busy) onBack();
   });
 
@@ -64,10 +103,16 @@ export function ServeScreen({ gateway, onBack, onGateway }: Props) {
       <Box gap={1}>
         <Text> </Text>
         <Text bold>aibridge gateway</Text>
-        {busy ? <Spinner label={gw ? "stopping…" : "starting…"} /> : null}
+        {busy ? <Spinner label={gw ? "working…" : "starting…"} /> : null}
         {gw ? <Text color={TUI.ok}>● live</Text> : error ? <Text color={TUI.bad}>✗ {error}</Text> : <Text dimColor>○ off</Text>}
-        <Text dimColor>{gw ? " — ⏎ stops it" : " — ⏎ starts it"}</Text>
+        <Text dimColor>{gw ? " — ⏎ stops · u opens /ui" : " — ⏎ starts · u starts & opens /ui"}</Text>
       </Box>
+      {notice ? (
+        <Box>
+          <Text> </Text>
+          <Text color={TUI.violet}>{notice}</Text>
+        </Box>
+      ) : null}
       {gw ? (
         <Box flexDirection="column" marginTop={0}>
           <Text> </Text>

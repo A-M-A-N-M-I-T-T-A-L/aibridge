@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { relaunchCommand } from "../core/chrome-cookies.js";
 import { brandFor, TUI } from "./theme.js";
 import { Spinner } from "./spinner.js";
 
@@ -28,11 +29,11 @@ export function LoginScreen({ pid, name, loginUrl, anonymous, running, lines, re
       <Text dimColor>
         {anonymous
           ? " anonymous provider — press ⏎ to capture a session with no browser required."
-          : " uses your installed Chrome/Brave/Edge (no Playwright download) or a running CDP browser; complete login there."}
+          : " checks a running CDP browser first, then falls back to an installed Chrome/Brave/Edge window."}
       </Text>
       {anonymous ? null : (
         <Text dimColor>
-          {` tip: if browser launch fails, run \`aibridge login ${pid} --from-chrome\` or \`--cookie "<header>"\`.`}
+          {` reuse your signed-in browser (--from-chrome): ${relaunchCommand(9222)}`}
         </Text>
       )}
       <Box marginTop={1} flexDirection="column">

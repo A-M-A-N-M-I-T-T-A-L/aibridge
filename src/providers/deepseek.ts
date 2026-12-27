@@ -240,6 +240,45 @@ export function deepseekBaseHeaders(authMeta?: Record<string, unknown>): Record<
   };
 }
 
+/**
+ * Extract a validated DeepSeek bearer token from `localStorage['userToken']`.
+ * DeepSeek writes `{"value":null,"__version":"0"}` when signed out, so we
+ * must verify `obj.value` is a non-empty string instead of falling back to raw.
+ */
+export function extractDeepSeekToken(raw: string | null): string | null {
+  if (raw == null) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let candidate: string | null = trimmed;
+  if (/^["{[]/.test(trimmed)) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed === "string") {
+        candidate = parsed;
+      } else if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const val = (parsed as Record<string, unknown>).value;
+        candidate = typeof val === "string" ? val : null;
+      } else {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  if (typeof candidate !== "string") return null;
+  const token = candidate.trim();
+  if (
+    !token ||
+    token === "null" ||
+    token === "undefined" ||
+    token === "{}" ||
+    token.length < 16
+  ) {
+    return null;
+  }
+  return token;
+}
+
 export const deepseekProvider: ProviderDefinition = {
   id: "deepseek",
   name: "DeepSeek (chat.deepseek.com)",
@@ -251,13 +290,10 @@ export const deepseekProvider: ProviderDefinition = {
 
   async isLoggedIn(page) {
     const url = page.url();
-    if (!url.includes("chat.deepseek.com")) return false;
+    if (!url.includes("chat.deepseek.com") || url.includes("/sign_in")) return false;
     try {
       const raw = await page.evaluate(() => window.localStorage.getItem("userToken"));
-      if (!raw) return false;
-      // value may be raw JWT or {"value": "..."}
-      const unwrapped = /^["{]/.test(raw) ? String(JSON.parse(raw)?.value ?? raw) : raw;
-      return Boolean(unwrapped);
+      return extractDeepSeekToken(raw) !== null;
     } catch {
       return false;
     }
@@ -265,8 +301,8 @@ export const deepseekProvider: ProviderDefinition = {
 
   async capture(page) {
     const raw = await page.evaluate(() => window.localStorage.getItem("userToken"));
-    if (!raw) throw new Error("deepseek: userToken not found in localStorage — is login complete?");
-    const token = /^["{]/.test(raw) ? String(JSON.parse(raw)?.value ?? raw) : raw;
+    const token = extractDeepSeekToken(raw);
+    if (!token) throw new Error("deepseek: userToken not found in localStorage — is login complete?");
     const rawCookie = (await page.evaluate(() => document.cookie)) ?? "";
     const cookies: Record<string, string> = {};
     for (const part of rawCookie.split(";")) {

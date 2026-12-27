@@ -2,13 +2,15 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { getProvider, providers } from "../core/registry.js";
 import { listSessions, loadSession, saveSession, sessionOverview } from "../core/session-store.js";
+import { captureFromRunningBrowser } from "../core/browser-capture.js";
+import { findCdpPort, relaunchCommand } from "../core/chrome-cookies.js";
 import { interactiveLogin } from "../core/login.js";
 import { setCopilotPromptSink } from "../providers/copilot.js";
 import type { DaemonHandle } from "../daemon/index.js";
 import { brandFor, TUI } from "./theme.js";
 import { ChatScreen } from "./chat.js";
 import { LoginScreen } from "./login.js";
-import { ServeScreen } from "./serve.js";
+import { openUrlInBrowser, ServeScreen, startDefaultDaemon } from "./serve.js";
 import { VERSION } from "../version.js";
 
 type View = "dashboard" | "chat" | "login" | "serve";
@@ -25,6 +27,11 @@ export function App(): ReactNode {
   const [saved, setSaved] = useState<string[]>([]);
   const [probe, setProbe] = useState<Record<string, Probe>>({});
   const [gateway, setGateway] = useState<DaemonHandle | null>(null);
+  const [selectedModels, setSelectedModels] = useState<Record<string, string>>({});
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [modelPickerSel, setModelPickerSel] = useState(0);
+  const [dashNotice, setDashNotice] = useState<string | undefined>(undefined);
+  const [openingUi, setOpeningUi] = useState(false);
 
   const [loginPid, setLoginPid] = useState("");
   const [loginRunning, setLoginRunning] = useState(false);
@@ -53,6 +60,26 @@ export function App(): ReactNode {
     void refresh();
   }, [refresh]);
 
+  const openUi = useCallback(async (): Promise<void> => {
+    if (openingUi) return;
+    setOpeningUi(true);
+    try {
+      let target = gateway;
+      if (!target) {
+        setDashNotice("starting gateway…");
+        target = await startDefaultDaemon();
+        setGateway(target);
+      }
+      const uiUrl = `${target.url}/ui`;
+      await openUrlInBrowser(uiUrl);
+      setDashNotice(`opened ${uiUrl}`);
+    } catch (e) {
+      setDashNotice(`✗ ${(e as Error).message}`);
+    } finally {
+      setOpeningUi(false);
+    }
+  }, [gateway, openingUi]);
+
   const startLogin = useCallback(
     async (pid: string): Promise<void> => {
       const prov = getProvider(pid);
@@ -61,12 +88,13 @@ export function App(): ReactNode {
       setLoginRunning(true);
       setLoginLines([]);
       setLoginResult(undefined);
+      const pushLine = (m: string) => setLoginLines((prev) => [...prev.slice(-30), m]);
       try {
         if (prov.anonymous && prov.captureNoBrowser) {
-          setLoginLines((prev) => [...prev, `${prov.id}: anonymous provider — capturing session without a browser…`]);
+          pushLine(`${prov.id}: anonymous provider — capturing session without a browser…`);
           // terminal-instruction flows (copilot device code) route their
           // lines into the login feed; reset so stray calls stay on stderr
-          setCopilotPromptSink((line) => setLoginLines((prev) => [...prev.slice(-30), line]));
+          setCopilotPromptSink(pushLine);
           try {
             const auth = await prov.captureNoBrowser();
             await saveSession(auth);
@@ -83,8 +111,32 @@ export function App(): ReactNode {
           void refresh();
           return;
         }
+        const cdpPort = await findCdpPort();
+        if (cdpPort !== undefined) {
+          pushLine(`found running browser on CDP port ${cdpPort} — checking ${prov.name}…`);
+          try {
+            const captured = await captureFromRunningBrowser(prov, cdpPort, {
+              loginTimeoutMs: 5_000,
+              loginPollMs: 400,
+            });
+            await saveSession(captured.auth);
+            let msg = `✓ captured ${prov.id} from running browser (port ${cdpPort})`;
+            try {
+              await prov.validate(captured.auth);
+            } catch (e) {
+              msg = `⚠ captured ${prov.id} (port ${cdpPort}), probe failed: ${(e as Error).message}`;
+            }
+            setLoginResult(msg);
+            void refresh();
+            return;
+          } catch (e) {
+            pushLine(`not signed in on CDP port ${cdpPort} (${(e as Error).message}) — opening browser window.`);
+          }
+        } else {
+          pushLine(`no CDP browser on port 9222 — to reuse your browser run: ${relaunchCommand(9222)}`);
+        }
         const auth = await interactiveLogin(prov, {
-          onStep: (m) => setLoginLines((prev) => [...prev.slice(-30), m]),
+          onStep: pushLine,
         });
         await saveSession(auth);
         let msg = `✓ logged in to ${prov.name}`;
@@ -118,15 +170,39 @@ export function App(): ReactNode {
     }
     // chat & serve own their input entirely
     if (view === "chat" || view === "serve") return;
+    if (view === "dashboard" && modelPickerOpen) {
+      const pid = IDS[sel] ?? IDS[0]!;
+      const models = providers[pid]!.models;
+      if (key.upArrow) setModelPickerSel((s) => (s - 1 + models.length) % models.length);
+      else if (key.downArrow) setModelPickerSel((s) => (s + 1) % models.length);
+      else if (key.return) {
+        const chosen = models[modelPickerSel] ?? providers[pid]!.defaultModel;
+        setSelectedModels((prev) => ({ ...prev, [pid]: chosen }));
+        setDashNotice(`model ${pid} → ${chosen}`);
+        setModelPickerOpen(false);
+      } else if (key.escape || input === "m") {
+        setModelPickerOpen(false);
+      }
+      return;
+    }
     if (key.upArrow) setSel((s) => (s - 1 + IDS.length) % IDS.length);
     else if (key.downArrow) setSel((s) => (s + 1) % IDS.length);
     else if (view === "dashboard") {
       if (key.return || input === "c") setView("chat");
-      else if (input === "l") setView("login");
+      else if (input === "m") {
+        const pid = IDS[sel] ?? IDS[0]!;
+        const prov = providers[pid]!;
+        const cur = selectedModels[pid] ?? prov.defaultModel;
+        setModelPickerSel(Math.max(0, prov.models.indexOf(cur)));
+        setModelPickerOpen(true);
+      } else if (input === "l") setView("login");
       else if (input === "s") setView("serve");
+      else if (input === "u") void openUi();
       else if (input === "r") void refresh();
-      else if (input === "R") void startLogin(IDS[sel] ?? IDS[0]!); // one-key re-auth
-      else if (input === "q") exit();
+      else if (input === "R") {
+        setView("login");
+        void startLogin(IDS[sel] ?? IDS[0]!); // one-key re-auth
+      } else if (input === "q") exit();
     } else if (view === "login") {
       if (key.return && !loginRunning) void startLogin(IDS[sel] ?? IDS[0]!);
       else if (key.escape) setView("dashboard");
@@ -136,16 +212,29 @@ export function App(): ReactNode {
 
   const selectedPid = IDS[sel] ?? IDS[0]!;
   const selected = providers[selectedPid]!;
+  const activeModel = selectedModels[selectedPid] ?? selected.defaultModel;
   const areaRows = Math.max(10, rows - 6);
 
   return (
     <Box flexDirection="column">
       <Header saved={saved.length} gateway={gateway} view={view} />
       <Box flexDirection="column" height={areaRows} overflow="hidden" paddingX={1}>
-        {view === "dashboard" ? <Dashboard sel={sel} saved={saved} probe={probe} /> : null}
+        {view === "dashboard" ? (
+          <Dashboard
+            sel={sel}
+            saved={saved}
+            probe={probe}
+            selectedModels={selectedModels}
+            modelPickerOpen={modelPickerOpen}
+            modelPickerSel={modelPickerSel}
+            notice={dashNotice}
+          />
+        ) : null}
         {view === "chat" ? (
           <ChatScreen
             provider={selected}
+            initialModel={activeModel}
+            onModelChange={(m) => setSelectedModels((prev) => ({ ...prev, [selectedPid]: m }))}
             areaRows={areaRows}
             onBack={() => {
               setView("dashboard");
@@ -174,7 +263,7 @@ export function App(): ReactNode {
           />
         ) : null}
       </Box>
-      <Footer view={view} selected={selectedPid} />
+      <Footer view={view} selected={selectedPid} modelPickerOpen={modelPickerOpen} />
     </Box>
   );
 }
@@ -222,7 +311,26 @@ function statusFor(id: string, saved: string[], probe: Record<string, Probe>): {
   return { s: "◌ login required", c: TUI.dim };
 }
 
-function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe: Record<string, Probe> }) {
+function Dashboard({
+  sel,
+  saved,
+  probe,
+  selectedModels,
+  modelPickerOpen,
+  modelPickerSel,
+  notice,
+}: {
+  sel: number;
+  saved: string[];
+  probe: Record<string, Probe>;
+  selectedModels: Record<string, string>;
+  modelPickerOpen: boolean;
+  modelPickerSel: number;
+  notice?: string;
+}) {
+  const selectedPid = IDS[sel] ?? IDS[0]!;
+  const selectedProv = providers[selectedPid]!;
+  const activeForSelected = selectedModels[selectedPid] ?? selectedProv.defaultModel;
   return (
     <Box flexDirection="column" paddingX={0}>
       <Box marginBottom={0}>
@@ -237,6 +345,7 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
           const p = providers[id]!;
           const st = statusFor(id, saved, probe);
           const brand = brandFor(id);
+          const active = selectedModels[id] ?? p.defaultModel;
           return (
             <Box key={id} gap={1}>
               <Text color={sel === i ? TUI.amber : TUI.hairline}>{sel === i ? "❯" : "·"}</Text>
@@ -248,29 +357,61 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
               <Box width={11}>
                 <Text color={sel === i ? TUI.ink : TUI.dim}>{id}</Text>
               </Box>
-              <Box width={26}>
+              <Box width={24}>
                 <Text color={st.c}>{st.s}</Text>
               </Box>
               <Text dimColor>
-                {String(p.models.length).padStart(2)} models · <Text dimColor>{p.name}</Text>
+                <Text color={sel === i ? TUI.amber : TUI.dim}>{active}</Text>
+                {` · ${String(p.models.length).padStart(2)} models`}
               </Text>
             </Box>
           );
         })}
       </Box>
+      {modelPickerOpen ? (
+        <Box flexDirection="column" marginTop={1} borderStyle="single" borderColor={TUI.amber} paddingX={1}>
+          <Text color={TUI.amber} bold>
+            {`select model · ${selectedPid} (↑↓ · ⏎ · esc)`}
+          </Text>
+          {selectedProv.models.map((m, i) => (
+            <Box key={m} gap={1}>
+              <Text color={modelPickerSel === i ? TUI.amber : TUI.hairline}>{modelPickerSel === i ? "❯" : "·"}</Text>
+              <Text color={modelPickerSel === i ? TUI.ink : TUI.dim} bold={modelPickerSel === i}>
+                {m}
+              </Text>
+              {m === activeForSelected ? <Text color={TUI.ok}>✓</Text> : null}
+            </Box>
+          ))}
+        </Box>
+      ) : notice ? (
+        <Box marginTop={1}>
+          <Text> </Text>
+          <Text color={notice.startsWith("✗") ? TUI.bad : TUI.violet}>{notice}</Text>
+        </Box>
+      ) : null}
     </Box>
   );
 }
 
-function Footer({ view, selected }: { view: View; selected: string }): ReactNode {
+function Footer({
+  view,
+  selected,
+  modelPickerOpen,
+}: {
+  view: View;
+  selected: string;
+  modelPickerOpen: boolean;
+}): ReactNode {
   const pairs: [string, string][] =
     view === "dashboard"
-      ? [["↑↓", "select"], ["⏎", `chat with ${selected}`], ["l", "login"], ["R", "re-auth"], ["s", "serve"], ["r", "re-probe"], ["q", "quit"]]
+      ? modelPickerOpen
+        ? [["↑↓", "model"], ["⏎", "select"], ["esc", "cancel"]]
+        : [["↑↓", "select"], ["⏎", `chat ${selected}`], ["m", "model"], ["l", "login"], ["R", "re-auth"], ["s", "serve"], ["u", "open /ui"], ["r", "re-probe"], ["q", "quit"]]
       : view === "login"
         ? [["↑↓", "provider"], ["⏎", "start login"], ["esc", "back"], ["q", "quit"]]
         : view === "serve"
-          ? [["⏎", "start/stop gateway"], ["esc", "back"]]
-          : [["enter", "send"], ["/model", "switch"], ["/back", "exit chat"], ["ctrl+c", "stop stream"]];
+          ? [["⏎", "start/stop"], ["u", "open /ui"], ["esc", "back"]]
+          : [["enter", "send"], ["ctrl+m", "model"], ["/model", "switch"], ["/back", "exit chat"], ["ctrl+c", "stop stream"]];
   return (
     <Box borderTop borderStyle="single" borderColor={TUI.hairline} paddingX={1} gap={1}>
       {pairs.map(([k, label], i) => (

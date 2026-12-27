@@ -115,12 +115,18 @@ export async function* handleChat(
     prepared.providerModel = target.model;
     prepared.accountId = target.accountId;
 
+    const explicitThinking =
+      typeof request.extras?.thinking === "boolean"
+        ? request.extras.thinking
+        : request.reasoningOutput
+          ? true
+          : undefined;
     if (services.sessions) {
       session = await services.sessions.resolve(prepared, target.accountId, target.capabilities);
     } else {
       const conv = await target.adapter.createConversation(target.credential, {
         model: target.model,
-        ...(request.reasoningOutput ? { thinking: true } : {}),
+        ...(explicitThinking !== undefined ? { thinking: explicitThinking } : {}),
       });
       session = {
         sessionId: `s_${randomUUID()}`,
@@ -140,8 +146,12 @@ export async function* handleChat(
     if (media.uploads.length) {
       outbound.attachments = [...(outbound.attachments ?? []), ...media.uploads];
     }
-    if (request.reasoningOutput) {
-      outbound.flags = { ...outbound.flags, think: true, ...(request.extras?.webSearch ? { search: true } : {}) };
+    if (explicitThinking !== undefined || request.extras?.webSearch) {
+      outbound.flags = {
+        ...outbound.flags,
+        ...(explicitThinking !== undefined ? { think: explicitThinking } : {}),
+        ...(request.extras?.webSearch ? { search: true } : {}),
+      };
     }
 
     const controller = new AbortController();
