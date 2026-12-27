@@ -230,7 +230,7 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
         <Text dimColor>select a provider and press ⏎ to chat — models resolve like </Text>
         <Text color={TUI.amber}>qwen3-max</Text>
         <Text dimColor> or </Text>
-        <Text color={TUI.amber}>zai/glm-4.7</Text>
+        <Text color={TUI.amber}>zai/glm-5.4</Text>
       </Box>
       <Box marginTop={1} flexDirection="column">
         {IDS.map((id, i) => {
@@ -245,7 +245,7 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
                   {" " + brand.glyph}
                 </Text>
               </Box>
-              <Box width={8}>
+              <Box width={11}>
                 <Text color={sel === i ? TUI.ink : TUI.dim}>{id}</Text>
               </Box>
               <Box width={26}>

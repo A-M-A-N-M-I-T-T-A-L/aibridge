@@ -8,20 +8,21 @@ import { b } from '../lib/base.js';
 const REPO = 'https://github.com/aibridge/aibridge';
 const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
 
-const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
+const jar = ['meta'];
 ---
 
 <Base
   title="Providers, aibridge"
-  description="Provider matrix for aibridge: four live captures (LongCat, Z.ai, Qwen, DeepSeek), Kimi, MiMo, ChatGPT, Copilot, Gemini and Grok in beta, Claude and Perplexity researched next, plus the roadmap tracked as research."
+  description="Provider matrix for aibridge: nine live captures (LongCat, DeepSeek, Gemini, MiMo, Kimi, Grok, Claude, Tencent AI Studio, Mistral), Qwen, Z.ai, ChatGPT, Perplexity and experimental Copilot in beta, and Meta AI tracked as roadmap research."
   active="providers"
 >
   <section class="page-head">
     <div class="wrap">
       <h1 data-rise>What’s on the wire,<br />and what’s still in the jar</h1>
       <p class="lede" data-rise style="--d:60ms">
-        Status is honest by column: a row is live when a session connects today,
-        and roadmap when it only exists as written capture research.
+        Status is honest by column: a row is live once a captured session completes
+        a live chat stream, beta while completions are blocked upstream or a live
+        session is still unverified, and roadmap when only research exists.
         <code>aibridge models</code> tells you the truth about your own accounts.
       </p>
       <div class="chip-river" data-reveal>
@@ -30,18 +31,18 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
       <dl class="tiers" data-reveal>
         <div class="tier">
           <dt class="tier-name">live</dt>
-          <dd class="tier-marks" aria-hidden="true">++++</dd>
-          <dd class="tier-num num">4</dd>
+          <dd class="tier-marks" aria-hidden="true">+++++++++</dd>
+          <dd class="tier-num num">9</dd>
         </div>
         <div class="tier">
           <dt class="tier-name">beta</dt>
-          <dd class="tier-marks is-beta" aria-hidden="true">++++++</dd>
-          <dd class="tier-num num">6</dd>
+          <dd class="tier-marks is-beta" aria-hidden="true">+++++</dd>
+          <dd class="tier-num num">5</dd>
         </div>
         <div class="tier">
           <dt class="tier-name">roadmap</dt>
-          <dd class="tier-marks is-roadmap" aria-hidden="true">++++++</dd>
-          <dd class="tier-num num">6</dd>
+          <dd class="tier-marks is-roadmap" aria-hidden="true">+</dd>
+          <dd class="tier-num num">1</dd>
         </div>
       </dl>
     </div>
@@ -77,33 +78,57 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
           </p>
         </li>
         <li data-reveal>
-          <h3>chat.z.ai, signed browser sessions</h3>
-          <p>
-            Every request is signed with a two-layer HMAC header and carries a
-            browser-shaped query string; the catalog now serves the
-            <strong>GLM-5.x</strong> family (glm-5.4, glm-5.3-flash, glm-5.3).
-            The chat endpoint also expects a browser-minted captcha token, so plain
-            HTTP completions report <code>FRONTEND_CAPTCHA_REQUIRED</code> until the
-            web app has minted one. Positional stream rewrites are buffered before
-            they reach your client.
-          </p>
-        </li>
-        <li data-reveal>
-          <h3>chat.qwen.ai, login with the account you have</h3>
-          <p>
-            A straight session capture: cookies and JWTs from your existing login.
-            The client tracks qwen’s SPA version header so captures survive routine
-            site updates; when the page changes under you, a relogin re-syncs and
-            the session returns.
-          </p>
-        </li>
-        <li data-reveal>
           <h3>chat.deepseek.com, full web session, PoW and all</h3>
           <p>
             The deepest capture of the set, including the proof-of-work step solved
             in a wasm worker off the critical path. Web-issued tokens here are
             shorter-lived (roughly a day), so count on the login window inviting
-            you back a little more often.
+            you back a little more often. Bare continuation frames in its SSE
+            stream are reassembled before your client sees them.
+          </p>
+        </li>
+        <li data-reveal>
+          <h3>gemini.google.com, batchexecute frames over rotating cookies</h3>
+          <p>
+            Google’s web stream is length-prefixed protobuf-ish frames rather than
+            SSE; the parser slices <code>N − 2</code> payloads so the length digit
+            of the next frame is never swallowed. Sessions rotate roughly every
+            40 minutes, so re-capture from your running browser with
+            <code>--from-chrome</code> or paste a fresh Cookie header.
+          </p>
+        </li>
+        <li data-reveal>
+          <h3>claude.ai, cookie jar to Anthropic-shaped SSE</h3>
+          <p>
+            Capture the full claude.ai cookie jar, discover the organization, create
+            a temporary conversation, post one flattened prompt to
+            <code>/completion</code>, then delete the conversation when the stream
+            stops. <code>thinking_delta</code> maps to reasoning and
+            <code>text_delta</code> to content; plain Node fetch works with the
+            genuine jar.
+          </p>
+        </li>
+        <li data-reveal>
+          <h3>aistudio.tencent.ai and mimo.mi.com, httpOnly browser sessions</h3>
+          <p>
+            Tencent Hunyuan’s studio keeps its token in an httpOnly
+            <code>hunyuan_token</code> cookie and talks to a separate API host
+            (<code>api.hy.tencent.ai</code>); each chat creates and deletes a
+            conversation. Xiaomi MiMo’s Studio uses its own cookie pair and
+            <code>ph</code> query param. <code>--from-chrome</code> merges the
+            browser jar so those hidden cookies come along.
+          </p>
+        </li>
+        <li data-reveal>
+          <h3>grok.com, kimi.ai and chat.mistral.ai, three different transports</h3>
+          <p>
+            Grok rides the <code>mgw</code> WebSocket gateway and resolves its user
+            id from the session endpoint. Kimi routes between a legacy
+            <code>refresh_token</code> REST flow and the newer
+            <code>kimi-auth</code> JWT. Mistral’s web app answers
+            newline-delimited length-prefixed JSON-Patch frames, and because
+            Cloudflare rejects plain Node fetch the adapter transparently falls back
+            to a headless Chromium context with the captured cookies injected.
           </p>
         </li>
       </ol>
@@ -115,25 +140,27 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
     <div class="wrap">
       <div class="section-head section-head-row" data-reveal>
         <div>
-          <h2>One capture away from live</h2>
+          <h2>Implemented, honest about the wall</h2>
         </div>
         <p class="lede">
-          Implemented and wire-tested, each waiting on a live session to graduate.
+          Adapters ship with wire tests, but live completions are blocked upstream or
+          still waiting on a signed-in capture.
         </p>
       </div>
       <div class="doc-prose" data-reveal>
         <p>
-          <strong>Kimi</strong> is implemented and wire-tested against an audited
-          reference, in two flavors: the classic <code>refresh_token</code> flow on
-          kimi.moonshot.cn (full features: conversations, files, agents) and the
-          newer <code>kimi-auth</code> JWT on www.kimi.com (basic chat over Connect
-          RPC). <strong>Xiaomi MiMo</strong> drives the AI Studio web session:
-          browser cookies there (the auth cookie is httpOnly, pulled from the
-          browser jar) feed the site’s own SSE chat endpoint, and inline thinking
-          tags split into proper reasoning deltas. Beside them sit
-          <strong>ChatGPT, GitHub Copilot, Gemini and Grok</strong>, implemented
-          and wire-tested, each waiting on a live session to graduate. All six are
-          marked beta until they survive live smoke tests with real accounts.
+          <strong>Qwen</strong> captures its localStorage JWT and SPA version, but
+          completions on this network hit Aliyun WAF’s
+          <code>FAIL_SYS_USER_VALIDATE</code> captcha (the real web UI is challenged
+          too). <strong>Z.ai</strong> signs every request with a two-layer HMAC
+          header and serves the <strong>GLM-5.x</strong> catalog, yet its chat
+          endpoint returns <code>FRONTEND_CAPTCHA_REQUIRED</code> until a browser
+          mints a captcha token. <strong>ChatGPT</strong> validates a live session
+          but needs a Sentinel Turnstile token to stream. <strong>Perplexity</strong>
+          is implemented and covered by 26 wire tests, waiting on a signed-in
+          browser session for its first live completion. <strong>GitHub
+          Copilot</strong> is experimental: only the device-flow start is verified
+          live, and completion needs a GitHub account with an active Copilot seat.
         </p>
       </div>
     </div>
@@ -147,18 +174,17 @@ const jar = ['claude', 'perplexity', 'lmarena', 'meta', 'tencent', 'vibes'];
           <h2>Names in the jar, not connected</h2>
         </div>
         <p class="lede">
-          Each one starts as written research and lands only when it holds a live
-          session, and not before.
+          Starts as written research and lands only when it holds a live session,
+          and not before.
         </p>
       </div>
       <div class="doc-prose" data-reveal>
         <p>
-          Claude and Perplexity both accept <em>sign in with Google</em>, and both
-          now have a fully decoded wire spec in research, but no adapter in the CLI
-          yet. Alongside them: LMArena, Meta, Tencent and Vibes, still earlier in
-          the queue. Each one starts as written research: capture strategy, WAF
-          behavior, session shape, expiry cadence. Nothing in this list connects
-          today.
+          <strong>Meta AI</strong> is the one roadmap entry left. Its current web
+          chat runs over the DGW WebSocket with server-validated frames, and the old
+          HTTP GraphQL chat path no longer exists; Meta also offers no Google login
+          on the consumer app. The spec stays in research and the registry entry
+          stays a stub.
         </p>
       </div>
       <div class="chip-river" data-reveal>

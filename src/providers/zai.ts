@@ -314,8 +314,9 @@ export const zaiProvider: ProviderDefinition = {
   loginUrl: "https://chat.z.ai/",
   models: zaiModels,
   defaultModel: "glm-5.4",
+  beta: true,
   notes:
-    "Sign in to chat.z.ai and capture from the browser; the chat endpoint requires a browser-minted captcha token (FRONTEND_CAPTCHA_REQUIRED on plain HTTP). Token = localStorage['token'].",
+    "Sign in to chat.z.ai and capture from the browser; the chat endpoint requires a browser-minted captcha token (FRONTEND_CAPTCHA_REQUIRED on plain HTTP). Token = localStorage['token']. Live capture/validate verified; completions blocked upstream on this network until a captcha token is minted by the browser.",
 
   async isLoggedIn(page) {
     const url = page.url();

@@ -1,5 +1,13 @@
 # Perplexity web (www.perplexity.ai) — reverse-engineered spec
 
+> **Implementation status (2026-12-26):** adapter built in
+> `src/providers/perplexity.ts` from this spec with 26 offline tests
+> (`tests/perplexity.test.ts`), including answer-source pinning, JSON-Patch
+> workflow diffs, citations and Cloudflare browser-context fallback. Live
+> verification is pending: the test Brave profile is signed out of
+> perplexity.ai (`/api/auth/session` returns `{}`). Sign in, then
+> `aibridge login perplexity --from-chrome 9222`.
+
 Primary sources (**all code-verified in this session, 2026-10-30**):
 
 - **pingo-industries/perplexity-web-api** — Rust, commit `d0011a6c` (2026-03-15,

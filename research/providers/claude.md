@@ -1,5 +1,12 @@
 # Claude web (claude.ai) — reverse-engineered spec
 
+> **Live verification (2026-12-25):** implemented in `src/providers/claude.ts`
+> and verified against a captured Brave session: org probe, temporary
+> conversation create/delete, and live streamed completion (`claude-sonnet-5`).
+> Contrary to the TLS blocker noted below, **plain Node fetch worked from this
+> machine** with the full browser cookie jar and browser headers — no TLS
+> sidecar was needed. `tests/claude.test.ts` replays the wire offline.
+
 Primary source (**code-verified in this session against `Claude2api` master @
 `6a9ea13`, pushed 2026-09-05** — the freshest and most complete of the five):
 

@@ -3,32 +3,34 @@ import { qwenProvider } from "../providers/qwen.js";
 import { zaiProvider } from "../providers/zai.js";
 import { deepseekProvider } from "../providers/deepseek.js";
 import { metaProvider } from "../providers/meta.js";
-import { vibesProvider } from "../providers/vibes.js";
 import { kimiProvider } from "../providers/kimi.js";
 import { grokProvider } from "../providers/grok.js";
 import { geminiProvider } from "../providers/gemini.js";
 import { copilotProvider } from "../providers/copilot.js";
 import { chatgptProvider } from "../providers/chatgpt.js";
-import { lmarenaProvider } from "../providers/lmarena.js";
 import { tencentProvider } from "../providers/tencent.js";
 import { mimoProvider } from "../providers/mimo.js";
 import { longcatProvider } from "../providers/longcat.js";
+import { claudeProvider } from "../providers/claude.js";
+import { mistralProvider } from "../providers/mistral.js";
+import { perplexityProvider } from "../providers/perplexity.js";
 
 export const providers: Record<string, ProviderDefinition> = {
   qwen: qwenProvider,
   zai: zaiProvider,
   deepseek: deepseekProvider,
   meta: metaProvider,
-  vibes: vibesProvider,
   kimi: kimiProvider,
   grok: grokProvider,
   gemini: geminiProvider,
   copilot: copilotProvider,
   chatgpt: chatgptProvider,
-  lmarena: lmarenaProvider,
   tencent: tencentProvider,
   mimo: mimoProvider,
   longcat: longcatProvider,
+  claude: claudeProvider,
+  mistral: mistralProvider,
+  perplexity: perplexityProvider,
 };
 
 export function getProvider(id: string): ProviderDefinition | undefined {

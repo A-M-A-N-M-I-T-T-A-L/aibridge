@@ -12,16 +12,27 @@ Provenance conventions used across all files:
 
 | file | provider / topic | verification |
 |---|---|---|
-| [qwen.md](providers/qwen.md) | chat.qwen.ai — chats/new + chat/completions SSE, WAF-sensitive body, JWT-in-cookie auth | code (4 repos) |
-| [zai.md](providers/zai.md) | chat.z.ai — 2-layer HMAC `x-signature`, `edit_content` positional rewrites → holdbackRunes=24 | code |
-| [deepseek.md](providers/deepseek.md) | chat.deepseek.com — device token, sha3 wasm PoW (vendored at `assets/deepseek-pow.wasm`), difficulty quirk | code + live PoW |
-| [mimo.md](providers/mimo.md) | api.xiaomimimo.com — free-ai bootstrap (sha256 device id), forced `stream:true`, memory-system gate | code + live |
-| [longcat.md](providers/longcat.md) | longcat.chat — oversea no-auth endpoint, 2-entry scaffold, 429-in-200-body, thinking-mode content runs | **live ✅ 2026-10-26** |
-| [kimi.md](providers/kimi.md) | kimi.moonshot.cn (legacy REST) + www.kimi.com (Connect RPC), token-shape routing, camouflage traffic | code (audited fork) |
-| [meta.md](providers/meta.md) | meta.ai — access token refresh, conversation flow | code (mir-ashiq) |
-| [vibes.md](providers/vibes.md) | vibes.com — awaiting spec | code (mir-ashiq) |
-| [discovery.md](providers/discovery.md) | grok (sso), gemini (batchexecute), copilot (device flow), chatgpt (backend-api), lmarena — evaluated, not yet implemented | code survey |
-| [cn-unknowns.md](providers/cn-unknowns.md) | Tencent aistudio (Hy3/Hy4), Xiaomi MiMo (done), LongCat (done) — capture plans | live probes |
+| [qwen.md](providers/qwen.md) | chat.qwen.ai — chats/new + chat/completions SSE, WAF-sensitive body, JWT-in-cookie auth (live capture/validate OK; chat blocked here by Aliyun WAF `FAIL_SYS_USER_VALIDATE`) | code (4 repos) + live |
+| [zai.md](providers/zai.md) | chat.z.ai — 2-layer HMAC `x-signature`, `edit_content` positional rewrites → holdbackRunes=24 (live capture/validate OK; chat blocked here by `FRONTEND_CAPTCHA_REQUIRED`) | code + live |
+| [deepseek.md](providers/deepseek.md) | chat.deepseek.com — device token, sha3 wasm PoW (vendored at `assets/deepseek-pow.wasm`), difficulty quirk | code + live chat 2026-12-25 |
+| [mimo.md](providers/mimo.md) | mimo.mi.com AI Studio web session — `mimo-mi-st_*` cookies, `react/chat` SSE (api.xiaomimimo.com free-ai v1 is dead) | code + live chat 2026-12-26 |
+| [longcat.md](providers/longcat.md) | longcat.chat — oversea no-auth endpoint, 2-entry scaffold, 429-in-200-body, thinking-mode content runs | **live ✅ 2026-10-26 / 2026-12-25** |
+| [kimi.md](providers/kimi.md) | kimi.ai — legacy `refresh_token` REST + www.kimi.com Connect RPC `kimi-auth` JWT, token-shape routing | code (audited fork) + live chat 2026-12-26 |
+| [grok.md](providers/grok.md) | grok.com — `sso` jar + `/api/auth/session` (uid in `session.userId`), `mgw` WSS gateway event pump | code + live chat 2026-12-26 |
+| [gemini.md](providers/gemini.md) | gemini.google.com — batchexecute/StreamGenerate `N = payload+2` framing, rotating `__Secure-1PSIDTS` session | code + live chat 2026-12-25 |
+| [chatgpt.md](providers/chatgpt.md) | chatgpt.com — session + `cf_clearance`, Sentinel Turnstile blocks plain HTTP chat | code + live validate |
+| [copilot.md](providers/copilot.md) | api.githubcopilot.com — GitHub OAuth device flow → short-lived Copilot token (experimental: only device-flow start verified live) | code + live start |
+| [claude.md](providers/claude.md) | claude.ai — full cookie jar, `/api/organizations`, temp conversation `/completion` Anthropic SSE | code + **live chat 2026-12-25** |
+| [mistral.md](providers/mistral.md) | chat.mistral.ai — cookie jar + `csrftoken`, `<len>:<json>` line frames + JSON-Patch over `/api/chat`, Cloudflare falls back to browser context | **live chat 2026-12-26** |
+| [tencent.md](providers/tencent.md) | aistudio.tencent.ai — httpOnly `hunyuan_token`, `api.hy.tencent.ai` generate/id → chat SSE → delete | **live chat 2026-12-26** |
+| [perplexity.md](providers/perplexity.md) | perplexity.ai — next-auth cookies, `/rest/sse/perplexity_ask` schematized workflow + answer blocks (adapter implemented; live session pending) | code (5 repos) |
+| [meta.md](providers/meta.md) | meta.ai — DGW WebSocket frames are server-validated and HTTP GraphQL chat is removed (not replayable; stays a stub) | code + live research |
+| [copilot-web.md](providers/copilot-web.md) | copilot.com consumer chat — WS + Sec-MS-GEC + hashcash/arithmetic PoW (research only) | code survey |
+| [discovery.md](providers/discovery.md) | landscape survey: reference repos, login options, ranked candidates | code survey |
+| [cn-unknowns.md](providers/cn-unknowns.md) | historical capture plans: Tencent AI Studio, Xiaomi MiMo, LongCat (superseded by live specs) | live probes |
+
+Removed from the roadmap on 2026-12-26: `vibes` (media-generation product, no
+Google login) and `lmarena` (needs a browser-minted reCAPTCHA v3 per request).
 
 ## Security notes (important)
 

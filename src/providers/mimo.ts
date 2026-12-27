@@ -1,104 +1,107 @@
 /**
- * Provider: Xiaomi MiMo — MiMo AI Studio web app (aistudio.xiaomimimo.com).
- * Implemented from the wire spec in research/providers/mimo.md §3 (v2,
- * code-verified against wtz44/mimo-free-api internal/mimo/web_client.go,
- * updated 2026-10-26).
+ * Provider: Xiaomi MiMo Studio — https://mimo.mi.com/studio
+ * Live-verified 2026-12-26 against a signed-in Brave session over raw CDP
+ * (cookie jar + POST /studio/open-apis/react/chat SSE captured from the real
+ * web UI and replayed from plain Node fetch).
  *
- * History: the old anonymous path (POST /api/free-ai/bootstrap + openai/chat,
- * model "mimo-auto") died on 2026-10-21 when Xiaomi retired the V2.5 free
- * tier; every model id on that endpoint now answers 400 "Unsupported model".
- * The free quota moved to the AI Studio WEB UI, which speaks:
+ * History: the old anonymous free-ai API (`api.xiaomimimo.com`) retired the
+ * V2.5 models on 2026-10-21. The free quota now lives in the MiMo Studio web
+ * app (previously documented as aistudio.xiaomimimo.com; the live host is
+ * `mimo.mi.com/studio`).
  *
- * - POST /open-apis/bot/chat?xiaomichatbot_ph=<ph>   (SSE; cookie session)
- *     cookie: userId + serviceToken + xiaomichatbot_ph (serviceToken/ph
- *     are quoted values; httpOnly, captured from the browser jar at login)
- *     body: {msgId, conversationId, query, messages:[], parentId, save,
- *            isEditedQuery, source:"STATION", scene:"STATION", isLocal,
- *            modelConfig:{enableThinking, webSearchStatus, model,
- *                         temperature, topP}, multiMedias:[]}
- * - GET /open-apis/user/info                          (validate probe)
- * - POST /open-apis/chat/conversation/save?…           (fire-and-forget)
- *
- * SSE events (event:/id:/data: triples): `message` {type:"text",content},
- * `usage` {promptTokens,completionTokens,totalTokens,nativeUsage}, `dialogId`.
- * Thinking arrives inline inside content wrapped in …; we convert
- * those to reasoning chunks (state machine + partial-tag holdback).
- *
- * Context: the upstream keeps server-side conversations. We send a FRESH
- * conversationId per request with parentId "0" and fold the whole transcript
- * into `query` (same approach as longcat / legacy kimi).
+ * Key facts:
+ * - Auth = the `mimo.mi.com` cookie jar: `mimo-mi-st_serviceToken` (httpOnly,
+ *   the credential), `mimo-mi-st_ph` (anti-tamper token, also sent as the
+ *   `?mimo-mi-st_ph=` query param), `mimo-mi-st_slh` + `userId` (on `.mi.com`).
+ *   `--from-chrome` merges the full jar (incl. httpOnly) through
+ *   Storage.getCookies.
+ * - Validate: GET `/studio/open-apis/user/mi/get` → `{code:0,data:{userId,...}}`.
+ * - Chat: POST `/studio/open-apis/react/chat?mimo-mi-st_ph=<ph>` with a fresh
+ *   hex32 `conversationId`/`msgId`, the flattened transcript as `query`, and
+ *   `modelConfig:{webSearchStatus, model, enableThinking?}`. SSE events:
+ *   `dialogId`, `message` (`reasoningContent` / `content`), `usage`, `finish`.
+ * - Catalog: GET `/studio/open-apis/bot/config` → `data.modelConfigList[].model`.
  */
-import { randomUUID } from "node:crypto";
-import type { ProviderDefinition, ChatChunk, ChatMessage, AuthData } from "../core/types.js";
+import { randomBytes } from "node:crypto";
+import type { ProviderDefinition, ChatChunk, ChatMessage, AuthData, BrowserPage } from "../core/types.js";
 import { http } from "../core/http.js";
 import { sseEvents } from "../core/sse.js";
 import { AuthExpiredError, ProviderRequestError } from "../core/errors.js";
 
-export const MIMO_ORIGIN = "https://aistudio.xiaomimimo.com";
-export const MIMO_CHAT_URL = `${MIMO_ORIGIN}/open-apis/bot/chat`;
-export const MIMO_USER_INFO_URL = `${MIMO_ORIGIN}/open-apis/user/info`;
-export const MIMO_SAVE_URL = `${MIMO_ORIGIN}/open-apis/chat/conversation/save`;
+export const MIMO_ORIGIN = "https://mimo.mi.com";
+export const MIMO_STUDIO = `${MIMO_ORIGIN}/studio`;
+export const MIMO_CHAT_URL = `${MIMO_STUDIO}/open-apis/react/chat`;
+export const MIMO_USER_INFO_URL = `${MIMO_STUDIO}/open-apis/user/mi/get`;
+export const MIMO_CONFIG_URL = `${MIMO_STUDIO}/open-apis/bot/config`;
+
+/** Live Studio cookies (captured 2026-12-26). */
+export const MIMO_COOKIE_SERVICE_TOKEN = "mimo-mi-st_serviceToken";
+export const MIMO_COOKIE_PH = "mimo-mi-st_ph";
 
 export const MIMO_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
-export const MIMO_SEC_CH_UA = `"Google Chrome";v="149", "Chromium";v="149", "Not)A;Brand";v="24"`;
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+export const MIMO_SEC_CH_UA = `"Google Chrome";v="159", "Chromium";v="159", "Not)A;Brand";v="24"`;
 
-/** Web models (novac 2026-10-27 spec §3.2; omni = v2.5 multimodal). */
-export const MIMO_MODEL_V25 = "mimo-v2.5";
-export const MIMO_MODEL_V25_PRO = "mimo-v2.5-pro";
+/** Live model catalog from `/studio/open-apis/bot/config` (2026-12-26). */
+export const mimoModels = [
+  "mimo-v2.6-pro",
+  "mimo-v2.6-flash",
+  "mimo-v2.6-pro-ultraspeed-studio",
+  "mimo-v2-pro",
+  "mimo-v2-flash-studio",
+  "mimo-v2-omni",
+  "mimo-v2.5-pro",
+  "mimo-v2.5",
+] as const;
 
-/** Verified defaults from the reference client. */
-export const MIMO_TEMPERATURE = 0.8;
-export const MIMO_TOP_P = 0.95;
+export const MIMO_DEFAULT_MODEL = "mimo-v2.6-pro";
 
 /* ------------------------------------------------------------------ *
- * Cookie assembly (verified shapes)
+ * Cookie helpers
  * ------------------------------------------------------------------ */
 
-/**
- * Header values exactly as the reference writes them: userId bare,
- * serviceToken + xiaomichatbot_ph RFC-quoted (Go %q formatting).
- */
-export function mimoCookieHeader(cookies: Record<string, string>): string {
-  const uid = cookies["userId"] ?? "";
-  const tok = cookies["serviceToken"] ?? "";
-  const ph = cookies["xiaomichatbot_ph"] ?? "";
-  const parts: string[] = [];
-  if (uid) parts.push(`userId=${uid}`);
-  if (tok) parts.push(`serviceToken=${JSON.stringify(tok)}`);
-  if (ph) parts.push(`xiaomichatbot_ph=${JSON.stringify(ph)}`);
-  return parts.join("; ");
+/** Which auth pieces a captured session still needs for chat. */
+export function missingMimoCookies(cookies: Record<string, string>): string[] {
+  const out: string[] = [];
+  if (!cookies[MIMO_COOKIE_SERVICE_TOKEN]) out.push(MIMO_COOKIE_SERVICE_TOKEN);
+  if (!cookies[MIMO_COOKIE_PH]) out.push(MIMO_COOKIE_PH);
+  return out;
 }
 
-/** Which pieces a captured session still needs for chat. */
-export function missingCookiePieces(cookies: Record<string, string>): string[] {
-  const out: string[] = [];
-  if (!cookies["userId"]) out.push("userId");
-  if (!cookies["serviceToken"]) out.push("serviceToken");
-  if (!cookies["xiaomichatbot_ph"]) out.push("xiaomichatbot_ph");
+/** Drop the irrelevant parent-domain cookies; keep only what the Studio API uses. */
+export function pickMimoCookies(jar: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(jar)) {
+    if (k.startsWith("mimo-mi-st_") || k === "userId") out[k] = v;
+  }
   return out;
 }
 
 /* ------------------------------------------------------------------ *
- * Model normalization (verified normalizeModel)
+ * Model normalization
  * ------------------------------------------------------------------ */
+
+const MIMO_MODEL_ALIASES: Record<string, string> = {
+  "": MIMO_DEFAULT_MODEL,
+  auto: MIMO_DEFAULT_MODEL,
+  mimo: MIMO_DEFAULT_MODEL,
+  "mimo-auto": MIMO_DEFAULT_MODEL,
+  "mimo-v2.5-omni": "mimo-v2-omni",
+  "mimo-v2-pro": "mimo-v2-pro",
+  "mimo-v2.5-pro": "mimo-v2.5-pro",
+  "mimo-v2.5": "mimo-v2.5",
+};
 
 export function normalizeMimoModel(model: string): string {
   const m = String(model || "").toLowerCase().trim();
-  if (m === "" || m === "auto" || m === "mimo-auto" || m === "mimo") return MIMO_MODEL_V25_PRO;
-  switch (m) {
-    case "mimo-v2.5":
-    case "mimo-v2.5-omni":
-    case "mimo-v2-omni":
-      return MIMO_MODEL_V25;
-    case "mimo-v2.5-pro":
-    case "mimo-v2-pro":
-      return MIMO_MODEL_V25_PRO;
-    default:
-      if (m.includes("omni") || (m.includes("v2.5") && !m.includes("pro"))) return MIMO_MODEL_V25;
-      if (m.includes("pro")) return MIMO_MODEL_V25_PRO;
-      return MIMO_MODEL_V25_PRO;
-  }
+  if (m in MIMO_MODEL_ALIASES) return MIMO_MODEL_ALIASES[m]!;
+  if ((mimoModels as readonly string[]).includes(m)) return m;
+  if (m.includes("ultraspeed")) return "mimo-v2.6-pro-ultraspeed-studio";
+  if (m.includes("6") && m.includes("flash")) return "mimo-v2.6-flash";
+  if (m.includes("6") && m.includes("pro")) return "mimo-v2.6-pro";
+  if (m.includes("omni")) return "mimo-v2-omni";
+  if (m.includes("pro")) return MIMO_DEFAULT_MODEL;
+  return "mimo-v2.6-flash";
 }
 
 /* ------------------------------------------------------------------ *
@@ -122,59 +125,93 @@ export function flattenMimoTranscript(messages: ChatMessage[]): string {
 }
 
 /* ------------------------------------------------------------------ *
- * Thinking-tag state machine (inline  content)
+ * Request body (live-verified shape)
  * ------------------------------------------------------------------ */
 
-const ANGLE_OPEN = String.fromCharCode(60); // "<" (avoids literal tag text in source)
-const ANGLE_CLOSE = String.fromCharCode(62); // ">"
-/** Inline reasoning wrapper the web stream embeds inside text content. */
-const THINK_OPEN = ANGLE_OPEN + "think" + ANGLE_CLOSE;
-const THINK_CLOSE = ANGLE_OPEN + "/" + "think" + ANGLE_CLOSE;
-
-/** Exposed for tests. */
-export const MIMO_THINK_OPEN = THINK_OPEN;
-export const MIMO_THINK_CLOSE = THINK_CLOSE;
-
-/**
- * Split a delta into content/reasoning parts given the current state.
- * Never retracts: text before  is content, inside → reasoning, after
- * the close → content again. Returns {content, reasoning, inThinking}.
- */
-export function splitThinkingChunk(
-  chunk: string,
-  inThinking: boolean,
-): { content: string; reasoning: string; inThinking: boolean } {
-  let content = "";
-  let reasoning = "";
-  for (;;) {
-    const wanted = inThinking ? THINK_CLOSE : THINK_OPEN;
-    const idx = chunk.indexOf(wanted);
-    if (idx === -1) {
-      if (inThinking) reasoning += chunk;
-      else content += chunk;
-      break;
-    }
-    if (inThinking) reasoning += chunk.slice(0, idx);
-    else content += chunk.slice(0, idx);
-    chunk = chunk.slice(idx + wanted.length);
-    inThinking = !inThinking;
-  }
-  return { content, reasoning, inThinking };
+export interface MimoChatBodyInput {
+  msgId: string;
+  conversationId: string;
+  query: string;
+  model: string;
+  thinking?: boolean;
+  webSearch?: boolean;
 }
 
-/**
- * Hold back a suffix that could be the start of a thinking tag so tags never
- * split across emitted chunks (same problem as zai's holdbackRunes).
- */
-export function holdbackPartialTag(text: string): { emit: string; hold: string } {
-  const max = THINK_OPEN.length - 1;
-  for (let keep = Math.min(max, text.length); keep > 0; keep--) {
-    const suffix = text.slice(text.length - keep);
-    if (THINK_OPEN.startsWith(suffix) || THINK_CLOSE.startsWith(suffix)) {
-      return { emit: text.slice(0, text.length - keep), hold: suffix };
+export function buildMimoChatBody(input: MimoChatBodyInput): Record<string, unknown> {
+  const modelConfig: Record<string, unknown> = {
+    webSearchStatus: input.webSearch ? "enabled" : "disabled",
+    model: input.model,
+  };
+  if (input.thinking === true) modelConfig.enableThinking = true;
+  return {
+    msgId: input.msgId,
+    conversationId: input.conversationId,
+    query: input.query,
+    isEditedQuery: false,
+    modelConfig,
+    multiMedias: [],
+  };
+}
+
+/** 32-hex ids (the web UI uses crypto.randomUUID().replaceAll('-', '')). */
+function hexId(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/** Browser-consistent headers; cookies travel via `auth` inside http(). */
+export function mimoHeaders(auth: AuthData, extra: Record<string, string> = {}): Record<string, string> {
+  const ua = auth.headers?.["user-agent"] ?? MIMO_UA;
+  return {
+    accept: "*/*",
+    "accept-language": "en-US,en;q=0.9",
+    "content-type": "application/json",
+    origin: MIMO_ORIGIN,
+    referer: `${MIMO_STUDIO}/`,
+    "x-timezone": "Asia/Shanghai",
+    "user-agent": ua,
+    ...extra,
+  };
+}
+
+async function readJsonSafe(resp: Response): Promise<Record<string, unknown> | null> {
+  const text = await resp.text().catch(() => "");
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readJar(page: BrowserPage, url: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const ctx = (
+    page as unknown as {
+      context?: () => { cookies?: (url?: string) => Promise<Array<{ name: string; value: string }>> };
+    }
+  ).context;
+  if (typeof ctx === "function") {
+    try {
+      const jar = (await ctx.call(page).cookies?.(url)) ?? [];
+      for (const c of jar) if (c?.name && typeof c.value === "string") out[c.name] = c.value;
+    } catch {
+      /* fall back to document.cookie */
     }
   }
-  return { emit: text, hold: "" };
+  try {
+    const raw = (await page.evaluate(() => document.cookie)) ?? "";
+    for (const part of raw.split(/;\s*/)) {
+      const eq = part.indexOf("=");
+      if (eq > 0) {
+        const k = part.slice(0, eq).trim();
+        if (!(k in out)) out[k] = part.slice(eq + 1).trim();
+      }
+    }
+  } catch {
+    /* page unreadable */
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ *
@@ -183,220 +220,164 @@ export function holdbackPartialTag(text: string): { emit: string; hold: string }
 
 export const mimoProvider: ProviderDefinition = {
   id: "mimo",
-  name: "Xiaomi MiMo (AI Studio)",
-  loginUrl: `${MIMO_ORIGIN}/`,
-  models: [MIMO_MODEL_V25_PRO, MIMO_MODEL_V25],
-  defaultModel: MIMO_MODEL_V25_PRO,
-  beta: true, // v2 web protocol code-verified vs wtz44/mimo-free-api; live smoke pending
+  name: "Xiaomi MiMo Studio",
+  loginUrl: `${MIMO_STUDIO}/#/c`,
+  models: mimoModels,
+  defaultModel: MIMO_DEFAULT_MODEL,
+  beta: false,
   notes:
-    "Free quota of the MiMo AI Studio web app, driven with your browser session " +
-    "(serviceToken is httpOnly and taken from the cookie jar at login). The old " +
-    "anonymous free-ai API was retired with the V2.5 models on 2026-10-21.",
+    "Xiaomi MiMo Studio web app (mimo.mi.com/studio). Capture the cookie jar with " +
+    "`aibridge login mimo --from-chrome [port]` — `mimo-mi-st_serviceToken` is httpOnly, " +
+    "`mimo-mi-st_ph` is also sent as a query param. Models are served from the Studio " +
+    "web catalog (mimo-v2.6-pro default; thinking:true sends enableThinking).",
 
-  async isLoggedIn(page): Promise<boolean> {
+  async isLoggedIn(page: BrowserPage): Promise<boolean> {
+    if (!/mimo\.mi\.com\/studio/.test(page.url())) return false;
     try {
-      if (!/aistudio\.xiaomimimo\.com/.test(page.url())) return false;
-      const jarFn = (
-        page as unknown as {
-          context?: () => { cookies: () => Promise<{ name: string; value: string; domain: string }[]> };
-        }
-      ).context;
-      if (typeof jarFn !== "function") {
-        // structural page (tests): fall back to readable cookies
-        const cookie = (await page.evaluate(() => document.cookie)) ?? "";
-        return /(?:^|;\s*)userId=/.test(cookie);
-      }
-      const jar = await jarFn.call(page).cookies();
-      // serviceToken is the auth marker; it is httpOnly so document.cookie lies
-      return jar.some((c) => c.name === "serviceToken");
+      const jar = await readJar(page, `${MIMO_STUDIO}/`);
+      return Boolean(jar[MIMO_COOKIE_SERVICE_TOKEN]);
     } catch {
       return false;
     }
   },
 
-  async capture(page): Promise<AuthData> {
-    const rawCookie = (await page.evaluate(() => document.cookie)) ?? "";
-    const cookies: Record<string, string> = {};
-    for (const part of rawCookie.split(/;\s*/)) {
-      const eq = part.indexOf("=");
-      if (eq > 0) cookies[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
-    }
-    // httpOnly pieces (serviceToken, often the ph) arrive via the login-flow
-    // jar merge in src/core/login.ts; nothing else needed here.
-    if (!cookies["userId"] && !cookies["serviceToken"]) {
+  async capture(page: BrowserPage): Promise<AuthData> {
+    const jar = await readJar(page, `${MIMO_STUDIO}/`);
+    const cookies = pickMimoCookies(jar);
+    if (!cookies[MIMO_COOKIE_SERVICE_TOKEN]) {
       throw new Error(
-        "mimo: no userId/serviceToken cookies on aistudio.xiaomimimo.com — log in with your Xiaomi account, send one message in the web chat, then re-run aibridge login mimo",
+        "mimo: no mimo-mi-st_serviceToken cookie in the mimo.mi.com jar — sign in at https://mimo.mi.com/studio/, " +
+          "then re-run aibridge login mimo",
       );
     }
     return {
       provider: "mimo",
       origin: MIMO_ORIGIN,
       cookies,
-      token: undefined,
       headers: {},
       meta: {},
       capturedAt: new Date().toISOString(),
     };
   },
 
-  async validate(auth): Promise<void> {
-    const cookie = mimoCookieHeader(auth.cookies);
-    if (!cookie) throw new AuthExpiredError("mimo", "no cookies on session — re-run aibridge login mimo");
+  async validate(auth: AuthData): Promise<void> {
+    if (!auth.cookies[MIMO_COOKIE_SERVICE_TOKEN]) {
+      throw new AuthExpiredError("mimo", "no mimo-mi-st_serviceToken cookie on session — re-run aibridge login mimo");
+    }
     const resp = await http(MIMO_USER_INFO_URL, {
-      auth: { ...auth, token: undefined },
-      headers: {
-        cookie,
-        origin: MIMO_ORIGIN,
-        referer: `${MIMO_ORIGIN}/`,
-        "x-timezone": "Asia/Shanghai",
-        "user-agent": MIMO_UA,
-        "sec-ch-ua": MIMO_SEC_CH_UA,
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
-      },
-      timeoutMs: 15_000,
+      auth,
+      method: "GET",
+      headers: mimoHeaders(auth, { accept: "application/json" }),
+      timeoutMs: 20_000,
     });
+    if (resp.status === 401 || resp.status === 403 || resp.status === 461) {
+      throw new AuthExpiredError("mimo", `user/mi/get HTTP ${resp.status}`);
+    }
     if (!resp.ok) {
-      const t = await resp.text().catch(() => "");
-      throw new AuthExpiredError("mimo", `user/info ${resp.status}: ${t.slice(0, 200)}`);
+      const body = await resp.text().catch(() => "");
+      throw new ProviderRequestError("mimo", `user/mi/get HTTP ${resp.status}: ${body.slice(0, 300)}`, resp.status, body);
+    }
+    const json = await readJsonSafe(resp);
+    if (typeof json?.["code"] === "number" && json["code"] !== 0) {
+      throw new AuthExpiredError("mimo", `user/mi/get code=${json["code"]} ${String(json["msg"] ?? "")}`);
+    }
+    const data = (json?.["data"] ?? {}) as Record<string, unknown>;
+    if (!data["userId"] && !json?.["userId"]) {
+      throw new AuthExpiredError("mimo", "user/mi/get returned no userId");
     }
   },
 
   async *chat(auth, messages, opts): AsyncGenerator<ChatChunk> {
-    const missing = missingCookiePieces(auth.cookies);
-    if (missing.length === 3) {
-      throw new AuthExpiredError("mimo", "no cookies on session — re-run aibridge login mimo");
+    if (!auth.cookies[MIMO_COOKIE_SERVICE_TOKEN]) {
+      throw new AuthExpiredError("mimo", "no mimo-mi-st_serviceToken cookie on session — re-run aibridge login mimo");
     }
-    if (missing.includes("xiaomichatbot_ph")) {
+    const ph = auth.cookies[MIMO_COOKIE_PH];
+    if (!ph) {
       throw new ProviderRequestError(
         "mimo",
-        "no xiaomichatbot_ph cookie — open the web chat, send one message, then re-run aibridge login mimo",
+        `no ${MIMO_COOKIE_PH} cookie — open the MiMo Studio web chat, send one message, then re-run aibridge login mimo`,
       );
     }
 
     const model = normalizeMimoModel(opts.model || this.defaultModel);
-    const query = flattenMimoTranscript(messages);
-    const conversationId = randomUUID();
-    const msgId = randomUUID();
-    // verified: the ph travels both in the cookie and the URL query
-    const chatUrl = `${MIMO_CHAT_URL}?xiaomichatbot_ph=${encodeURIComponent(auth.cookies["xiaomichatbot_ph"] ?? "")}`;
+    const body = buildMimoChatBody({
+      msgId: hexId(),
+      conversationId: hexId(),
+      query: flattenMimoTranscript(messages),
+      model,
+      thinking: opts.thinking === true,
+      webSearch: opts.webSearch === true,
+    });
+    const url = `${MIMO_CHAT_URL}?${MIMO_COOKIE_PH}=${encodeURIComponent(ph)}`;
 
-    const resp = await http(chatUrl, {
-      auth: { ...auth, token: undefined },
-      headers: {
-        cookie: mimoCookieHeader(auth.cookies),
-        origin: MIMO_ORIGIN,
-        referer: `${MIMO_ORIGIN}/`,
-        "x-timezone": "Asia/Shanghai",
-        "user-agent": MIMO_UA,
-        "sec-ch-ua": MIMO_SEC_CH_UA,
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
-      },
-      json: {
-        msgId,
-        conversationId,
-        query,
-        messages: [],
-        parentId: "0",
-        save: true,
-        isEditedQuery: false,
-        source: "STATION",
-        scene: "STATION",
-        isLocal: false,
-        modelConfig: {
-          enableThinking: opts.thinking === true,
-          webSearchStatus: opts.webSearch ? "enabled" : "disabled",
-          model,
-          temperature: typeof opts.temperature === "number" ? opts.temperature : MIMO_TEMPERATURE,
-          topP: MIMO_TOP_P,
-        },
-        multiMedias: [],
-      },
+    const resp = await http(url, {
+      auth,
+      method: "POST",
+      headers: mimoHeaders(auth, {
+        accept: "text/event-stream, application/json",
+        "content-type": "application/json",
+      }),
+      json: body,
+      timeoutMs: 300_000,
       signal: opts.signal,
     });
-
+    if (resp.status === 401 || resp.status === 403 || resp.status === 461) {
+      const t = await resp.text().catch(() => "");
+      throw new AuthExpiredError("mimo", `react/chat HTTP ${resp.status}: ${t.slice(0, 200)}`);
+    }
     if (!resp.ok) {
       const t = await resp.text().catch(() => "");
-      if (resp.status === 401 || resp.status === 403) {
-        throw new AuthExpiredError("mimo", `bot/chat ${resp.status}: ${t.slice(0, 200)}`);
-      }
-      throw new ProviderRequestError("mimo", `bot/chat HTTP ${resp.status}: ${t.slice(0, 300)}`, resp.status, t);
+      throw new ProviderRequestError("mimo", `react/chat HTTP ${resp.status}: ${t.slice(0, 300)}`, resp.status, t);
     }
+    if (!resp.body) throw new ProviderRequestError("mimo", "react/chat returned an empty body");
 
-    let inThinking = false;
-    let hold = "";
-    let emitted = 0;
-
+    let usageSent = false;
     for await (const ev of sseEvents(resp, opts.signal)) {
-      if (ev.event === "dialogId") continue;
-      if (ev.data === "") continue;
-      if (ev.event === "usage" || (!ev.event && ev.data.includes('"completionTokens"'))) {
-        let parsed: unknown;
-        try { parsed = JSON.parse(ev.data); } catch { continue; }
-        const u = parsed as { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+      const raw = ev.data.trim();
+      const event = ev.event ?? "";
+      if (!raw) continue;
+      if (event === "dialogId") continue;
+      if (event === "finish" || raw === "[DONE]") break;
+      if (event === "error") {
+        let msg = raw.slice(0, 300);
+        try {
+          const j = JSON.parse(raw) as { content?: string; message?: string };
+          msg = j.content ?? j.message ?? msg;
+        } catch {
+          /* raw text */
+        }
+        throw new ProviderRequestError("mimo", `stream error: ${msg}`);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      if (event === "usage") {
+        if (usageSent) continue;
+        const u = parsed as {
+          promptTokens?: number;
+          completionTokens?: number;
+          totalTokens?: number;
+        };
         if (typeof u.totalTokens === "number") {
+          usageSent = true;
           yield {
             content: "",
             usage: {
               prompt_tokens: u.promptTokens ?? 0,
-              completion_tokens: u.completionTokens ?? emitted,
+              completion_tokens: u.completionTokens ?? 0,
               total_tokens: u.totalTokens,
             },
           };
         }
         continue;
       }
-      // message events (and unnamed text events to be safe)
-      let parsed: unknown;
-      try { parsed = JSON.parse(ev.data); } catch { continue; }
-      const m = parsed as { type?: string; content?: string };
-      if (m.type !== "text" || !m.content) continue;
-      let text = hold + m.content.replace(/\u0000/g, "");
-      hold = "";
-      // surface everything except a suffix that might be a partial tag opener
-      const hb = holdbackPartialTag(text);
-      text = hb.emit;
-      hold = hb.hold;
-      const part = splitThinkingChunk(text, inThinking);
-      inThinking = part.inThinking;
-      if (part.content) {
-        emitted += part.content.length;
-        yield { content: part.content };
-      }
-      if (part.reasoning) yield { reasoning: part.reasoning };
+      // event:message frames: {messageType:"assistant", reasoningContent|content}
+      const m = parsed as { messageType?: string; reasoningContent?: string; content?: string };
+      if (m.reasoningContent) yield { reasoning: m.reasoningContent.replace(/\u0000/g, "") };
+      if (m.content) yield { content: m.content.replace(/\u0000/g, "") };
     }
-    if (hold) {
-      // unterminated tag at stream end → surface verbatim
-      yield { content: hold };
-    }
-
-    // best-effort save so the web UI history matches (reference does this)
-    saveConversation(auth, conversationId, query);
   },
 };
-
-/* best-effort conversation save (keeps the web UI history coherent) */
-export function saveConversation(auth: AuthData, conversationId: string, query: string): void {
-  void Promise.resolve()
-    .then(async () => {
-      await http(`${MIMO_SAVE_URL}?xiaomichatbot_ph=${encodeURIComponent(auth.cookies["xiaomichatbot_ph"] ?? "")}`, {
-        auth: { ...auth, token: undefined },
-        headers: {
-          cookie: mimoCookieHeader(auth.cookies),
-          origin: MIMO_ORIGIN,
-          referer: `${MIMO_ORIGIN}/`,
-          "x-timezone": "Asia/Shanghai",
-          "user-agent": MIMO_UA,
-        },
-        json: {
-          conversationId,
-          title: query.slice(0, 30),
-          type: "chat",
-          multiMedias: [],
-        },
-        timeoutMs: 15_000,
-      });
-    })
-    .catch(() => {});
-}

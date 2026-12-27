@@ -74,7 +74,11 @@ export const qwenProvider: ProviderDefinition = {
   loginUrl: "https://chat.qwen.ai/",
   models: qwenModels,
   defaultModel: "qwen3.8-max",
-  notes: "JWT in localStorage['token']. Cookie-based auth (token=<JWT>). ~60-day tokens.",
+  beta: true,
+  notes:
+    "JWT in localStorage['token']. Cookie-based auth (token=<JWT>). ~60-day tokens. " +
+    "Live session capture/validate verified; completions are currently blocked upstream by the " +
+    "Aliyun WAF FAIL_SYS_USER_VALIDATE captcha on this network (also blocks the real web UI).",
 
   async isLoggedIn(page) {
     const url = page.url();

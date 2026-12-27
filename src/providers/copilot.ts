@@ -306,8 +306,9 @@ export const copilotProvider: ProviderDefinition = {
   anonymous: true,
   beta: true,
   notes:
+    "Experimental — needs a GitHub account with an active Copilot seat; only the device-flow start has been verified live. " +
     "OAuth device flow (no browser): `aibridge login copilot` prints a code to authorize on github.com/login/device. " +
-    "Needs an active Copilot subscription on the GitHub account. Model catalog refreshes live at validate; " +
+    "Model catalog refreshes live at validate; " +
     "max_tokens is sent as max_completion_tokens (newer models reject the legacy field).",
 
   async isLoggedIn() {

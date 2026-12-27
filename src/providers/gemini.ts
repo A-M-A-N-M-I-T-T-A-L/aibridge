@@ -357,8 +357,9 @@ export const geminiProvider: ProviderDefinition = {
   models: geminiModels,
   defaultModel: "gemini-flash",
   notes:
-    "Login IS a Google account — use `aibridge login gemini --chrome` (close Chrome first) for 1-click SSO. Cookies are httpOnly; capture relies on the browser jar merge.",
-  beta: true,
+    "Live chat verified 2026-12-25 (stream + non-stream via `--from-chrome`). " +
+    "Login IS a Google account — use `aibridge login gemini --chrome` (close Chrome first) for 1-click SSO. " +
+    "Cookies are httpOnly and sessions rotate ~40 min; re-capture with `--from-chrome` or `--cookie`.",
 
   async isLoggedIn(page) {
     const url = page.url();

@@ -16,7 +16,7 @@ export const metaProvider: ProviderDefinition = stubProvider({
   models: ["llama-4", "llama-4-maverick", "llama-4-scout"],
   defaultModel: "llama-4",
   notes:
-    "Llama 4 web chat. Anonymous anonymous access needs datr cookie + lsd token + correct GraphQL doc_id.",
+    "Roadmap stub. Live research confirmed chat runs over the DGW WebSocket with server-validated frames and the old HTTP GraphQL chat path was removed, so captured cookies cannot complete a chat; meta.ai also offers no Google login on the consumer app.",
 });
 
 export const META = META_ORIGIN;

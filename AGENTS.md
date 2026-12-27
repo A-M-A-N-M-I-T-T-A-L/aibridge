@@ -13,8 +13,9 @@
 ## What this project is
 
 `aibridge` (repo dir `websession_as_api`) is an npm package + Ink TUI + CLI + local
-gateway that turns **AI chat websites** (Qwen, Z.ai GLM, DeepSeek, Xiaomi MiMo,
-LongCat, Kimi, Grok, Gemini, consumer Copilot, ChatGPT, …) into **OpenAI-compatible
+gateway that turns **AI chat websites** (LongCat, DeepSeek, Gemini, Xiaomi MiMo,
+Kimi, Grok, Claude, Tencent AI Studio, Mistral, Qwen, Z.ai GLM, ChatGPT,
+Perplexity, experimental GitHub Copilot, …) into **OpenAI-compatible
 local APIs**. It captures the user's browser login session, stores it in
 `~/.aibridge/sessions.json` (env `AIBRIDGE_HOME`), drives the provider's own web
 endpoints, and re-authenticates when sessions expire. The project was renamed from
@@ -32,7 +33,7 @@ npm package name `websession` was reserved for this project; publishing still pe
 
 ```bash
 npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run — 221 tests / 29 files, all offline (msw + fake-terminal TUI + fake-CDP capture)
+npm test               # vitest run — 286 tests / 33 files, all offline (msw + fake-terminal TUI + fake-CDP capture)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # TUI (primary UI): node dist/cli.js
@@ -56,9 +57,10 @@ src/
     service-interfaces.ts  injectable service contracts (tools / sessions / router / attachments)
     normalizer.ts, pipeline.ts, stream-translator.ts, provider-events.ts   §5 pipeline
     types.ts        ProviderDefinition / AuthData / ChatChunk / ChatOptions / BrowserPage
-    registry.ts     provider registry (14 providers), resolveTarget("zai/glm-5.4")
+    registry.ts     provider registry (15 providers, 101 models), resolveTarget("zai/glm-5.4")
     session-store.ts  sessions.json under ~/.aibridge (env: AIBRIDGE_HOME)
     cookies.ts, http.ts (auth-aware fetch wrapper), sse.ts (sseEvents/lineEvents)
+    browser-http.ts headless-Chromium fetch fallback for Cloudflare-challenged providers (mistral/perplexity)
     errors.ts       AibridgeError / AuthExpiredError / NotLoggedInError / ProviderRequestError
     config.ts       paths + sleep helper
     login.ts        interactive browser login + chrome profile discovery/snapshot
@@ -118,33 +120,44 @@ Playwright is imported **dynamically** only when a GUI login actually runs.
 5. `npx tsc --noEmit && npm test && npm run build`.
 6. Update the status tables here and in README.md; commit.
 
-## Provider status (2026-12-25)
+## Provider status (2026-12-26)
+
+Tiers: **live** = a captured session completed a live chat stream; **beta** =
+implemented + offline wire tests but completions blocked upstream or live
+capture still pending; **roadmap** = stub + research. Removed from the registry
+on 2026-12-26: `vibes` (media-generation product, no Google login) and
+`lmarena` (needs a browser-minted reCAPTCHA v3 per request).
 
 | provider | status | session / auth | tests | research |
 |---|---|---|---|---|
-| qwen | ✅ implemented, validate live-verified; **chat blocked upstream** by Aliyun WAF `FAIL_SYS_USER_VALIDATE` captcha (also hits the real web UI on this machine) | localStorage JWT → cookie; SPA `version` header `0.3.74` | 6 (msw) | research/providers/qwen.md |
-| zai | ✅ implemented, validate live-verified; **chat blocked upstream** by `FRONTEND_CAPTCHA_REQUIRED` (browser-minted captcha token) | token + 2-layer HMAC `x-signature` + signed query + `x-device-id` | 8 (msw) | research/providers/zai.md |
-| deepseek | ✅ implemented (live chat verified 2026-12-25, stream + non-stream) | anonymous device token + wasm PoW | 6 (msw+pow) | research/providers/deepseek.md |
-| longcat | ✅ implemented (live-verified 2026-10-26 / 2026-12-25) | anonymous, no session at all (`anonymous`) | 6 (msw) | research/providers/longcat.md |
-| kimi | ⚠️ implemented, **beta** (code-verified vs audited fork + kimi2api reasoning channel; live smoke pending — no Kimi login in the test Brave profile, `--from-chrome` fails cleanly) | refresh_token OR kimi-auth JWT | 20 (msw) | research/providers/kimi.md |
-| mimo | ⚠️ implemented, **beta** (v2 AI Studio protocol; code-verified vs wtz44/mimo-free-api; live smoke pending — saved session expired, no cookies in test Brave profile) | aistudio browser cookies (serviceToken httpOnly) | 9 (msw) | research/providers/mimo.md §8 |
-| grok | ⚠️ implemented, **beta** (WSS mgw gateway, injectable fake socket; live smoke pending — not signed in in the test Brave profile) | `sso` + `sso-rw` + cf_clearance cookies; uid from /api/auth/session | 11 (msw) | research/providers/grok.md |
-| gemini | ✅ implemented, **beta** (live chat verified 2026-12-25: stream + non-stream, via `--from-chrome`; sessions rotate ~40 min) | browser login via `--from-chrome` or manual Cookie-header export (`--cookie`) | 20 (msw) | research/providers/gemini.md |
-| chatgpt | ⚠️ implemented, **beta** (validate live-verified 2026-12-25; chat blocked by Sentinel Turnstile XOR-VM token, see research §5.3) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
-| copilot | ⚠️ implemented, **beta** — GitHub Copilot device flow (start tested live: prints code + waits; completion needs a GitHub Copilot seat) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
+| deepseek | ✅ **live** (2026-12-25, stream + non-stream) | anonymous device token + wasm PoW | 6 (msw+pow) | research/providers/deepseek.md |
+| longcat | ✅ **live** (2026-10-26 / 2026-12-25) | anonymous, no session at all (`anonymous`) | 6 (msw) | research/providers/longcat.md |
+| gemini | ✅ **live** (2026-12-25, stream + non-stream via `--from-chrome`; sessions rotate ~40 min) | browser login via `--from-chrome` or manual Cookie-header export (`--cookie`) | 20 (msw) | research/providers/gemini.md |
+| mimo | ✅ **live** (2026-12-26; host `mimo.mi.com/studio`) | `mimo-mi-st_serviceToken` (httpOnly) + `mimo-mi-st_ph` cookie/query; `POST /studio/open-apis/react/chat` SSE | 12 (msw) | research/providers/mimo.md |
+| kimi | ✅ **live** (2026-12-26 via `--from-chrome`) | refresh_token OR kimi-auth JWT; `loginUrl` = `https://www.kimi.ai/` | 20 (msw) | research/providers/kimi.md |
+| grok | ✅ **live** (2026-12-26; WSS mgw gateway) | `sso` + `sso-rw` + cf_clearance jar; uid from `/api/auth/session` `session.userId` (cookie `x-userid` fallback) | 12 (msw) | research/providers/grok.md |
+| claude | ✅ **live** (2026-12-25; plain Node fetch with full jar) | claude.ai cookie jar + `anthropic-client-platform: web_claude_ai`; org discovery, temp conversation create/delete, Anthropic SSE | 9 (msw) | research/providers/claude.md |
+| tencent | ✅ **live** (2026-12-26) | httpOnly `hunyuan_token`; `api.hy.tencent.ai` `generate/id` → `chat/{id}` SSE → conversation delete | 8 (msw) | research/providers/tencent.md |
+| mistral | ✅ **live** (2026-12-26; browser-context fallback for Cloudflare) | `chat.mistral.ai` cookie jar + `x-csrftoken`; `POST /api/chat` `<len>:<json>` JSON-Patch stream | 18 (msw) | research/providers/mistral.md |
+| qwen | ⚠️ **beta** — validate live-verified; **chat blocked upstream** by Aliyun WAF `FAIL_SYS_USER_VALIDATE` captcha (also hits the real web UI on this machine) | localStorage JWT → cookie; SPA `version` header `0.3.74` | 6 (msw) | research/providers/qwen.md |
+| zai | ⚠️ **beta** — validate live-verified; **chat blocked upstream** by `FRONTEND_CAPTCHA_REQUIRED` (browser-minted captcha token) | token + 2-layer HMAC `x-signature` + signed query + `x-device-id` | 8 (msw) | research/providers/zai.md |
+| chatgpt | ⚠️ **beta** — validate live-verified 2026-12-25; chat blocked by Sentinel Turnstile XOR-VM token (see research §5.3) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
+| copilot | ⚠️ **beta, experimental** — GitHub Copilot device flow (start tested live: prints code + waits; completion needs a GitHub Copilot seat) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
+| perplexity | ⚠️ **beta** — adapter implemented from spec with 26 tests incl. Cloudflare browser-context fallback; live capture pending (test Brave session signed out) | `__Secure-next-auth.session-token` + `next-auth.csrf-token` (+ full jar) | 26 (msw) | research/providers/perplexity.md |
+| meta | 📋 **roadmap stub** — DGW WebSocket frames server-validated, HTTP GraphQL chat removed; no Google login | — | 1 (registry) | research/providers/meta.md |
 | copilotweb | 📋 RESEARCH ONLY (not built) — consumer Copilot at copilot.com/copilot.microsoft.com: WS chat + Sec-MS-GEC + 2 solvable PoW challenges | MSA cookie jar (live capture pending) | — | research/providers/copilot-web.md |
-| claude | 📋 RESEARCH ONLY (not built) — spec complete: Anthropic-shaped SSE from `chat_conversations/{id}/completion`; Google OAuth leg documented (`/api/auth/verify_google`) | `sessionKey` + `lastActiveOrg` cookies; org via `GET /api/organizations` | — | research/providers/claude.md |
-| perplexity | 📋 RESEARCH ONLY (not built) — spec complete: `POST /rest/sse/perplexity_ask`, next-auth cookies, anonymous mode does NOT exist | `__Secure-next-auth.session-token` + `next-auth.csrf-token` | — | research/providers/perplexity.md |
-| meta, vibes, lmarena, tencent | stub | see stub notes | 1 (registry) | research/providers/discovery.md, lmarena.md, meta.md, vibes.md, cn-unknowns.md |
 
-**Google-login audit (2026-10-30).** Sites that accept *"Continue with Google"*:
-gemini, chatgpt, grok, copilot/comilotweb (MSA-Google), lmarena, claude.ai,
-perplexity.ai, character.ai, you.com. **meta.ai has NO Google login at all** on
-the consumer chat (Facebook / Instagram / email only) — it fails the premise and
-stays a stub. Poe does have Google login but every public reverse-engineering
-repos is archived and Cloudflare beat them; low ROI. character.ai is in Chapter 11
-(deprioritised). Reference-repo notes + a ranked recommendation are in
-research/providers/discovery.md and the two new specs.
+Counts: 15 registered providers, 101 models — 9 live, 5 beta, 1 roadmap. Quick
+double-check: `node -e "import('./dist/index.js').then(m=>console.log(Object.keys(m.providers).length, m.listModels().length))"`.
+
+**Google-login audit (2026-10-30, reviewed 2026-12-26).** Sites that accept
+*"Continue with Google"*: gemini, chatgpt, grok, copilot/copilotweb
+(MSA-Google), claude.ai, perplexity.ai, character.ai, you.com. **meta.ai has NO
+Google login at all** on the consumer chat (Facebook / Instagram / email only)
+and its DGW chat frames are not replayable — it stays a stub. `vibes` and
+`lmarena` were removed: vibes is a media-generation product with no Google
+login; lmarena needs a browser-minted reCAPTCHA v3 per request. Reference-repo
+notes live in research/providers/discovery.md.
 
 ## Critical gotchas (do not lose these)
 
@@ -190,10 +203,31 @@ research/providers/discovery.md and the two new specs.
 - **kimi**: NEVER reuse code from `LLM-Red-Team/*` (malicious obfuscated code, purged;
   audited fork = `xiaoY233/Kimi-Free-API`). Legacy path merges all rounds into ONE
   user message. Two auth shapes → two APIs (detectTokenType).
-- **mimo**: anonymous v1 died 2026-10-21 (keep research §1–7 as history). v2 =
-  aistudio.xiaomimimo.com web session: `serviceToken` httpOnly; `xiaomichatbot_ph`
-  may not exist until the account sent one web-chat message; `ph` travels in the
-  cookie AND as a URL query param.
+- **mimo**: anonymous v1 died 2026-10-21 (keep research §1–7 as history). The
+  live 2026-12-26 wire is `mimo.mi.com/studio`: cookies `mimo-mi-st_serviceToken`
+  (httpOnly credential), `mimo-mi-st_ph` (anti-tamper token, sent in-cookie AND
+  as `?mimo-mi-st_ph=` query), plus `mimo-mi-st_slh` / `userId` on `.mi.com`.
+  Validate = `GET /studio/open-apis/user/mi/get`; chat = `POST
+  /studio/open-apis/react/chat?mimo-mi-st_ph=<ph>` SSE (`dialogId`, `message`
+  with `reasoningContent`). Old `aistudio.xiaomimimo.com` docs are historical.
+- **mistral**: `chat.mistral.ai` replies with newline-delimited
+  `<decimal-len>:<json>` frames (not SSE), `8:null` ends the stream; assistant
+  text arrives as JSON-Patch ops (`replace /contentChunks`, `append
+  /contentChunks/<n>/text`, `replace /generationStatus` → `"success"`). Plain
+  Node fetch gets Cloudflare 403 HTML even with a valid cookie jar → adapter
+  falls back to a headless Chromium `BrowserContext` with cookies injected
+  (`src/core/browser-http.ts`, overridable via `setMistralBrowserTransport`).
+- **perplexity**: implemented from spec (schematized `perplexity_ask` workflow,
+  `ask_text*` answer blocks, `diff_block` patches, `[n]` citations stripped,
+  `FREE_TIER_RATE_LIMITED` → 429, EOF without `end_of_stream` → error) with the
+  same Chromium browser-context fallback (`setPerplexityBrowserTransport`).
+  Live capture pending — the test Brave profile was signed out.
+- **grok uid**: live `/api/auth/session` returns `{status:"authenticated",
+  session:{userId:<uuid>, xUserId:"@handle"}}`; fall back to the `x-userid`
+  cookie when the shape changes.
+- **tencent**: API host is `api.hy.tencent.ai` (not `aistudio.tencent.ai/api`);
+  `hunyuan_token` is httpOnly; body always sends legacy `model:"gpt_175B_0404"`
+  with the real id in `chatModelId`; `effort:"high"` streams `thought` frames.
 - **copilotweb challenges**: consumer Copilot's WS pushes `challenge` events —
   `hashcash` (leading-zero-bit SHA256 of `seed+nonce`) and a `copilot` arithmetic
   method (`floor(((x³/100)+25x) mod 22 + 0.5)`); solvable in Node like deepseek PoW.
@@ -239,33 +273,29 @@ research/providers/discovery.md and the two new specs.
 
 ## Remaining TODOs (in priority order)
 
-1. **Live smoke tests** (user-gated) — done 2026-12-25 for gemini (chat live),
-   deepseek, longcat; qwen/zai/chatgpt validate live but their chat endpoints are
-   blocked upstream (Aliyun WAF captcha / `FRONTEND_CAPTCHA_REQUIRED` / Sentinel
-   Turnstile). Still need a signed-in browser profile for kimi, mimo, grok; then
-   `npm run cli -- login <p> --from-chrome` followed by `npm run cli -- call <p> -p "hi"`.
-2. **Build `claude` and `perplexity` adapters** from the two new specs — both are
-   Google-login providers with a complete wire doc, so they are the highest-value
-   remaining build. Blockers, per their specs: claude needs a TLS-impersonating
-   transport (undici's JA3 trips Cloudflare) — verify whether plain Node fetch
-   works with a full browser Cookie header before writing the sidecar.
+1. **Perplexity live smoke test** (user-gated) — adapter + 26 wire tests are in;
+   the test Brave profile is signed out of perplexity.ai (`/api/auth/session`
+   returns `{}`). Sign in, then `node dist/cli.js login perplexity --from-chrome 9222`
+   and `call perplexity -p "Reply with exactly one word: pong"`; promote it to
+   live if it passes.
+2. **Upstream-blocked betas** — qwen (Aliyun WAF `FAIL_SYS_USER_VALIDATE`), zai
+   (`FRONTEND_CAPTCHA_REQUIRED`), chatgpt (Sentinel Turnstile). Capture/validate
+   work live; completions need a browser-minted anti-bot token. Re-test when the
+   providers change or a browser-token bridge is worth building.
 3. **TUI polish** — user runs `npm run cli`, reports issues, fix `src/tui/chat.tsx`.
 4. **Cookie rotation persistence** (src/core/cookies.ts + http.ts): persist
    `Set-Cookie` rotations from responses into sessions.json so long-lived providers
-   (gemini's rotating PSIDTS pair, copilotweb's anon/token cookies) survive without
-   re-capture. `--from-chrome` makes this recoverable in one command, but it is
-   still the right long-term fix.
+   (gemini's rotating PSIDTS pair, claude/perplexity rotating `__Secure-*`
+   cookies) survive without re-capture. `--from-chrome` recovers in one command.
 5. **Publish prep** — `npm publish --dry-run` passes; BEFORE first publish confirm the
    real public repo URL (package.json `repository` still a placeholder) and finalize
    the README/aibridge naming.
-6. Stub providers: meta/vibes specs from mir-ashiq repos (note: meta.ai has NO
-   Google login — deprioritise); lmarena → see research/providers/lmarena.md
-   (needs a browser-minted reCAPTCHA v3 per request); tencent Hy3/Hy4 live capture.
-   **copilotweb provider** — build from research/providers/copilot-web.md (consumer
-   copilot.com: WS chat + Sec-MS-GEC + hashcash/arithmetic PoW; accepts Google
-   login via MSA). Registry id `copilotweb`, tests on the grok fake-socket pattern.
-   First probe = their `GET /c/api/config` bootstrap to fingerprint our fetch vs
-   Cloudflare.
+6. **Research-only / stub providers**: meta stays a stub (DGW frames server-validated,
+   HTTP GraphQL chat removed, no Google login). **copilotweb** — build from
+   `research/providers/copilot-web.md` (consumer copilot.com: WS chat + Sec-MS-GEC
+   + hashcash/arithmetic PoW; accepts Google login via MSA). Registry id
+   `copilotweb`, tests on the grok fake-socket pattern. First probe = their
+   `GET /c/api/config` bootstrap to fingerprint our fetch vs Cloudflare.
 7. ~~**Website assistant: a local-first upstream**~~ DONE (2026-11-01): the
    assistant probes 127.0.0.1:8787 and falls back to the public keyless
    text.pollinations.ai, and the docs page now carries an "assistant" section
@@ -274,9 +304,13 @@ research/providers/discovery.md and the two new specs.
 ## Git state
 
 - Branch `main`. Identity: Aman Mittal (user's git config).
-- Latest commit `a385ade` = the aibridge rename + grok/chatgpt/copilot/gemini
-  adapters + TUI + website batch (tree was clean after it).
-- Commits before that: core+specs, mimo+PoW, longcat+kimi+docs.
+- Latest landed commit before the 2026-12-26 provider batch: `5af3aba` (QA pass:
+  raw-CDP browser capture, live provider fixes, dashboard/website consistency,
+  REPORT.md). This batch adds claude / tencent / mistral / perplexity + browser-http
+  fallback, rewrites mimo + grok, removes vibes/lmarena, and updates docs/website.
+- History: aibridge rename + grok/chatgpt/copilot/gemini batch (`a385ade`), QA
+  pass (`5af3aba`); earlier core+specs, mimo+PoW, longcat+kimi+docs.
 - `research/` and `website/` are tracked; `website/node_modules` ignored.
 - `.tmp-*` probe scripts (playwright/db/body fixtures) are scratch — delete them
-  before committing.
+  before committing. Stray worktrees under `~/.local/share/opencode/worktree/`
+  are removed with `git worktree remove`.

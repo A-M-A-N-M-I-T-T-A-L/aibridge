@@ -5,22 +5,21 @@ import { logoSrc } from './logos';
    one ambient loop on the page is enough (the wire above carries it). */
 
 const TIERS: { name: string; tier: 'live' | 'beta' | 'roadmap' }[] = [
-  { name: 'qwen', tier: 'live' },
-  { name: 'zai', tier: 'live' },
-  { name: 'deepseek', tier: 'live' },
   { name: 'longcat', tier: 'live' },
+  { name: 'deepseek', tier: 'live' },
+  { name: 'gemini', tier: 'live' },
   { name: 'mimo', tier: 'live' },
-  { name: 'kimi', tier: 'beta' },
+  { name: 'kimi', tier: 'live' },
+  { name: 'grok', tier: 'live' },
+  { name: 'claude', tier: 'live' },
+  { name: 'tencent', tier: 'live' },
+  { name: 'mistral', tier: 'live' },
+  { name: 'qwen', tier: 'beta' },
+  { name: 'zai', tier: 'beta' },
   { name: 'chatgpt', tier: 'beta' },
   { name: 'copilot', tier: 'beta' },
-  { name: 'gemini', tier: 'beta' },
-  { name: 'grok', tier: 'beta' },
-  { name: 'claude', tier: 'roadmap' },
-  { name: 'perplexity', tier: 'roadmap' },
-  { name: 'lmarena', tier: 'roadmap' },
+  { name: 'perplexity', tier: 'beta' },
   { name: 'meta', tier: 'roadmap' },
-  { name: 'tencent', tier: 'roadmap' },
-  { name: 'vibes', tier: 'roadmap' },
 ];
 
 /** Every provider name, with its tier read from the chip's own weight. */

@@ -20,13 +20,14 @@ export const BRAND: Record<string, { color: string; glyph: string }> = {
   longcat: { color: "#00C2A8", glyph: "LC" },
   kimi: { color: "#2A2A30", glyph: "Ki" },
   meta: { color: "#0081FB", glyph: "Me" },
-  vibes: { color: "#C13BE4", glyph: "Vy" },
   grok: { color: "#33333B", glyph: "Gk" },
   gemini: { color: "#4796E3", glyph: "Ge" },
   copilot: { color: "#3B4252", glyph: "Co" },
   chatgpt: { color: "#10A37F", glyph: "GP" },
-  lmarena: { color: "#6E56CF", glyph: "Lm" },
   tencent: { color: "#0052D9", glyph: "Tc" },
+  claude: { color: "#D97757", glyph: "Cl" },
+  mistral: { color: "#FF7000", glyph: "Ms" },
+  perplexity: { color: "#20B8CD", glyph: "Pp" },
 };
 
 export function brandFor(id: string): { color: string; glyph: string } {

@@ -5,8 +5,9 @@
 `aibridge` uses your own browser login on popular AI chat sites, captures the
 session, and exposes it through a local OpenAI-compatible endpoint — so every
 tool that speaks the OpenAI API (and every coding agent) can use the free web
-tiers of Qwen, Z.ai GLM, DeepSeek, Xiaomi MiMo, LongCat and Kimi. Grok,
-Gemini, ChatGPT and Copilot are wired up and in beta.
+tiers of **LongCat, DeepSeek, Gemini, Xiaomi MiMo, Kimi, Grok, Claude, Tencent
+AI Studio and Mistral** (live-verified). Qwen, Z.ai GLM, ChatGPT, Perplexity
+and experimental Copilot are implemented in beta; Meta AI is roadmap research.
 
 ```bash
 # run with NO arguments — the interactive TUI is the main interface
@@ -124,28 +125,30 @@ Zod-validated, fully defaulted, and hot-reloaded. See `ARCHITECTURE.md` §15.
 | provider | models (examples) | login |
 |---|---|---|
 | **longcat** (longcat.chat) | longcat-chat, longcat-thinking | **none** (anonymous, live-verified) |
-| **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner | browser (~24 h token) + wasm PoW (live-verified) |
-| **qwen** (chat.qwen.ai) | qwen3.8-max, qwen3.7-plus, … | browser (localStorage JWT); WAF captcha may block plain HTTP calls |
-| **zai** (chat.z.ai) | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id); chat endpoint expects a browser-minted captcha token |
-| **mimo** (aistudio.xiaomimimo.com) — *beta* | mimo-v2.5-pro, mimo-v2.5 | browser (AI Studio cookies; send one web chat first) |
-| **kimi** (kimi.com) — *beta* | kimi, kimi-search, kimi-research, kimi-k2-thinking | browser (refresh_token / kimi-auth) |
-| **grok** (grok.com) — *beta* | grok-chat-fast/auto/expert/heavy | browser login (`--from-chrome`) or cookie export (`--cookie "…"`) |
-| **gemini** (gemini.google.com) — *beta* | gemini-flash, gemini-pro | browser login (`--from-chrome`) or cookie export (live-verified) |
-| **chatgpt** (chatgpt.com) — *beta* | auto, gpt-5.x, t-mini | browser login (`--from-chrome`) or cookie export (needs fresh `cf_clearance`; chat requires Sentinel Turnstile) |
-| **copilot** (GitHub Copilot) — *beta* | gpt-5.x via Copilot | none — GitHub device code shown in your terminal |
-| claude, perplexity | — | research-only specs in `research/providers/` (not registered yet) |
-| lmarena, meta, vibes, tencent | — | stubs / landing now (see `research/`) |
+| **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner, deepseek-expert | browser (~24 h token) + wasm PoW (live-verified) |
+| **gemini** (gemini.google.com) | gemini-flash, gemini-pro, gemini-flash-lite | browser login (`--from-chrome`) or cookie export; sessions rotate ~40 min (live-verified) |
+| **mimo** (mimo.mi.com) | mimo-v2.6-pro, mimo-v2.6-flash, mimo-v2.5-pro | browser (MiMo Studio cookies, httpOnly) (live-verified) |
+| **kimi** (kimi.ai) | kimi, kimi-search, kimi-research, kimi-k2-thinking | browser (`refresh_token` or `kimi-auth` JWT) (live-verified) |
+| **grok** (grok.com) | grok-chat-fast/auto/expert/heavy | browser login (`--from-chrome`) cookie jar (live-verified) |
+| **claude** (claude.ai) | claude-sonnet-5, claude-opus-5, claude-haiku-4-5 | browser login (`--from-chrome`), full cookie jar (live-verified) |
+| **tencent** (aistudio.tencent.ai) | hy4-flash-g, hy4-g, hunyuan-mt-7b-chat-g | browser login (`--from-chrome`), httpOnly `hunyuan_token` (live-verified) |
+| **mistral** (chat.mistral.ai) | mistral-large-latest, mistral-medium-latest, magistral-* | browser login (`--from-chrome`); browser-context fallback for Cloudflare (live-verified) |
+| **qwen** (chat.qwen.ai) — *beta* | qwen3.8-max, qwen3.7-plus, qwen3-* | browser (localStorage JWT); validate live-verified, chat blocked upstream by Aliyun WAF captcha |
+| **zai** (chat.z.ai) — *beta* | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id); validate live-verified, chat needs a browser-minted captcha token |
+| **chatgpt** (chatgpt.com) — *beta* | auto, gpt-5-6-thinking, gpt-5-6-t-mini | browser login (`--from-chrome`), session + `cf_clearance`; chat needs Sentinel Turnstile |
+| **perplexity** (perplexity.ai) — *beta* | pplx_pro, pplx_alpha, turbo, claude50sonnet | browser login (`--from-chrome`), next-auth cookie jar; adapter + 26 tests, live capture pending |
+| **copilot** (GitHub Copilot) — *beta, experimental* | gpt-5, o4-mini, claude-sonnet-4-5 | none — GitHub device code shown in your terminal; completion needs a Copilot seat |
+| meta (meta.ai) — *roadmap* | — | stub: DGW WebSocket frames are server-validated, HTTP GraphQL chat removed |
 
-14 providers are registered (4 live + 6 beta + 4 stubs); claude and perplexity
-have complete wire specs but no adapter yet.
+15 providers are registered (9 live-verified + 5 beta + 1 roadmap stub).
 
-**Cookie exports & `--from-chrome`** (grok/gemini/chatgpt): Google-family
-sessions rotate their tokens every ~40 minutes, so re-capture when
-`aibridge status` says a session expired. `aibridge login <provider> --from-chrome`
-drives a throwaway tab in your running Chrome/Brave over CDP and works with
-app-bound (`v20`) cookies; `aibridge login <provider> --cookie "<Cookie header>"`
-is the manual fallback. Playwright snapshot logins don't work against modern
-Google profiles (app-bound cookie encryption).
+**Cookie exports & `--from-chrome`**: Google-family sessions rotate their
+tokens every ~40 minutes, so re-capture when `aibridge status` says a session
+expired. `aibridge login <provider> --from-chrome` drives a throwaway tab in
+your running Chrome/Brave over CDP and works with app-bound (`v20`) cookies;
+`aibridge login <provider> --cookie "<Cookie header>"` is the manual fallback.
+Playwright snapshot logins don't work against modern Google profiles
+(app-bound cookie encryption).
 
 Model names resolve flexibly: `zai/glm-5.4`, bare `qwen`, or any unique model
 string. `GET /v1/models` lists everything with provider prefixes.
@@ -219,7 +222,7 @@ official one; this project exists for personal interoperability.
 ## Development
 
 ```bash
-npm test            # 221 offline tests / 29 files (msw replays captured wire formats)
+npm test            # 286 offline tests / 33 files (msw replays captured wire formats)
 npx tsc --noEmit    # typecheck
 npm run build       # tsup → dist/ (ESM + types)
 ```

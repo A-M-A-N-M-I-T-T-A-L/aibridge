@@ -26,7 +26,7 @@ The **fastest full check** before touching anything else:
 npx tsc --noEmit; npm test; npm run build
 ```
 
-Expected: `tsc` prints nothing, `npm test` reports **221 passed / 29 files**,
+Expected: `tsc` prints nothing, `npm test` reports **286 passed / 33 files**,
 `npm run build` ends with `index ok: …`.
 
 **Tip — keep test state isolated.** Everything (sessions, config, vault, blobs,
@@ -185,7 +185,7 @@ Open **http://127.0.0.1:8787/ui**.
 | Tab | What to verify |
 |---|---|
 | **overview** | daemon `● online`; account / session / request counters; live event stream fills with `request.started`, `request.finished`, `log` events over WebSocket |
-| **providers** | all 14 adapters, declared capabilities (reasoning mode, vision), ready/beta status |
+| **providers** | all 15 adapters (incl. Claude, Tencent AI Studio, Mistral, Perplexity), declared capabilities (reasoning mode, vision), ready/beta status |
 
 ![Dashboard providers](docs/images/dashboard-providers.png)
 
@@ -300,7 +300,7 @@ The quickstart/models copy buttons hydrate on `client:load`.
 | # | Check | Pass criterion |
 |---|---|---|
 | 1 | `npx tsc --noEmit` | no output |
-| 2 | `npm test` | 221 passed / 29 files |
+| 2 | `npm test` | 286 passed / 33 files |
 | 3 | `npm run build` | `index ok: …` |
 | 4 | TUI opens | provider list renders; keys work |
 | 5 | `login longcat` | session captured without a browser |

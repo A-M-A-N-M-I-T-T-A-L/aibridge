@@ -108,12 +108,15 @@ export async function grokSession(auth: AuthData, signal?: AbortSignal): Promise
   if (!resp.ok) throw new ProviderRequestError("grok", `session probe HTTP ${resp.status}`, resp.status);
   const j = (await resp.json().catch(() => ({}))) as {
     status?: string;
-    user?: { userId?: string; sub?: string; email?: string };
+    session?: { userId?: string; xUserId?: string; email?: string };
+    user?: { id?: string; userId?: string; sub?: string; email?: string };
   };
   return {
     status: j.status ?? "unauthenticated",
-    uid: j.user?.userId ?? j.user?.sub ?? "",
-    email: j.user?.email,
+    // Live 2026-12-26 response: { status, session: { userId: <uuid>, xUserId: "@handle", ... } };
+    // older captures also exposed user.userId / user.sub.
+    uid: j.session?.userId ?? j.user?.userId ?? j.user?.sub ?? j.user?.id ?? "",
+    email: j.session?.email ?? j.user?.email,
   };
 }
 
@@ -177,12 +180,12 @@ function mapUsage(u: Record<string, unknown>): ChatChunk["usage"] {
 export const grokProvider: ProviderDefinition = {
   id: "grok",
   name: "Grok (grok.com)",
-  loginUrl: "https://accounts.x.ai/sign-in",
+  loginUrl: "https://grok.com/",
   models: grokModels,
   defaultModel: "grok-chat-fast",
   notes:
-    "Sign-in offers Continue with Google — `aibridge login grok --chrome` (close Chrome first). The sso + cf_clearance cookies are IP/UA-bound; chat rides the mgw WebSocket (no statsig).",
-  beta: true,
+    "Live chat verified 2026-12-26 via `--from-chrome` (WSS mgw gateway, pong through the stream translator). " +
+    "Sign in at grok.com (offers Continue with Google) — `aibridge login grok --from-chrome [port]` captures the sso/sso-rw/cf_clearance cookie jar. The cookies are IP/UA-bound; the uid resolves from /api/auth/session session.userId.",
 
   async isLoggedIn(page) {
     const url = page.url();
@@ -212,13 +215,16 @@ export const grokProvider: ProviderDefinition = {
       const sess = await page.evaluate(() =>
         fetch("/api/auth/session", { credentials: "include" })
           .then((r) => r.json())
-          .then((j: { user?: { userId?: string; sub?: string } }) => j?.user?.userId ?? j?.user?.sub ?? "")
+          .then((j: { session?: { userId?: string }; user?: { id?: string; userId?: string; sub?: string } }) =>
+            j?.session?.userId ?? j?.user?.userId ?? j?.user?.sub ?? j?.user?.id ?? "",
+          )
           .catch(() => ""),
       );
       uid = typeof sess === "string" ? sess : "";
     } catch {
       /* resolved later in chat() */
     }
+    if (!uid) uid = cookies["x-userid"] ?? "";
     return {
       provider: "grok",
       origin: GROK_ORIGIN,

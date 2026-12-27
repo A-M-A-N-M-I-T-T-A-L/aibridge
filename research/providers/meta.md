@@ -1,5 +1,11 @@
 # Meta AI (www.meta.ai) — reverse-engineered spec
 
+> **Implementation status (2026-12-26):** remains a stub in
+> `src/providers/meta.ts` (roadmap). Live research confirmed the status table
+> below: chat migrated to DGW WebSocket frames validated server-side and the
+> HTTP GraphQL chat path was removed, so a capture-and-HTTP adapter cannot
+> complete a chat. No Google login on the consumer app. See AGENTS.md.
+
 Sources (verified Oct 2026): `mir-ashiq/metaai-api` @ main (code `__version__ = "5.3.0"`, PyPI `metaai-sdk` 5.3.0, README v3.0.0 heading, CHANGELOG dated 2026-07-12), MIT license. Corroborated by `Strvm/meta-ai-api` (legacy HTTP flow), `OEvortex/Webscout` `webscout/Provider/meta.py` (same legacy flow), and https://j4eva.io/blog/meta-ai-idor (Mar 2026 bug-bounty writeup). Lines not checkable from these are marked **UNVERIFIED**.
 
 ## STATUS SNAPSHOT (critical)

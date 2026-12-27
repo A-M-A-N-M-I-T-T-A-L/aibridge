@@ -3,7 +3,7 @@
 > Source of truth: `ARCHITECTURE.md` (the `webbridge` design, 1192 lines).
 > Living tracker — update as work progresses. Legend: `[ ]` todo · `[~]` in progress · `[x]` done.
 
-Today: 2026-12-25. Repo dir `websession_as_api`, package name stays `aibridge`.
+Today: 2026-12-26. Repo dir `websession_as_api`, package name stays `aibridge`.
 
 ---
 
@@ -144,6 +144,38 @@ Today: 2026-12-25. Repo dir `websession_as_api`, package name stays `aibridge`.
 - [x] Final `tsc --noEmit` + `npm test` (221/29) + `npm run build` + website
       `npm run check` + `npm run build`
 
+## Phase 14 — Provider expansion, removals, docs & screenshots (2026-12-26)
+- [x] Removed `vibes` and `lmarena` from the registry, providers, research, website
+      (logos, tables, field, assistant prompt) and TUI brand table; deleted `.tmp-*` scratch files
+- [x] Implemented + registered `claude` (claude.ai cookie jar, org discovery, temp
+      conversation Anthropic SSE; live chat verified 2026-12-25) — 9 tests
+- [x] Implemented + registered `tencent` (aistudio.tencent.ai via `api.hy.tencent.ai`,
+      httpOnly `hunyuan_token`, generate/id → chat SSE → delete; live verified 2026-12-26) — 8 tests
+- [x] Implemented + registered `mistral` (chat.mistral.ai `/api/chat`, `<len>:<json>`
+      JSON-Patch frames; live verified 2026-12-26) — 18 tests
+- [x] Implemented + registered `perplexity` (next-auth jar, schematized `perplexity_ask`
+      workflow, answer-source pinning, citations, error mapping) — 26 tests; live capture
+      pending (test Brave profile signed out)
+- [x] Shared `src/core/browser-http.ts` headless-Chromium BrowserContext fetch fallback
+      for Cloudflare-challenged providers (mistral/perplexity, injectable transports)
+- [x] Rewrote `mimo` to the live `mimo.mi.com/studio` `react/chat` protocol — live verified
+      (thinking on/off) — 12 tests
+- [x] Fixed `grok` session probe for live `{status, session:{userId}}` shape + `x-userid`
+      cookie fallback — live verified — 12 tests
+- [x] `kimi` `loginUrl` fixed to `https://www.kimi.ai/` — live verified 2026-12-26
+- [x] Tier flags aligned: live = deepseek, longcat, gemini, mimo, kimi, grok, claude,
+      tencent, mistral; beta = qwen (WAF-blocked), zai (captcha-blocked), chatgpt
+      (Turnstile-blocked), perplexity (live pending), copilot (marked experimental);
+      roadmap = meta (confirmed server-validated DGW frames, HTTP GraphQL chat removed)
+- [x] Docs: `research/providers/{mistral,tencent}.md` added; `claude`, `perplexity`,
+      `meta` status notes; `research/Research.md`, `README.md`, `AGENTS.md`, `TESTING.md`,
+      `REPORT.md`, `TASK.md` reconciled (15 providers, 101 models, 9 live / 5 beta / 1 roadmap)
+- [x] Website: provider table/field/tiers (9/5/1), home stats 101/15/9, docs model count,
+      assistant upstream prompt, `mistral.svg` logo; `npm run check` + build green
+- [x] Screenshots refreshed in `docs/images/` (TUI dashboard, web dashboard, website)
+- [x] Final `tsc --noEmit` + `npm test` (286/33) + `npm run build` + website check/build;
+      stray worktrees removed; committed on `main`
+
 ---
 
 ## Progress log
@@ -155,3 +187,6 @@ Today: 2026-12-25. Repo dir `websession_as_api`, package name stays `aibridge`.
   dashboard verified in browser with zero console errors, docs + README + AGENTS + TASK updated.
 - 2026-12-25 — Phase 13 full QA pass: live Brave `--from-chrome` captures and calls,
   provider + control + dashboard + website fixes, 221 tests / 29 files green, REPORT.md written.
+- 2026-12-26 — Phase 14: claude/tencent/mistral/perplexity adapters, browser-http
+  fallback, mimo/grok/kimi live fixes, vibes/lmarena removed, 286 tests / 33 files green,
+  docs + website + screenshots refreshed, committed on `main`.

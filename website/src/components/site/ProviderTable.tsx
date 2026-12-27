@@ -26,70 +26,39 @@ interface Provider {
 
 const LIVE: Provider[] = [
   {
-    name: "qwen",
-    site: "chat.qwen.ai",
-    url: "https://chat.qwen.ai",
-    auth: "browser login",
-    models: "qwen3.8-max, qwen3.7-plus, qwen3-*",
-  },
-  {
-    name: "zai",
-    site: "chat.z.ai",
-    url: "https://chat.z.ai",
-    auth: "browser login (signed requests)",
-    models: "glm-5.4, glm-5.3-flash, glm-5.3",
-  },
-  {
-    name: "deepseek",
-    site: "chat.deepseek.com",
-    url: "https://chat.deepseek.com",
-    auth: "browser login, wasm PoW",
-    models: "deepseek-chat, deepseek-reasoner",
-  },
-  {
     name: "longcat",
     site: "longcat.chat",
     url: "https://longcat.chat",
     auth: "none, anonymous",
     models: "longcat-chat, longcat-thinking",
   },
-];
-
-const BETA: Provider[] = [
   {
-    name: "kimi",
-    site: "kimi.com",
-    url: "https://www.kimi.com",
-    auth: "browser login (2 token shapes)",
-    models: "kimi, kimi-search, kimi-research",
-  },
-  {
-    name: "mimo",
-    site: "aistudio.xiaomimimo.com",
-    url: "https://aistudio.xiaomimimo.com",
-    auth: "browser login, httpOnly cookies",
-    models: "mimo-v2.5-pro, mimo-v2.5",
-  },
-  {
-    name: "chatgpt",
-    site: "chatgpt.com",
-    url: "https://chatgpt.com/",
-    auth: "browser login, session + cf_clearance",
-    models: "auto, gpt-5-6-thinking, t-mini",
-  },
-  {
-    name: "copilot",
-    site: "github.com/login/device",
-    url: "https://github.com/login/device",
-    auth: "GitHub device-code flow",
-    models: "gpt-5, o4-mini, claude, gemini",
+    name: "deepseek",
+    site: "chat.deepseek.com",
+    url: "https://chat.deepseek.com",
+    auth: "browser login, wasm PoW",
+    models: "deepseek-chat, deepseek-reasoner, deepseek-expert",
   },
   {
     name: "gemini",
     site: "gemini.google.com",
     url: "https://gemini.google.com/app",
-    auth: "browser login or Cookie-header export",
-    models: "gemini-flash, gemini-pro",
+    auth: "browser login (--from-chrome) or cookie export",
+    models: "gemini-flash, gemini-pro, gemini-flash-lite",
+  },
+  {
+    name: "mimo",
+    site: "mimo.mi.com",
+    url: "https://mimo.mi.com/studio/#/c",
+    auth: "browser login, httpOnly cookies",
+    models: "mimo-v2.6-pro, mimo-v2.6-flash, mimo-v2.5-pro",
+  },
+  {
+    name: "kimi",
+    site: "kimi.ai",
+    url: "https://www.kimi.ai/",
+    auth: "browser login (2 token shapes)",
+    models: "kimi, kimi-search, kimi-research, kimi-k2-thinking",
   },
   {
     name: "grok",
@@ -98,9 +67,68 @@ const BETA: Provider[] = [
     auth: "browser login, WSS mgw gateway",
     models: "grok-chat-fast, auto, expert, heavy",
   },
+  {
+    name: "claude",
+    site: "claude.ai",
+    url: "https://claude.ai/",
+    auth: "browser login (Google SSO works), full cookie jar",
+    models: "claude-sonnet-5, claude-opus-5, claude-haiku-4-5",
+  },
+  {
+    name: "tencent",
+    site: "aistudio.tencent.ai",
+    url: "https://aistudio.tencent.ai/",
+    auth: "browser login, httpOnly hunyuan_token",
+    models: "hy4-flash-g, hy4-g, hunyuan-mt-7b-chat-g",
+  },
+  {
+    name: "mistral",
+    site: "chat.mistral.ai",
+    url: "https://chat.mistral.ai/work",
+    auth: "browser login (browser-context fallback for Cloudflare)",
+    models: "mistral-large-latest, mistral-medium-latest, magistral-*",
+  },
 ];
 
-const ROADMAP = ["claude", "perplexity", "lmarena", "meta", "tencent", "vibes"];
+const BETA: Provider[] = [
+  {
+    name: "qwen",
+    site: "chat.qwen.ai",
+    url: "https://chat.qwen.ai",
+    auth: "browser login; completions blocked by Aliyun WAF captcha",
+    models: "qwen3.8-max, qwen3.7-plus, qwen3-*",
+  },
+  {
+    name: "zai",
+    site: "chat.z.ai",
+    url: "https://chat.z.ai",
+    auth: "browser login (signed requests); needs browser captcha token",
+    models: "glm-5.4, glm-5.3-flash, glm-5.3",
+  },
+  {
+    name: "chatgpt",
+    site: "chatgpt.com",
+    url: "https://chatgpt.com/",
+    auth: "browser login, session + cf_clearance; needs Sentinel token",
+    models: "auto, gpt-5-6-thinking, gpt-5-6-t-mini",
+  },
+  {
+    name: "copilot",
+    site: "github.com/login/device",
+    url: "https://github.com/login/device",
+    auth: "GitHub device-code flow (experimental)",
+    models: "gpt-5, o4-mini, claude-sonnet-4-5",
+  },
+  {
+    name: "perplexity",
+    site: "perplexity.ai",
+    url: "https://www.perplexity.ai/",
+    auth: "browser login, next-auth cookie jar",
+    models: "pplx_pro, turbo, claude50sonnet",
+  },
+];
+
+const ROADMAP = ["meta"];
 
 function StatusCell({ tier }: { tier: Tier }) {
   return (
@@ -169,8 +197,10 @@ export default function ProviderTable({ compact = false }: { compact?: boolean }
   return (
     <Table className={compact ? 'text-sm is-compact' : 'text-sm'}>
       <TableCaption className="px-3.5 pt-3 pb-1 text-left text-sm text-dim">
-        Providers supported by aibridge: live means a session connects today;
-        roadmap means active research, not yet connecting.
+        Providers supported by aibridge: live means a captured session completed a
+        live chat stream; beta means implemented and tested while live completions
+        are blocked upstream or still awaiting verification; roadmap means research,
+        not yet connecting.
       </TableCaption>
       <TableHeader>
         <TableRow>

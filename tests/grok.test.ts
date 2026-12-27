@@ -7,6 +7,7 @@ import {
   buildGrokPrompt,
   classifyChannel,
   grokProvider,
+  grokSession,
   grokXGrokBlob,
   setGrokSocketFactory,
   stripGrokRenderTokens,
@@ -96,6 +97,16 @@ describe("grok session probe (msw REST)", () => {
   it("validate() surfaces account blocks", async () => {
     server.use(http.get(`${GROK_ORIGIN}/api/auth/session`, () => HttpResponse.json({ status: "blocked" })));
     await expect(grokProvider.validate(fakeAuth)).rejects.toThrow(/blocked/);
+  });
+
+  it("resolves uid from the live session.userId shape (no top-level user)", async () => {
+    server.use(
+      http.get(`${GROK_ORIGIN}/api/auth/session`, () =>
+        HttpResponse.json({ status: "authenticated", session: { userId: "uuid-live-1", xUserId: "@me" } }),
+      ),
+    );
+    const s = await grokSession(fakeAuth);
+    expect(s).toMatchObject({ status: "authenticated", uid: "uuid-live-1" });
   });
 });
 

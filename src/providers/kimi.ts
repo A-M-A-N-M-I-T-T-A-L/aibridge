@@ -468,12 +468,12 @@ export async function* connectFrames(resp: Response, signal?: AbortSignal): Asyn
 
 export const kimiProvider: ProviderDefinition = {
   id: "kimi",
-  name: "Kimi (kimi.com)",
-  loginUrl: "https://www.kimi.com/",
+  name: "Kimi (kimi.ai)",
+  loginUrl: "https://www.kimi.ai/",
   models: ["kimi", "kimi-silent", "kimi-search", "kimi-research", "kimi-k1", "kimi-math", "kimi-k2-thinking"],
   defaultModel: "kimi",
-  beta: true, // code-verified against the audited fork; not yet live-smoke-tested
   notes:
+    "Live chat verified 2026-12-26 via `--from-chrome`. " +
     "Session = localStorage 'refresh_token' (kimi.moonshot.cn, full features) or 'kimi-auth' cookie JWT " +
     "(www.kimi.com, basic chat). Model names are route words; a 20-char [0-9a-z] agent id is used as " +
     "kimiplus_id verbatim on the legacy path. ~30 long-text rounds / 3 h on free accounts. " +
@@ -482,7 +482,9 @@ export const kimiProvider: ProviderDefinition = {
 
   async isLoggedIn(page: BrowserPage): Promise<boolean> {
     const url = page.url();
-    if (!/kimi\.moonshot\.cn|www\.kimi\.com/.test(url)) return false;
+    // The token refreshes against any of the three web origins (verified live:
+    // kimi.moonshot.cn, www.kimi.ai and www.kimi.com share the session API).
+    if (!/kimi\.moonshot\.cn|kimi\.ai|kimi\.com/.test(url)) return false;
     try {
       const raw = await page.evaluate(() => window.localStorage.getItem("refresh_token"));
       if (raw) return true;
