@@ -1,4 +1,4 @@
-# aibridge QA report — 2026-12-26
+# aibridge QA report — 2026-12-27
 
 Full end-to-end pass over every CLI command, the daemon REST/WS control plane,
 the browser dashboard at `/ui`, the OpenAI-compatible gateway, the marketing/docs
@@ -6,9 +6,11 @@ website, and all providers. Live provider testing used the user's real Brave
 profile over CDP (authorized for this task); secret values (tokens, cookies, API
 keys) are never printed here.
 
-This report carries forward the 2026-12-25 QA pass (commit `5af3aba`) and adds
-the 2026-12-26 provider-expansion pass (claude, tencent, mistral, perplexity;
-mimo/grok/kimi fixes; vibes/lmarena removed).
+This report carries forward the 2026-12-25 QA pass (commit `5af3aba`) and the
+2026-12-26 provider-expansion pass (claude, tencent, mistral, perplexity;
+mimo/grok/kimi fixes; vibes/lmarena removed), and adds the 2026-12-27 Meta AI
+pass (browser-driven adapter promoted from roadmap stub to live, mode restore +
+temporary-conversation cleanup, docs/website counts refreshed to 10 live / 5 beta).
 
 ## Environment
 
@@ -23,7 +25,7 @@ mimo/grok/kimi fixes; vibes/lmarena removed).
 | Check | Result |
 |---|---|
 | `npx tsc --noEmit` | ✅ clean |
-| `npm test` | ✅ **286 passed / 33 files** (offline; +65 provider tests this pass) |
+| `npm test` | ✅ **305 passed / 34 files** (offline; +19 Meta tests over the previous 286/33) |
 | `npm run build` | ✅ tsup ESM + dts + postbuild smoke import |
 | `website`: `npm run check` (`astro check`) | ✅ 0 errors, 0 warnings |
 | `website`: `npm run build` | ✅ 3 pages built |
@@ -37,9 +39,9 @@ mimo/grok/kimi fixes; vibes/lmarena removed).
 | `status` | ✅ | Saved sessions + live validity probes |
 | `models [provider]` | ✅ | 101 models; provider filter; empty filter output |
 | `doctor` | ✅ | Environment checks incl. resolved session home |
-| `call <target>` | ✅ | Live stream verified for deepseek, gemini, longcat (2026-12-25) and kimi, mimo, grok, claude, tencent, mistral (2026-12-26); `--no-stream` + missing-session errors |
+| `call <target>` | ✅ | Live stream verified for deepseek, gemini, longcat (2026-12-25), kimi, mimo, grok, claude, tencent, mistral (2026-12-26), and meta (2026-12-27: `pong` default/Instant, reasoning + answer for Thinking); `--no-stream` + missing-session errors |
 | `login <anonymous>` (longcat) | ✅ | `session captured (no login required)` |
-| `login <p> --from-chrome [port]` | ✅ | Captured live: qwen, zai, deepseek, gemini, chatgpt (2026-12-25), plus kimi, mimo, grok, claude, tencent, mistral (2026-12-26). Perplexity test profile was signed out → fails cleanly |
+| `login <p> --from-chrome [port]` | ✅ | Captured live: qwen, zai, deepseek, gemini, chatgpt (2026-12-25), plus kimi, mimo, grok, claude, tencent, mistral (2026-12-26) and meta (2026-12-27, 5 cookies validated). Perplexity test profile was signed out → fails cleanly |
 | `login copilot` | ✅ (start) | Live device flow prints code + URL and waits (experimental); completion needs a GitHub Copilot seat |
 | `login --all` | ⚠️ not executed end-to-end | Opens interactive browser logins for every non-beta, non-anonymous provider; skips beta/anonymous |
 | `login --cookie` | ⚠️ not re-run live | Manual fallback; wire covered by provider tests |
@@ -91,9 +93,9 @@ zero failed network requests:
 
 Verified in Brave via CDP with zero console/HTTP errors:
 
-- **Home** — title, h1, stats `101/15/9/10`, provider table, FAQ items, install copy, FAQ accordion opens, CodeTabs switches to Python with real mouse click, copy works.
+- **Home** — title, h1, stats `101/15/10/10` (10 live), provider table, FAQ items, install copy, FAQ accordion opens, CodeTabs switches to Python with real mouse click, copy works.
 - **Docs** — h1, 11 sections, code blocks, FAQ items, FAQ opens, all copy buttons work (hydrated with `client:load`); model count updated to 101.
-- **Providers** — tiers live 9 / beta 5 / roadmap 1, 15 rows; copy describes the Mistral/Perplexity Cloudflare fallback and Meta roadmap status.
+- **Providers** — tiers live 10 / beta 5, 15 rows; copy describes the Mistral/Perplexity Cloudflare fallback and Meta AI's headless browser-driven driver; no roadmap rows remain.
 - **Assistant** — detects local gateway (`longcat/longcat-chat`), answers a math prompt with `4`; history/retry includes the newest user turn; system prompt updated for the 15 current provider ids.
 
 ## Providers
@@ -114,7 +116,7 @@ Verified in Brave via CDP with zero console/HTTP errors:
 | **zai** | ✅ | ✅ `--from-chrome`, validate ✅ | ⛔ upstream block | `FRONTEND_CAPTCHA_REQUIRED` (browser-minted captcha token); error surfaced cleanly |
 | **chatgpt** | ✅ | ✅ `--from-chrome`, validate ✅ | ⛔ not implemented | Needs Sentinel Turnstile XOR-VM token (see `research/providers/chatgpt.md` §5.3) |
 | **copilot** | ✅ | ✅ device-flow start (prints code, waits) | ⚠️ untested | **Experimental**; needs GitHub authorization with a Copilot seat |
-| **meta** | ✅ stub | — | — | Roadmap: DGW WS frames server-validated, HTTP GraphQL chat removed, no Google login |
+| **meta** | ✅ | ✅ `--from-chrome`, validate ✅ | ✅ stream (Thinking + Instant) | Browser-driven headless Chromium; DGW WS frames server-validated; `thinking:false`→Instant, `true`→Thinking; temp conversation deleted + account mode restored from home composer |
 | **vibes, lmarena** | removed | — | — | Removed from registry, providers, research, website, TUI on 2026-12-26 |
 
 ### Providers that could not be fully tested
@@ -122,10 +124,17 @@ Verified in Brave via CDP with zero console/HTTP errors:
 - **perplexity** — adapter + 26 tests land, but the test Brave profile is signed out of perplexity.ai (`/api/auth/session` returns `{}`). Sign in and run `login perplexity --from-chrome 9222` then `call perplexity -p "Reply with exactly one word: pong"`.
 - **copilot** — only the device-flow start is testable without user authorization; completion requires a GitHub account with a Copilot seat. Marked experimental.
 - **qwen, zai, chatgpt** — authentication works and validates, but completion endpoints are blocked upstream by anti-bot challenges (Aliyun WAF captcha, Z.ai browser-minted captcha token, ChatGPT Sentinel Turnstile XOR-VM token). Requests fail with explicit errors instead of hanging/empty streams.
-- **meta** — remains a stub; no replayable HTTP chat path.
 - **copilotweb** — research-only spec, not registered.
 
 ## Bugs found and fixed
+
+### 2026-12-27 pass (Meta AI)
+1. **Meta AI promoted from roadmap stub to live** — since chat moved to the DGW WebSocket with server-validated frames (HTTP GraphQL chat removed), `src/providers/meta.ts` now drives the real www.meta.ai web app in headless Chromium (lazy Playwright + shared `findChromiumExecutable()`), injecting the captured `.meta.ai` cookie jar (`ecto_1_sess` + `datr` required; httpOnly set honored).
+2. **Mode switching + restore** — the composer menu switches Thinking ↔ Instant; `ChatOptions.thinking` (`false` → Instant, `true` → Thinking, unset → site default). Because the home composer persists the account preference (`doc_id=98081c3f48eddb05c71cb79d46fc337b`) while a `/prompt/<uuid>` page only posts conversation-scoped mode, cleanup restores the original mode from the home composer and waits for the persisted GraphQL response.
+3. **Delete cleanup reliability** — wait for the sidebar `conversation-item` link to mount (up to 5 s), click `More options → Delete → Delete`, and explicitly await the delete GraphQL response (`doc_id=ad35bda8475e29ba4264ef0d6cc0958a`) before closing the browser: the sidebar disappears optimistically, and closing early cancelled the deletion (observed leak). Server history can lag a few seconds.
+4. **Streaming extraction** — answer = non-empty `.prose` innerText blocks joined with `\n\n` (Meta pre-mounts an empty hidden `.prose` placeholder for the next paragraph; joining it injected stray separators and duplicated the streamed prefix mid-answer, observed live and fixed by filtering empty blocks); live reasoning = `p.text-text-secondary.text-footnote` outside `.prose` (collapses when the answer starts); completion = `data-streaming-state` / `data-streaming-complete="true"`. Live reasoning snapshots can be rewritten between phases, so append-only overlap-aware deltas (`appendMetaDelta` / `metaSnapshotChunks`) avoid duplicate/garbled chunks.
+5. **Live verification + tests** — captured 5 `.meta.ai` cookies via `login meta --from-chrome 9222`; default `pong`, explicit Instant `pong` with 0 reasoning chunks, explicit Thinking streamed live reasoning (~1,105 chars) plus a clean two-paragraph answer (~321 chars; earlier long prompt 24 reasoning chunks / 9 content chunks) with no leftover temporary conversations and mode restored to `Thinking`. Added 19 offline tests (`tests/meta.test.ts`: fake DOM incl. placeholder regression + injected transport) → **305 tests / 34 files**.
+6. **Docs + website reconciled** — `research/providers/meta.md` live findings, `research/Research.md`, README, AGENTS, TESTING (new §1.3c manual smoke guide), TASK, REPORT, and website counts/copy moved to 10 live / 5 beta / 0 roadmap, 101 models, 15 providers.
 
 ### 2026-12-26 pass
 1. **Grok session probe** updated for the live `/api/auth/session` shape `{status, session:{userId, xUserId}}` (legacy `user.{userId,sub}` kept) with an `x-userid` cookie fallback — live chat verified.
@@ -153,6 +162,7 @@ Verified in Brave via CDP with zero console/HTTP errors:
 ## Known limitations / follow-ups
 
 - Perplexity live smoke test pending a signed-in browser session.
+- Meta AI launches headless Chromium per call (~8–35 s) and relies on www.meta.ai UI selectors; it has no model picker (registry ids are aliases and the site chooses the model). History cleanup is best-effort and the server list can lag a few seconds; if a call is interrupted mid-flight, delete the conversation and restore Thinking/Instant manually.
 - Website assistant sends no `authorization` header, so a gateway with `server.apiKeys` configured returns 401; it works against the default keyless gateway on `127.0.0.1:8787`.
 - qwen / zai / chatgpt need browser-minted anti-bot tokens to complete chat; adapters surface upstream errors.
 - `login --all` and the interactive TUI were not driven manually end-to-end (TUI covered by the fake-terminal test; `login --all` by inspection).
@@ -161,5 +171,5 @@ Verified in Brave via CDP with zero console/HTTP errors:
 ## Cleanup
 
 Test tabs were closed in Brave, the daemon and website preview were stopped,
-`.tmp-*` scratch scripts deleted, and stray git worktrees removed before
-committing.
+`.tmp-*` scratch scripts and `meta-*` probe outputs were deleted, and stray git
+worktrees removed before committing.

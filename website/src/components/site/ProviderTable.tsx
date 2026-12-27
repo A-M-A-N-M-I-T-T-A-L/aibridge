@@ -11,10 +11,9 @@ import {
 import { logoSrc } from "./logos";
 
 /* Rendered statically by Astro (no island directive): the whole thing is plain
-   HTML + CSS, nothing here needs hydration. Interactive row behavior isn't
-   needed: roadmap rows deliberately don\u2019t link anywhere. */
+   HTML + CSS, nothing here needs hydration. */
 
-type Tier = "live" | "beta" | "roadmap";
+type Tier = "live" | "beta";
 
 interface Provider {
   name: string;
@@ -88,6 +87,13 @@ const LIVE: Provider[] = [
     auth: "browser login (browser-context fallback for Cloudflare)",
     models: "mistral-large-latest, mistral-medium-latest, magistral-*",
   },
+  {
+    name: "meta",
+    site: "meta.ai",
+    url: "https://www.meta.ai/",
+    auth: "browser login (--from-chrome); headless web-app driver",
+    models: "llama-4, llama-4-maverick, llama-4-scout (aliases)",
+  },
 ];
 
 const BETA: Provider[] = [
@@ -128,13 +134,11 @@ const BETA: Provider[] = [
   },
 ];
 
-const ROADMAP = ["meta"];
-
 function StatusCell({ tier }: { tier: Tier }) {
   return (
     <TableCell className="whitespace-nowrap">
       <Badge
-        variant={tier === "live" ? "live" : tier === "beta" ? "beta" : "muted"}
+        variant={tier === "live" ? "live" : "beta"}
         className="px-2.5 py-1 text-sm"
       >
         {tier}
@@ -171,23 +175,6 @@ function ProviderRow({ tier, p }: { tier: "live" | "beta"; p: Provider }) {
   );
 }
 
-function RoadmapRow({ name }: { name: string }) {
-  return (
-    <TableRow>
-      <td className="p-name is-dim text-sm font-medium">
-        <span className="p-logo">
-          <img src={logoSrc(name)} alt="" width={16} height={16} loading="lazy" />
-          {name}
-        </span>
-      </td>
-      <td className="cell-wide">-</td>
-      <td className="cell-wide">-</td>
-      <td className="cell-wide">-</td>
-      <StatusCell tier="roadmap" />
-    </TableRow>
-  );
-}
-
 /**
  * The provider matrix. `compact` = doc-page density (no hover, tighter rows).
  * Tailwind arbitrary breakpoints inside island markup: `max-[720px]:hidden`
@@ -199,8 +186,7 @@ export default function ProviderTable({ compact = false }: { compact?: boolean }
       <TableCaption className="px-3.5 pt-3 pb-1 text-left text-sm text-dim">
         Providers supported by aibridge: live means a captured session completed a
         live chat stream; beta means implemented and tested while live completions
-        are blocked upstream or still awaiting verification; roadmap means research,
-        not yet connecting.
+        are blocked upstream or still awaiting verification.
       </TableCaption>
       <TableHeader>
         <TableRow>
@@ -217,9 +203,6 @@ export default function ProviderTable({ compact = false }: { compact?: boolean }
         ))}
         {BETA.map((p) => (
           <ProviderRow key={p.name} tier="beta" p={p} />
-        ))}
-        {ROADMAP.map((name) => (
-          <RoadmapRow key={name} name={name} />
         ))}
       </TableBody>
     </Table>

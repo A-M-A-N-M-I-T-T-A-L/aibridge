@@ -2,18 +2,13 @@
 import Base from '../layouts/Base.astro';
 import ProviderTable from '../components/site/ProviderTable';
 import ProviderField from '../components/site/ProviderField';
-import { logoSrc } from '../components/site/logos';
-import { b } from '../lib/base.js';
 
-const REPO = 'https://github.com/aibridge/aibridge';
 const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
-
-const jar = ['meta'];
 ---
 
 <Base
   title="Providers, aibridge"
-  description="Provider matrix for aibridge: nine live captures (LongCat, DeepSeek, Gemini, MiMo, Kimi, Grok, Claude, Tencent AI Studio, Mistral), Qwen, Z.ai, ChatGPT, Perplexity and experimental Copilot in beta, and Meta AI tracked as roadmap research."
+  description="Provider matrix for aibridge: ten live captures (LongCat, DeepSeek, Gemini, MiMo, Kimi, Grok, Claude, Tencent AI Studio, Mistral, Meta AI), and Qwen, Z.ai, ChatGPT, Perplexity and experimental Copilot in beta."
   active="providers"
 >
   <section class="page-head">
@@ -21,8 +16,8 @@ const jar = ['meta'];
       <h1 data-rise>What’s on the wire,<br />and what’s still in the jar</h1>
       <p class="lede" data-rise style="--d:60ms">
         Status is honest by column: a row is live once a captured session completes
-        a live chat stream, beta while completions are blocked upstream or a live
-        session is still unverified, and roadmap when only research exists.
+        a live chat stream, and beta while completions are blocked upstream or a
+        live session is still unverified.
         <code>aibridge models</code> tells you the truth about your own accounts.
       </p>
       <div class="chip-river" data-reveal>
@@ -31,18 +26,13 @@ const jar = ['meta'];
       <dl class="tiers" data-reveal>
         <div class="tier">
           <dt class="tier-name">live</dt>
-          <dd class="tier-marks" aria-hidden="true">+++++++++</dd>
-          <dd class="tier-num num">9</dd>
+          <dd class="tier-marks" aria-hidden="true">++++++++++</dd>
+          <dd class="tier-num num">10</dd>
         </div>
         <div class="tier">
           <dt class="tier-name">beta</dt>
           <dd class="tier-marks is-beta" aria-hidden="true">+++++</dd>
           <dd class="tier-num num">5</dd>
-        </div>
-        <div class="tier">
-          <dt class="tier-name">roadmap</dt>
-          <dd class="tier-marks is-roadmap" aria-hidden="true">+</dd>
-          <dd class="tier-num num">1</dd>
         </div>
       </dl>
     </div>
@@ -55,7 +45,6 @@ const jar = ['meta'];
       </div>
       <p class="p-foot" data-reveal>
         Capture notes per provider ship in the repo: <a href={research}>research/providers/*.md</a>.
-        Roadmap rows are deliberately not linked; they’re research, not docs.
       </p>
     </div>
   </section>
@@ -131,6 +120,17 @@ const jar = ['meta'];
             to a headless Chromium context with the captured cookies injected.
           </p>
         </li>
+        <li data-reveal>
+          <h3>meta.ai, the web app driven in a headless browser</h3>
+          <p>
+            Meta AI’s chat runs over its DGW WebSocket with server-validated frames,
+            so a captured cookie jar can’t replay it over plain HTTP. The adapter
+            injects the captured <code>.meta.ai</code> cookies into headless
+            Chromium, drives the real composer, streams Thinking or Instant output,
+            deletes its temporary conversation, and restores the account’s mode
+            afterwards.
+          </p>
+        </li>
       </ol>
     </div>
   </section>
@@ -163,47 +163,6 @@ const jar = ['meta'];
           live, and completion needs a GitHub account with an active Copilot seat.
         </p>
       </div>
-    </div>
-  </section>
-
-  <!-- roadmap -->
-  <section class="section">
-    <div class="wrap">
-      <div class="section-head section-head-row" data-reveal>
-        <div>
-          <h2>Names in the jar, not connected</h2>
-        </div>
-        <p class="lede">
-          Starts as written research and lands only when it holds a live session,
-          and not before.
-        </p>
-      </div>
-      <div class="doc-prose" data-reveal>
-        <p>
-          <strong>Meta AI</strong> is the one roadmap entry left. Its current web
-          chat runs over the DGW WebSocket with server-validated frames, and the old
-          HTTP GraphQL chat path no longer exists; Meta also offers no Google login
-          on the consumer app. The spec stays in research and the registry entry
-          stays a stub.
-        </p>
-      </div>
-      <div class="chip-river" data-reveal>
-        <ul class="strip-row jar-chips">
-          {
-            jar.map((name) => (
-              <li class="strip-chip is-someday">
-                <img src={logoSrc(name)} alt="" width="16" height="16" loading="lazy" />
-                <span>{name}</span>
-              </li>
-            ))
-          }
-        </ul>
-      </div>
-      <p class="p-foot" data-reveal>
-        Follow along or open notes of your own in
-        <a href={research}>research/providers/</a>. General docs in
-        <a href={b('/docs')}>/docs</a>. Source at <a href={REPO}>GitHub</a>.
-      </p>
     </div>
   </section>
 </Base>

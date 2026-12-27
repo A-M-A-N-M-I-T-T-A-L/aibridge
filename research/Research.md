@@ -26,7 +26,7 @@ Provenance conventions used across all files:
 | [mistral.md](providers/mistral.md) | chat.mistral.ai — cookie jar + `csrftoken`, `<len>:<json>` line frames + JSON-Patch over `/api/chat`, Cloudflare falls back to browser context | **live chat 2026-12-26** |
 | [tencent.md](providers/tencent.md) | aistudio.tencent.ai — httpOnly `hunyuan_token`, `api.hy.tencent.ai` generate/id → chat SSE → delete | **live chat 2026-12-26** |
 | [perplexity.md](providers/perplexity.md) | perplexity.ai — next-auth cookies, `/rest/sse/perplexity_ask` schematized workflow + answer blocks (adapter implemented; live session pending) | code (5 repos) |
-| [meta.md](providers/meta.md) | meta.ai — DGW WebSocket frames are server-validated and HTTP GraphQL chat is removed (not replayable; stays a stub) | code + live research |
+| [meta.md](providers/meta.md) | meta.ai — DGW WS frames server-validated; adapter drives the real web app in headless Chromium with captured `.meta.ai` cookies, streaming Thinking/Instant, temp-conversation cleanup + mode restore | **live chat 2026-12-27** |
 | [copilot-web.md](providers/copilot-web.md) | copilot.com consumer chat — WS + Sec-MS-GEC + hashcash/arithmetic PoW (research only) | code survey |
 | [discovery.md](providers/discovery.md) | landscape survey: reference repos, login options, ranked candidates | code survey |
 | [cn-unknowns.md](providers/cn-unknowns.md) | historical capture plans: Tencent AI Studio, Xiaomi MiMo, LongCat (superseded by live specs) | live probes |

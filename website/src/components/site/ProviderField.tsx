@@ -4,7 +4,7 @@ import { logoSrc } from './logos';
 /* The provider field: every name in the jar, set as chips. Static on purpose,
    one ambient loop on the page is enough (the wire above carries it). */
 
-const TIERS: { name: string; tier: 'live' | 'beta' | 'roadmap' }[] = [
+const TIERS: { name: string; tier: 'live' | 'beta' }[] = [
   { name: 'longcat', tier: 'live' },
   { name: 'deepseek', tier: 'live' },
   { name: 'gemini', tier: 'live' },
@@ -19,7 +19,7 @@ const TIERS: { name: string; tier: 'live' | 'beta' | 'roadmap' }[] = [
   { name: 'chatgpt', tier: 'beta' },
   { name: 'copilot', tier: 'beta' },
   { name: 'perplexity', tier: 'beta' },
-  { name: 'meta', tier: 'roadmap' },
+  { name: 'meta', tier: 'live' },
 ];
 
 /** Every provider name, with its tier read from the chip's own weight. */
@@ -29,11 +29,7 @@ export default function ProviderField() {
       {TIERS.map((t) => (
         <li
           key={t.name}
-          className={cn(
-            'strip-chip',
-            t.tier === 'beta' && 'is-beta',
-            t.tier === 'roadmap' && 'is-someday',
-          )}
+          className={cn('strip-chip', t.tier === 'beta' && 'is-beta')}
         >
           <img src={logoSrc(t.name)} alt="" width={16} height={16} loading="lazy" />
           <span>{t.name}</span>

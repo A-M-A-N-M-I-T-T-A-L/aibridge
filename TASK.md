@@ -3,7 +3,7 @@
 > Source of truth: `ARCHITECTURE.md` (the `webbridge` design, 1192 lines).
 > Living tracker — update as work progresses. Legend: `[ ]` todo · `[~]` in progress · `[x]` done.
 
-Today: 2026-12-26. Repo dir `websession_as_api`, package name stays `aibridge`.
+Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
 
 ---
 
@@ -176,6 +176,34 @@ Today: 2026-12-26. Repo dir `websession_as_api`, package name stays `aibridge`.
 - [x] Final `tsc --noEmit` + `npm test` (286/33) + `npm run build` + website check/build;
       stray worktrees removed; committed on `main`
 
+## Phase 15 — Meta AI live browser-driven adapter (2026-12-27)
+- [x] Live capture `login meta --from-chrome 9222`: 5 `.meta.ai` cookies (`ecto_1_sess`
+      httpOnly + `datr`, `wd`, `dpr`, `rd_challenge`), validate OK
+- [x] Implemented `src/providers/meta.ts`: drives www.meta.ai in headless Chromium
+      (lazy Playwright + `findChromiumExecutable()`, injected `.meta.ai` jar, composer
+      `[contenteditable="true"][role="textbox"]`, `Send`, assistant state/prose/reasoning
+      extraction, append-only delta folding); injectable transport `setMetaBrowserTransport`
+- [x] Mode menu: `thinking:false` → Instant, `true` → Thinking, unset → site default;
+      persisted account mode restored from the home composer (`98081c3f…`), cleanup
+      waits for the persisted GraphQL response
+- [x] History cleanup: wait for sidebar `conversation-item` link, `More options → Delete →
+      Delete`, await delete GraphQL response (`ad35bda8…`) before closing; server list
+      can lag a few seconds
+- [x] Live verification: default `pong`; Instant `pong` with 0 reasoning; Thinking
+      streamed live reasoning (~1,105 chars) + clean two-paragraph answer (~321 chars;
+      earlier prompt 24 reasoning chunks + 9 content chunks); hidden empty `.prose`
+      placeholder filtered (fixes duplicated answer prefix); no leftover temporary
+      conversations; account mode restored to Thinking
+- [x] `tests/meta.test.ts`: 19 offline tests (fake DOM incl. empty-prose regression +
+      fake transport) → **305 tests / 34 files**; cleaned leaked test conversations from
+      Meta history
+- [x] Docs: `research/providers/meta.md` live findings, `research/Research.md`, `README.md`,
+      `AGENTS.md`, `TESTING.md` §1.3c manual Meta smoke guide, `REPORT.md`, `TASK.md`
+- [x] Website: meta moved to live in ProviderTable / ProviderField / providers.astro /
+      index.astro / assistant prompt; tiers 10 live / 5 beta / 0 roadmap; stats 101/15/10/10
+- [x] Final `tsc --noEmit` + `npm test` (305/34) + `npm run build` + website check/build;
+      scratch files removed; committed on `main`
+
 ---
 
 ## Progress log
@@ -190,3 +218,6 @@ Today: 2026-12-26. Repo dir `websession_as_api`, package name stays `aibridge`.
 - 2026-12-26 — Phase 14: claude/tencent/mistral/perplexity adapters, browser-http
   fallback, mimo/grok/kimi live fixes, vibes/lmarena removed, 286 tests / 33 files green,
   docs + website + screenshots refreshed, committed on `main`.
+- 2026-12-27 — Phase 15: Meta AI promoted to live browser-driven adapter (headless
+  Chromium, Thinking/Instant modes, temp-conversation cleanup + mode restore), 19 tests
+  added, 305 tests / 34 files green, docs + website updated to 10 live / 5 beta / 0 roadmap.

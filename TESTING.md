@@ -26,7 +26,7 @@ The **fastest full check** before touching anything else:
 npx tsc --noEmit; npm test; npm run build
 ```
 
-Expected: `tsc` prints nothing, `npm test` reports **286 passed / 33 files**,
+Expected: `tsc` prints nothing, `npm test` reports **305 passed / 34 files**,
 `npm run build` ends with `index ok: …`.
 
 **Tip — keep test state isolated.** Everything (sessions, config, vault, blobs,
@@ -112,12 +112,175 @@ node dist/cli.js login gemini --from-chrome 9222
 provider's own `isLoggedIn()` check, runs `capture()`, merges the browser's
 cookie jar for the provider origin, then closes the tab. A signed-out tab fails
 cleanly with `not signed in in the running browser` and saves nothing. Works for
-qwen, zai, deepseek, gemini, chatgpt when the browser is signed in; grok / kimi /
-mimo need a logged-in account in that browser profile.
+any provider whose site is signed in in that browser profile (qwen, zai,
+deepseek, gemini, chatgpt, kimi, mimo, grok, claude, tencent, mistral, meta, …);
+providers whose credentials live in httpOnly cookies depend on this merge.
+Meta AI has its own walkthrough in §1.3c.
 
 > LongCat is IP-rate-limited. If `call` prints
 > `IP-level rate limit … 操作太快啦`, that is the provider, not the bridge —
 > wait 1–5 minutes and retry. See §5.
+
+### 1.3c Meta AI — browser-driven live smoke test (manual guide)
+
+Meta AI's chat runs over its DGW WebSocket with server-validated frames, so
+there is no replayable HTTP chat endpoint. The adapter instead injects your
+captured `.meta.ai` cookies into headless Chromium, drives the real
+www.meta.ai composer, streams the Thinking/Instant response, deletes the
+temporary conversation it created, and restores your account's previous mode.
+Each call launches a real headless browser, so expect roughly **8–35 s** per
+request (Thinking answers take longer than Instant).
+
+> **Secrets:** the saved session in `~/.aibridge/sessions.json` (or
+> `$AIBRIDGE_HOME`) contains live cookies. Never paste cookie values into a
+> transcript, chat, issue, or commit. `aibridge login` only prints a cookie
+> count — capture output is safe to share, cookie values are not.
+
+**Prerequisites**
+
+- `node dist/cli.js` built from the repo root (`npm run build`).
+- A real Chrome or Brave profile signed in at `https://www.meta.ai/` with a
+  Facebook or Instagram account (the consumer app has no Google login).
+- That browser started with remote debugging open:
+  `"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222`
+  (Brave works the same way).
+- Optional: an isolated session home so this test doesn't touch your real
+  sessions. Set it once per terminal and keep it for every command below:
+  ```powershell
+  $env:AIBRIDGE_HOME = 'C:\Users\HP\AppData\Local\Temp\aibridge-meta-test'
+  New-Item -ItemType Directory -Force -Path $env:AIBRIDGE_HOME | Out-Null
+  ```
+
+**Step 1 — capture and validate the session**
+
+```powershell
+node dist/cli.js login meta --from-chrome 9222
+node dist/cli.js status
+```
+
+Expected:
+
+```
+✓ meta: live browser session works (5 cookies).
+```
+
+The cookie count can vary slightly as Meta sets optional cookies; the required
+pair is `ecto_1_sess` (httpOnly) + `datr`. `status` should print
+`✓ meta — session valid (captured …)`. If the browser tab is signed out,
+`login` fails with `meta: not signed in in the running browser` and saves
+nothing — sign in at meta.ai first, then retry.
+
+**Step 2 — default one-shot smoke test**
+
+```powershell
+node dist/cli.js call meta -p "Reply with exactly one word: pong"
+```
+
+Expected: `pong` printed on stdout (within ~8–35 s). The one-shot `call`
+prints answer content only (Thinking reasoning is streamed separately and not
+echoed by this command) and leaves the site's current mode in place. After a
+few seconds, meta.ai history should contain no leftover temporary conversation,
+and the composer's mode button should still show its previous mode (normally
+`Thinking`).
+
+**Step 3 — explicit Instant vs Thinking overrides**
+
+`aibridge call` has no `--thinking` flag; exercise both explicit modes through
+`ChatOptions.thinking` (`false` = Instant, `true` = Thinking, omitted = site
+default). Save this script under your temp dir and run it from the repo root
+with the same `AIBRIDGE_HOME`:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:TEMP\opencode" | Out-Null
+@'
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+
+const { chatStream } = await import(pathToFileURL(path.resolve("dist/index.js")).href);
+const cases = [
+  { label: "Instant", thinking: false, prompt: "Reply with exactly one word: pong" },
+  { label: "Thinking", thinking: true, prompt: "In two sentences, explain why ice floats on water." },
+];
+for (const c of cases) {
+  let content = "", reasoning = "";
+  for await (const chunk of chatStream("meta/llama-4", [{ role: "user", content: c.prompt }], {
+    thinking: c.thinking,
+  })) {
+    content += chunk.content ?? "";
+    reasoning += chunk.reasoning ?? "";
+  }
+  console.log(JSON.stringify({
+    mode: c.label,
+    content: content.trim(),
+    contentChars: content.length,
+    reasoningChars: reasoning.length,
+  }));
+}
+'@ | Set-Content -Encoding ASCII "$env:TEMP\opencode\meta-modes.mjs"
+node "$env:TEMP\opencode\meta-modes.mjs"
+```
+
+Expected output (live run 2026-12-27; exact prose/char counts vary by prompt):
+
+```json
+{"mode":"Instant","content":"pong","contentChars":4,"reasoningChars":0}
+{"mode":"Thinking","content":"When water freezes, … floats with most of its volume submerged.","contentChars":321,"reasoningChars":1105}
+```
+
+- **Instant (`thinking: false`)**: content is `pong`, `reasoningChars` is `0`
+  (no reasoning deltas), call finishes in roughly 8 s.
+- **Thinking (`thinking: true`)**: `reasoningChars` and `contentChars` are both
+  > 0 (the latest live run streamed ~1,105 reasoning chars and a clean,
+  two-paragraph ~321-char answer taking about 30 s).
+- The script waits for each call's cleanup: the temporary conversation is
+  deleted and the account's previous composer mode is restored from the home
+  page.
+
+Through the daemon (`node dist/cli.js serve`), `POST /v1/chat/completions` maps
+`reasoning_effort: "high"` (or `"medium"`, or `reasoning: true`) to
+`thinking: true`; omitting it leaves the site's current mode. Forcing Instant
+over HTTP is not exposed yet — use the SDK call above.
+
+**Step 4 — verify history cleanup and mode restore**
+
+Open `https://www.meta.ai/` after the script finishes:
+
+1. The sidebar/history should show only your own conversations — the temporary
+   ones created by the smoke test are deleted. The sidebar link disappears
+   immediately on confirm, but Meta's server-side history list can lag a few
+   seconds; reload after ~6 s if the page still shows it.
+2. The composer mode button should be back on whatever mode your account had
+   before the test (normally `Thinking`). Mode persistence is account-wide only
+   when changed from the **home** composer; the adapter restores it from `/`.
+
+If cleanup was interrupted (for example `Ctrl+C` during a call), delete the
+leftover conversation manually: sidebar `…` → **Delete** → confirm **Delete**,
+then pick the original **Thinking** / **Instant** mode from the home composer
+menu.
+
+**Troubleshooting**
+
+| Symptom | Fix |
+|---|---|
+| `missing required cookie(s) ecto_1_sess, datr` | Sign in at meta.ai in the debug browser, then re-run `login meta --from-chrome 9222` |
+| `meta: not signed in in the running browser` | Same — the throwaway tab didn't see the signed-in composer |
+| `meta.ai showed the signed-out landing page` | Session expired mid-call; re-capture with `login meta --from-chrome` |
+| `Meta AI composer did not appear on meta.ai` | Page load/selector drift; retry once, check meta.ai opens manually, then inspect `META_SELECTORS` in `src/providers/meta.ts` |
+| `Meta AI did not complete within 300000 ms` | Upstream slow/stuck; retry; check the site answers in the browser |
+| A leftover conversation or wrong mode | Delete the conversation and switch mode from the home composer; see Step 4 |
+| Calls take 10–30 s | Expected: each call launches headless Chromium and drives the web app |
+
+**Automated (offline) coverage**
+
+```powershell
+npx vitest tests/meta.test.ts
+```
+
+Runs 19 tests (fake DOM for streaming snapshots, empty `.prose` placeholder
+regression, cookie/prompt helpers, fake transport for provider flows) with no
+browser or network. See
+[`research/providers/meta.md`](research/providers/meta.md) for the wire/DOM
+facts and the older HTTP research.
 
 ### 1.4 Gateway with curl
 
@@ -185,7 +348,7 @@ Open **http://127.0.0.1:8787/ui**.
 | Tab | What to verify |
 |---|---|
 | **overview** | daemon `● online`; account / session / request counters; live event stream fills with `request.started`, `request.finished`, `log` events over WebSocket |
-| **providers** | all 15 adapters (incl. Claude, Tencent AI Studio, Mistral, Perplexity), declared capabilities (reasoning mode, vision), ready/beta status |
+| **providers** | all 15 adapters (incl. Claude, Tencent AI Studio, Mistral, Meta AI, Perplexity), declared capabilities (reasoning mode, vision), ready/beta status |
 
 ![Dashboard providers](docs/images/dashboard-providers.png)
 
@@ -300,7 +463,7 @@ The quickstart/models copy buttons hydrate on `client:load`.
 | # | Check | Pass criterion |
 |---|---|---|
 | 1 | `npx tsc --noEmit` | no output |
-| 2 | `npm test` | 286 passed / 33 files |
+| 2 | `npm test` | 305 passed / 34 files |
 | 3 | `npm run build` | `index ok: …` |
 | 4 | TUI opens | provider list renders; keys work |
 | 5 | `login longcat` | session captured without a browser |
@@ -312,6 +475,7 @@ The quickstart/models copy buttons hydrate on `client:load`.
 | 11 | Control API without token | 401 |
 | 12 | Website build + preview | 3 pages built; `/aibridge/` base path works |
 | 13 | Assistant panel | opens and reports local gateway or public fallback |
+| 14 | Meta AI manual smoke (§1.3c, needs signed-in browser) | default `pong`; Instant `pong` with 0 reasoning; Thinking streams reasoning + answer; no leftover history; previous mode restored |
 
 ---
 
@@ -332,7 +496,13 @@ The quickstart/models copy buttons hydrate on `client:load`.
   `--max-http-header-size=65536`; library consumers must set that flag themselves.
 - **PowerShell gotchas.** No `head`/`tail` — use `Select-Object`. Quote cookie
   values with single quotes (`$` interpolates in double quotes). Write complex
-  `node -e` scripts to a `.cjs` file instead of fighting the shell.
+  `node -e` scripts to a `.cjs`/`.mjs` file instead of fighting the shell.
+- **Meta AI is browser-driven.** Chat uses the server-validated DGW WebSocket,
+  so each call launches headless Chromium (`findChromiumExecutable`, or
+  `AIBRIDGE_BROWSER_EXECUTABLE`, last resort Playwright's Chromium). Calls
+  take ~8–35 s; cleanup waits for the delete GraphQL response before closing
+  (history can lag a few seconds), and the account mode is restored from the
+  home composer. See §1.3c.
 - **Ink whitespace.** A bare space between JSX elements on one line blanks the
   TUI; `tests/tui.test.ts` guards against this regression.
 

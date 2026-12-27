@@ -33,7 +33,7 @@ npm package name `websession` was reserved for this project; publishing still pe
 
 ```bash
 npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run — 286 tests / 33 files, all offline (msw + fake-terminal TUI + fake-CDP capture)
+npm test               # vitest run — 305 tests / 34 files, all offline (msw + fake-terminal TUI + fake-CDP capture)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # TUI (primary UI): node dist/cli.js
@@ -60,7 +60,7 @@ src/
     registry.ts     provider registry (15 providers, 101 models), resolveTarget("zai/glm-5.4")
     session-store.ts  sessions.json under ~/.aibridge (env: AIBRIDGE_HOME)
     cookies.ts, http.ts (auth-aware fetch wrapper), sse.ts (sseEvents/lineEvents)
-    browser-http.ts headless-Chromium fetch fallback for Cloudflare-challenged providers (mistral/perplexity)
+    browser-http.ts headless-Chromium fetch fallback for Cloudflare-challenged providers (mistral/perplexity); exports findChromiumExecutable used by meta too
     errors.ts       AibridgeError / AuthExpiredError / NotLoggedInError / ProviderRequestError
     config.ts       paths + sleep helper
     login.ts        interactive browser login + chrome profile discovery/snapshot
@@ -120,13 +120,14 @@ Playwright is imported **dynamically** only when a GUI login actually runs.
 5. `npx tsc --noEmit && npm test && npm run build`.
 6. Update the status tables here and in README.md; commit.
 
-## Provider status (2026-12-26)
+## Provider status (2026-12-27)
 
 Tiers: **live** = a captured session completed a live chat stream; **beta** =
 implemented + offline wire tests but completions blocked upstream or live
-capture still pending; **roadmap** = stub + research. Removed from the registry
-on 2026-12-26: `vibes` (media-generation product, no Google login) and
-`lmarena` (needs a browser-minted reCAPTCHA v3 per request).
+capture still pending; **roadmap** = stub + research (none registered now).
+Removed from the registry on 2026-12-26: `vibes` (media-generation product, no
+Google login) and `lmarena` (needs a browser-minted reCAPTCHA v3 per request).
+`meta` was promoted from roadmap stub to live on 2026-12-27.
 
 | provider | status | session / auth | tests | research |
 |---|---|---|---|---|
@@ -139,22 +140,23 @@ on 2026-12-26: `vibes` (media-generation product, no Google login) and
 | claude | ✅ **live** (2026-12-25; plain Node fetch with full jar) | claude.ai cookie jar + `anthropic-client-platform: web_claude_ai`; org discovery, temp conversation create/delete, Anthropic SSE | 9 (msw) | research/providers/claude.md |
 | tencent | ✅ **live** (2026-12-26) | httpOnly `hunyuan_token`; `api.hy.tencent.ai` `generate/id` → `chat/{id}` SSE → conversation delete | 8 (msw) | research/providers/tencent.md |
 | mistral | ✅ **live** (2026-12-26; browser-context fallback for Cloudflare) | `chat.mistral.ai` cookie jar + `x-csrftoken`; `POST /api/chat` `<len>:<json>` JSON-Patch stream | 18 (msw) | research/providers/mistral.md |
+| meta | ✅ **live** (2026-12-27; browser-driven headless Chromium) | `.meta.ai` jar (`ecto_1_sess` + `datr`); drives www.meta.ai composer, mode menu (Thinking/Instant), stream DOM + sidebar delete; temp conversation cleanup + mode restore | 19 (fake DOM + fake transport) | research/providers/meta.md |
 | qwen | ⚠️ **beta** — validate live-verified; **chat blocked upstream** by Aliyun WAF `FAIL_SYS_USER_VALIDATE` captcha (also hits the real web UI on this machine) | localStorage JWT → cookie; SPA `version` header `0.3.74` | 6 (msw) | research/providers/qwen.md |
 | zai | ⚠️ **beta** — validate live-verified; **chat blocked upstream** by `FRONTEND_CAPTCHA_REQUIRED` (browser-minted captcha token) | token + 2-layer HMAC `x-signature` + signed query + `x-device-id` | 8 (msw) | research/providers/zai.md |
 | chatgpt | ⚠️ **beta** — validate live-verified 2026-12-25; chat blocked by Sentinel Turnstile XOR-VM token (see research §5.3) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
 | copilot | ⚠️ **beta, experimental** — GitHub Copilot device flow (start tested live: prints code + waits; completion needs a GitHub Copilot seat) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
 | perplexity | ⚠️ **beta** — adapter implemented from spec with 26 tests incl. Cloudflare browser-context fallback; live capture pending (test Brave session signed out) | `__Secure-next-auth.session-token` + `next-auth.csrf-token` (+ full jar) | 26 (msw) | research/providers/perplexity.md |
-| meta | 📋 **roadmap stub** — DGW WebSocket frames server-validated, HTTP GraphQL chat removed; no Google login | — | 1 (registry) | research/providers/meta.md |
 | copilotweb | 📋 RESEARCH ONLY (not built) — consumer Copilot at copilot.com/copilot.microsoft.com: WS chat + Sec-MS-GEC + 2 solvable PoW challenges | MSA cookie jar (live capture pending) | — | research/providers/copilot-web.md |
 
-Counts: 15 registered providers, 101 models — 9 live, 5 beta, 1 roadmap. Quick
+Counts: 15 registered providers, 101 models — 10 live, 5 beta, 0 roadmap. Quick
 double-check: `node -e "import('./dist/index.js').then(m=>console.log(Object.keys(m.providers).length, m.listModels().length))"`.
 
-**Google-login audit (2026-10-30, reviewed 2026-12-26).** Sites that accept
+**Google-login audit (2026-10-30, reviewed 2026-12-27).** Sites that accept
 *"Continue with Google"*: gemini, chatgpt, grok, copilot/copilotweb
 (MSA-Google), claude.ai, perplexity.ai, character.ai, you.com. **meta.ai has NO
 Google login at all** on the consumer chat (Facebook / Instagram / email only)
-and its DGW chat frames are not replayable — it stays a stub. `vibes` and
+and its DGW chat frames are not replayable — the adapter drives the real web app
+in headless Chromium with the captured `.meta.ai` cookies. `vibes` and
 `lmarena` were removed: vibes is a media-generation product with no Google
 login; lmarena needs a browser-minted reCAPTCHA v3 per request. Reference-repo
 notes live in research/providers/discovery.md.
@@ -222,6 +224,35 @@ notes live in research/providers/discovery.md.
   `FREE_TIER_RATE_LIMITED` → 429, EOF without `end_of_stream` → error) with the
   same Chromium browser-context fallback (`setPerplexityBrowserTransport`).
   Live capture pending — the test Brave profile was signed out.
+- **meta**: DGW WebSocket chat frames are server-validated ⇒ the adapter drives
+  the real www.meta.ai web app in headless Chromium (lazy Playwright +
+  `findChromiumExecutable()`), injecting the captured `.meta.ai` jar
+  (`ecto_1_sess` + `datr` required; `.meta.ai` httpOnly set). Selectors:
+  editor `[contenteditable="true"][role="textbox"]`, send
+  `button[aria-label="Send"]`, assistant item
+  `[data-message-item="true"][data-message-role="assistant"]`;
+  `[data-testid="assistant-message"]` carries `data-streaming-state`
+  (`INIT`→`STREAMING`→`DONE`) and `data-streaming-complete="true"`; answer =
+  non-empty `.prose` blocks joined by `\n\n` (ignore Meta's empty hidden `.prose`
+  placeholder for the next paragraph — including it leaks `\n\n` into snapshots
+  and duplicates the streamed prefix), live Thinking =
+  `p.text-text-secondary.text-footnote` outside `.prose` (rewrites between
+  phases → append-only delta folding). Mode menu:
+  composer button text `Thinking`/`Instant`, options
+  `[data-testid="composer-mode-option-think_hard"|"...-think_fast"]`.
+  **Mode persistence is page-scoped**: home composer selection POSTs account
+  pref (`doc_id=98081c3f48eddb05c71cb79d46fc337b`,
+  `{"input":{"mode":"think_hard"|"think_fast"}}`), a `/prompt/<uuid>` page only
+  posts conversation-scoped `c32bbe999c48e64e855dc63177d5153f` — restore from
+  home in `finally`. Sidebar delete: `li[data-testid="conversation-item"]` →
+  hover → `button[aria-label="More options"]` → menuitem `Delete` → dialog
+  button `Delete`; confirm POSTs `doc_id=ad35bda8475e29ba4264ef0d6cc0958a`
+  `{"input":{"id":"<uuid>"}}`. Sidebar link disappears **optimistically** —
+  wait for the GraphQL response before closing the browser or the delete is
+  cancelled; server history lags a few seconds. Cleanup is best-effort; models
+  `llama-4`/`-maverick`/`-scout` are gateway aliases, site picks the model;
+  `thinking:false`→Instant, `true`→Thinking, unset→site default.
+  `setMetaBrowserTransport` injects a fake transport for offline tests.
 - **grok uid**: live `/api/auth/session` returns `{status:"authenticated",
   session:{userId:<uuid>, xUserId:"@handle"}}`; fall back to the `x-userid`
   cookie when the shape changes.
@@ -290,12 +321,13 @@ notes live in research/providers/discovery.md.
 5. **Publish prep** — `npm publish --dry-run` passes; BEFORE first publish confirm the
    real public repo URL (package.json `repository` still a placeholder) and finalize
    the README/aibridge naming.
-6. **Research-only / stub providers**: meta stays a stub (DGW frames server-validated,
-   HTTP GraphQL chat removed, no Google login). **copilotweb** — build from
+6. **Research-only provider**: **copilotweb** — build from
    `research/providers/copilot-web.md` (consumer copilot.com: WS chat + Sec-MS-GEC
    + hashcash/arithmetic PoW; accepts Google login via MSA). Registry id
    `copilotweb`, tests on the grok fake-socket pattern. First probe = their
    `GET /c/api/config` bootstrap to fingerprint our fetch vs Cloudflare.
+   (`meta` is no longer roadmap — promoted to live 2026-12-27 via the
+   headless-Chromium web-app driver.)
 7. ~~**Website assistant: a local-first upstream**~~ DONE (2026-11-01): the
    assistant probes 127.0.0.1:8787 and falls back to the public keyless
    text.pollinations.ai, and the docs page now carries an "assistant" section
@@ -304,12 +336,16 @@ notes live in research/providers/discovery.md.
 ## Git state
 
 - Branch `main`. Identity: Aman Mittal (user's git config).
-- Latest landed commit before the 2026-12-26 provider batch: `5af3aba` (QA pass:
-  raw-CDP browser capture, live provider fixes, dashboard/website consistency,
-  REPORT.md). This batch adds claude / tencent / mistral / perplexity + browser-http
-  fallback, rewrites mimo + grok, removes vibes/lmarena, and updates docs/website.
+- Latest landed commit before the 2026-12-27 Meta batch: `7245551`
+  ("Add claude, tencent, mistral and perplexity providers; remove
+  vibes/lmarena; refresh docs and screenshots"). This batch promotes `meta`
+  from stub to a live browser-driven adapter (headless-Chromium web-app driver,
+  temp-conversation cleanup + mode restore, 19 tests), adds the Meta manual
+  testing guide in `TESTING.md`, and updates docs/website counts to
+  10 live / 5 beta / 0 roadmap and 305 tests / 34 files.
 - History: aibridge rename + grok/chatgpt/copilot/gemini batch (`a385ade`), QA
-  pass (`5af3aba`); earlier core+specs, mimo+PoW, longcat+kimi+docs.
+  pass (`5af3aba`), claude/tencent/mistral/perplexity batch (`7245551`); earlier
+  core+specs, mimo+PoW, longcat+kimi+docs.
 - `research/` and `website/` are tracked; `website/node_modules` ignored.
 - `.tmp-*` probe scripts (playwright/db/body fixtures) are scratch — delete them
   before committing. Stray worktrees under `~/.local/share/opencode/worktree/`

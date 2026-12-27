@@ -6,8 +6,8 @@
 session, and exposes it through a local OpenAI-compatible endpoint — so every
 tool that speaks the OpenAI API (and every coding agent) can use the free web
 tiers of **LongCat, DeepSeek, Gemini, Xiaomi MiMo, Kimi, Grok, Claude, Tencent
-AI Studio and Mistral** (live-verified). Qwen, Z.ai GLM, ChatGPT, Perplexity
-and experimental Copilot are implemented in beta; Meta AI is roadmap research.
+AI Studio, Mistral and Meta AI** (live-verified). Qwen, Z.ai GLM, ChatGPT,
+Perplexity and experimental Copilot are implemented in beta.
 
 ```bash
 # run with NO arguments — the interactive TUI is the main interface
@@ -133,14 +133,21 @@ Zod-validated, fully defaulted, and hot-reloaded. See `ARCHITECTURE.md` §15.
 | **claude** (claude.ai) | claude-sonnet-5, claude-opus-5, claude-haiku-4-5 | browser login (`--from-chrome`), full cookie jar (live-verified) |
 | **tencent** (aistudio.tencent.ai) | hy4-flash-g, hy4-g, hunyuan-mt-7b-chat-g | browser login (`--from-chrome`), httpOnly `hunyuan_token` (live-verified) |
 | **mistral** (chat.mistral.ai) | mistral-large-latest, mistral-medium-latest, magistral-* | browser login (`--from-chrome`); browser-context fallback for Cloudflare (live-verified) |
+| **meta** (meta.ai) | llama-4, llama-4-maverick, llama-4-scout (aliases) | browser login (`--from-chrome`); headless web-app driver keeps DGW WebSocket chat in-browser (live-verified) |
 | **qwen** (chat.qwen.ai) — *beta* | qwen3.8-max, qwen3.7-plus, qwen3-* | browser (localStorage JWT); validate live-verified, chat blocked upstream by Aliyun WAF captcha |
 | **zai** (chat.z.ai) — *beta* | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id); validate live-verified, chat needs a browser-minted captcha token |
 | **chatgpt** (chatgpt.com) — *beta* | auto, gpt-5-6-thinking, gpt-5-6-t-mini | browser login (`--from-chrome`), session + `cf_clearance`; chat needs Sentinel Turnstile |
 | **perplexity** (perplexity.ai) — *beta* | pplx_pro, pplx_alpha, turbo, claude50sonnet | browser login (`--from-chrome`), next-auth cookie jar; adapter + 26 tests, live capture pending |
 | **copilot** (GitHub Copilot) — *beta, experimental* | gpt-5, o4-mini, claude-sonnet-4-5 | none — GitHub device code shown in your terminal; completion needs a Copilot seat |
-| meta (meta.ai) — *roadmap* | — | stub: DGW WebSocket frames are server-validated, HTTP GraphQL chat removed |
 
-15 providers are registered (9 live-verified + 5 beta + 1 roadmap stub).
+15 providers are registered (10 live-verified + 5 beta).
+
+Meta AI's chat runs over a server-validated DGW WebSocket, so its adapter drives
+the real www.meta.ai web app in headless Chromium with your captured `.meta.ai`
+cookies injected. It streams Thinking/Instant output, best-effort deletes each
+call's temporary conversation, and restores the account's previous mode. See
+[`TESTING.md`](TESTING.md#13c-meta-ai--browser-driven-live-smoke-test-manual-guide)
+for a step-by-step live smoke test.
 
 **Cookie exports & `--from-chrome`**: Google-family sessions rotate their
 tokens every ~40 minutes, so re-capture when `aibridge status` says a session
@@ -222,7 +229,7 @@ official one; this project exists for personal interoperability.
 ## Development
 
 ```bash
-npm test            # 286 offline tests / 33 files (msw replays captured wire formats)
+npm test            # 305 offline tests / 34 files (msw replays captured wire formats)
 npx tsc --noEmit    # typecheck
 npm run build       # tsup → dist/ (ESM + types)
 ```

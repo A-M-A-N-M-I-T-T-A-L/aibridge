@@ -1,12 +1,112 @@
 # Meta AI (www.meta.ai) — reverse-engineered spec
 
-> **Implementation status (2026-12-26):** remains a stub in
-> `src/providers/meta.ts` (roadmap). Live research confirmed the status table
-> below: chat migrated to DGW WebSocket frames validated server-side and the
-> HTTP GraphQL chat path was removed, so a capture-and-HTTP adapter cannot
-> complete a chat. No Google login on the consumer app. See AGENTS.md.
+> **Implementation status (2026-12-27): live-verified, browser-driven.**
+> `src/providers/meta.ts` is no longer a stub: it drives the real www.meta.ai web
+> app in a lazily-launched headless Chromium context with the captured `.meta.ai`
+> cookies injected (Playwright is loaded dynamically; the binary comes from the
+> same `findChromiumExecutable()` helper as `src/core/browser-http.ts`). This is
+> necessary because chat runs over the DGW WebSocket with server-validated frames
+> and the old HTTP GraphQL chat path is gone. Live checks on 2026-12-27 passed
+> for default Thinking (`call meta` returned `pong`, and a Thinking prompt
+> streamed reasoning + answer), explicit Instant (`thinking: false` returned
+> `pong` with no reasoning), temporary-conversation cleanup, and account-mode
+> restore. Covered by 19 offline tests in `tests/meta.test.ts`. See §0 below for
+> the live automation findings; the older research sections are kept as history.
 
 Sources (verified Oct 2026): `mir-ashiq/metaai-api` @ main (code `__version__ = "5.3.0"`, PyPI `metaai-sdk` 5.3.0, README v3.0.0 heading, CHANGELOG dated 2026-07-12), MIT license. Corroborated by `Strvm/meta-ai-api` (legacy HTTP flow), `OEvortex/Webscout` `webscout/Provider/meta.py` (same legacy flow), and https://j4eva.io/blog/meta-ai-idor (Mar 2026 bug-bounty writeup). Lines not checkable from these are marked **UNVERIFIED**.
+
+## 0. Live browser-automation notes (2026-12-27)
+
+All facts below were observed against a signed-in Brave session captured with
+`aibridge login meta --from-chrome 9222`; no cookie or token values are recorded
+here.
+
+### 0.1 Auth / capture
+
+- Cookie jar is scoped to `.meta.ai`. Observed names: `ecto_1_sess`
+  (httpOnly session credential), `datr` (httpOnly device cookie — both are
+  required by `metaHasSession`), `rd_challenge` (httpOnly), `wd`, `dpr`, and
+  optionally `abra_sess`. `--from-chrome 9222` captured 5 cookies and validated
+  cleanly.
+- `isLoggedIn(page)` requires a `meta.ai` URL plus the signed-in composer
+  `[contenteditable="true"][role="textbox"]`. `capture(page)` reads the browser
+  context jar for `https://www.meta.ai/` (httpOnly included) merged with
+  `document.cookie`. `validate(auth)` injects the saved jar into headless
+  Chromium and waits for the composer; a signed-out landing page ("Log in")
+  raises `AuthExpiredError`.
+- `metaCookieParams()` maps the saved jar to `.meta.ai` Playwright cookies with
+  `httpOnly` flags for `ecto_1_sess`, `datr`, `rd_challenge` and `abra_sess`.
+
+### 0.2 Composer, modes and streaming DOM
+
+- Home URL: `https://www.meta.ai/`; editor:
+  `[contenteditable="true"][role="textbox"]`; send button:
+  `button[aria-label="Send"]`. After send, the app navigates to
+  `https://www.meta.ai/prompt/<uuid>`.
+- Account mode button matches `button` text `Thinking` or `Instant` (account
+  default observed: **Thinking**). Menu options:
+  `[data-testid="composer-mode-option-think_hard"]` (Thinking) and
+  `[data-testid="composer-mode-option-think_fast"]` (Instant), each exposing
+  `aria-checked="true|false"`.
+- **Mode persistence is page-scoped:**
+  - On the home composer, switching mode POSTs `/api/graphql`
+    `doc_id: "98081c3f48eddb05c71cb79d46fc337b"` with
+    `{"input":{"mode":"think_hard"|"think_fast"}}` — this persists the account
+    preference (and fires on the next home load, e.g. `agentType` in the chat
+    bootstrap request).
+  - On a `/prompt/<uuid>` page, the same menu POSTs
+    `doc_id: "c32bbe999c48e64e855dc63177d5153f"` with
+    `{"input":{"conversationId":"<uuid>","mode":"..."}}` — conversation-scoped
+    only. Restoring the account default therefore must navigate back to `/` and
+    use the home composer menu (and wait for the account-level response).
+- Assistant turn: article `[data-message-item="true"][data-message-role="assistant"]`;
+  inside it `[data-testid="assistant-message"]` carries
+  `data-streaming-state` (`INIT` → `STREAMING` → `DONE`) and
+  `data-streaming-complete="true"` when finished.
+- Answer text = `.prose` innerText of non-empty prose blocks joined by `\n\n`
+  (monotonic as the answer streams). Meta pre-mounts an empty, hidden `.prose`
+  placeholder for the next paragraph while streaming; it must be filtered out,
+  otherwise the joined snapshot carries stray `\n\n` separators and the
+  overlap-aware delta logic duplicates the already-streamed prefix. Live
+  Thinking text = `p.text-text-secondary.text-footnote` **outside** `.prose`
+  (visible while reasoning streams; it collapses under "Show thinking" once the
+  answer begins). Live reasoning blocks can be rewritten between phases, so the
+  adapter folds snapshots with overlap-aware append-only deltas
+  (`appendMetaDelta` / `metaSnapshotChunks`). A computed reasoning line arrives
+  as normal content.
+- Observed timing: `thinking: false` (Instant) returned `pong` in ~8 s with 1
+  content chunk and 0 reasoning chunks. Explicit Thinking on an explanation
+  prompt streamed 24 reasoning chunks (~725 chars) and 9 content chunks
+  (~1,214 chars) over ~30 s; a later run on the same explanation prompt
+  streamed ~1,105 reasoning chars and a clean 321-char two-paragraph answer.
+  Default unset mode leaves the site's current mode untouched.
+- `ChatOptions.thinking`: `false` selects Instant, `true` selects Thinking,
+  `undefined` leaves the account's current mode as-is. The website does not
+  expose a model picker in this automation; registry ids `llama-4`,
+  `llama-4-maverick`, `llama-4-scout` are accepted as gateway aliases while the
+  site chooses the underlying model.
+
+### 0.3 Conversation cleanup and mode restore
+
+- Sidebar entry: `li[data-testid="conversation-item"]` containing
+  `a[href="/prompt/<uuid>"]`. Flow: hover the item → click
+  `button[aria-label="More options"]` → click `[role="menuitem"]` with text
+  `Delete` → confirm `[role="dialog"] button` with text `Delete`.
+- Confirm POSTs `/api/graphql` `doc_id: "ad35bda8475e29ba4264ef0d6cc0958a"`
+  with `{"input":{"id":"<uuid>"}}` (HTTP 200). The sidebar link disappears
+  optimistically on confirm; **closing the browser before the response arrives
+  cancels the delete** (observed leak). The adapter waits for the GraphQL
+  response before closing. The server-side history list can still show the
+  deleted entry for a few seconds; a fresh context after ~6 s showed it gone.
+- Cleanup is best-effort in `finally`: delete the temporary conversation first,
+  then if the adapter switched modes, navigate to `/`, wait for the composer and
+  restore the original account mode (waiting for the persisted mutation).
+  Manual fallback if cleanup is ever interrupted: delete the `...` → Delete entry
+  in meta.ai history and pick Thinking back in the composer menu.
+- Because each call launches headless Chromium and drives the UI, expect
+  roughly 8–35 s per call (far slower than HTTP adapters) and treat selectors as
+  UI-change-sensitive. Tests inject a fake transport through
+  `setMetaBrowserTransport()` so the suite stays offline.
 
 ## STATUS SNAPSHOT (critical)
 
