@@ -108,6 +108,8 @@ describe("TUI", () => {
         expect(frame).toContain(id);
       }
       expect(frame).toContain("select");
+      expect(frame).not.toContain("beta/roadmap");
+      expect(frame).not.toMatch(/webbridge/i);
     } finally {
       try {
         instance.unmount();
@@ -130,7 +132,13 @@ describe("TUI", () => {
       const frame = stdout.frame();
       expect(frame.toLowerCase()).toContain("login url:");
       expect(frame.toLowerCase()).toContain("login ·");
+      expect(frame.toLowerCase()).toContain("--from-chrome");
       expect(frame.length).toBeGreaterThan(before);
+      stdin.type("\u001B"); // back to dashboard
+      await wait(150);
+      stdin.type("s"); // serve view
+      await wait(200);
+      expect(stdout.frame().toLowerCase()).toContain("aibridge gateway");
     } finally {
       try {
         instance.unmount();

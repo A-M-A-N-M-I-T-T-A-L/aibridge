@@ -49,11 +49,21 @@ describe("cookies", () => {
 });
 
 describe("config paths", () => {
-  it("respects WEBSESSION_HOME", () => {
-    const prev = process.env.WEBSESSION_HOME;
-    process.env.WEBSESSION_HOME = path.join("some", "place");
-    expect(sessionHome()).toBe(path.resolve(path.join("some", "place")));
-    if (prev === undefined) delete process.env.WEBSESSION_HOME;
-    else process.env.WEBSESSION_HOME = prev;
+  it("respects AIBRIDGE_HOME and falls back to WEBSESSION_HOME silently", () => {
+    const prevA = process.env.AIBRIDGE_HOME;
+    const prevW = process.env.WEBSESSION_HOME;
+    try {
+      process.env.AIBRIDGE_HOME = path.join("primary", "home");
+      process.env.WEBSESSION_HOME = path.join("legacy", "home");
+      expect(sessionHome()).toBe(path.resolve(path.join("primary", "home")));
+
+      delete process.env.AIBRIDGE_HOME;
+      expect(sessionHome()).toBe(path.resolve(path.join("legacy", "home")));
+    } finally {
+      if (prevA === undefined) delete process.env.AIBRIDGE_HOME;
+      else process.env.AIBRIDGE_HOME = prevA;
+      if (prevW === undefined) delete process.env.WEBSESSION_HOME;
+      else process.env.WEBSESSION_HOME = prevW;
+    }
   });
 });

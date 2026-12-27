@@ -70,6 +70,8 @@ describe("stream translator", () => {
     expect(joined).toContain('"tool_calls"');
     expect(joined).toContain('"finish_reason":"tool_calls"');
     expect(joined).toContain('"estimated":true');
+    expect(joined).toContain('"x_aibridge":{"usage_estimated":true}');
+    expect(joined).not.toContain('x_webbridge');
     expect(lines.at(-1)).toBe(DONE_LINE);
   });
 
@@ -110,6 +112,7 @@ describe("stream translator", () => {
     expect(roleChunk("i", "m").choices[0]!.delta.role).toBe("assistant");
     expect(finishChunk("i", "m").choices[0]!.finish_reason).toBe("stop");
     expect(usageChunk("i", "m", { promptTokens: 1, completionTokens: 2, totalTokens: 3 }).usage?.total_tokens).toBe(3);
+    expect(usageChunk("i", "m", { promptTokens: 1, completionTokens: 2, totalTokens: 3, estimated: true }).x_aibridge?.usage_estimated).toBe(true);
   });
 });
 

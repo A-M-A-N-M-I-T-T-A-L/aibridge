@@ -2,8 +2,14 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import type { AuthData, ProviderDefinition } from "./types.js";
-import { sleep } from "./config.js";
-import { NotLoggedInError } from "./errors.js";
+import { sessionHome, sleep } from "./config.js";
+import { AibridgeError, NotLoggedInError } from "./errors.js";
+import {
+  findChromiumExecutable,
+  isMissingBrowserLaunchError,
+  missingBrowserError,
+} from "./browser-http.js";
+import { braveExecutablePaths, chromeExecutablePaths } from "./chrome-cookies.js";
 
 // ─── chrome profile snapshot (see buildChromeSnapshot) ───────────────────────
 
@@ -98,6 +104,12 @@ export function buildChromeSnapshot(
   return dir;
 }
 
+/** Persistent per-provider browser profile directory under `sessionHome()/profiles/<id>`. */
+export function providerProfileDir(providerId: string): string {
+  const safeId = providerId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return path.join(sessionHome(), "profiles", safeId);
+}
+
 export interface LoginFlowOptions {
   headless?: boolean;
   /** Max time to wait for a detected login. Default 15 minutes. */
@@ -110,10 +122,9 @@ export interface LoginFlowOptions {
   extraCookies?: Record<string, string>;
   chromiumPath?: string;
   /**
-   * Launch the machine's REAL Chrome with its default profile (channel
-   * "chrome") instead of a throwaway Chromium context, so an existing
-   * Google/provider SSO session is one click away. Chrome must be fully
-   * closed — the running-profile singleton lock makes launch fail otherwise.
+   * Launch a snapshot of the machine's real Chrome profile instead of a
+   * dedicated per-provider profile, so an existing SSO session is one click
+   * away. Close Chrome first for the cleanest snapshot.
    */
   useChromeProfile?: boolean;
   /** Override for the Chrome profile directory (default: standard User Data). */
@@ -127,38 +138,90 @@ export interface LoginFlow {
 
 /** Standard Chrome User Data dir on this OS. */
 export function defaultChromeUserDataDir(): string {
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Application Support", "Google", "Chrome");
+  }
+  if (process.platform !== "win32") {
+    return path.join(process.env["XDG_CONFIG_HOME"] ?? path.join(os.homedir(), ".config"), "google-chrome");
+  }
   const local = process.env["LOCALAPPDATA"] ?? path.join(os.homedir(), "AppData", "Local");
   return path.join(local, "Google", "Chrome", "User Data");
 }
 
+function firstExisting(paths: string[]): string | undefined {
+  for (const p of paths) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch {
+      /* keep probing */
+    }
+  }
+  return undefined;
+}
+
+function isProfileLockError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /ProcessSingleton|profile.*in use|user data directory is already in use|SingletonLock/i.test(msg);
+}
+
 /**
- * Interactive browser login: opens the provider's login URL in a real browser
- * window, polls `isLoggedIn` tick-by-tick, then runs `capture` and returns the
- * captured {@link AuthData}.
+ * Interactive browser login: opens the provider's login URL in an installed
+ * Chromium-based browser (Chrome, Brave, Edge, Chromium, or Vivaldi) with a
+ * persistent per-provider profile under `sessionHome()/profiles/<id>`, polls
+ * `isLoggedIn`, then runs `capture` and returns the captured {@link AuthData}.
  */
 export async function interactiveLogin(
   provider: ProviderDefinition,
   opts: LoginFlowOptions = {},
 ): Promise<AuthData> {
   const log = opts.onStep ?? (() => {});
+  let executablePath: string | undefined;
+
+  if (opts.chromiumPath) {
+    if (!fs.existsSync(opts.chromiumPath)) {
+      throw missingBrowserError(provider.id, opts.chromiumPath);
+    }
+    executablePath = opts.chromiumPath;
+  } else if (opts.useChromeProfile) {
+    executablePath =
+      firstExisting(chromeExecutablePaths()) ??
+      firstExisting(braveExecutablePaths()) ??
+      findChromiumExecutable();
+  } else {
+    executablePath = findChromiumExecutable();
+  }
+
+  if (!executablePath) {
+    throw missingBrowserError(provider.id);
+  }
+
   const { chromium } = await import("playwright");
-  let browser: import("playwright").Browser | null = null;
   let context: import("playwright").BrowserContext | null = null;
+  let shouldClose = true;
   try {
+    const launchArgs = ["--disable-blink-features=AutomationControlled", "--disable-infobars"];
+    let profileDir: string;
     if (opts.useChromeProfile) {
       // Playwright hangs when pointed at the REAL profile dir (stale
       // DevToolsActivePort / locked leveldb), so we launch a snapshot copy of
       // the essentials instead. Cookie encryption relies on `Local State`
       // (DPAPI-bound AES key — same user ⇒ same machine keeps it valid).
       const profile = pickChromeProfile(opts.chromeUserDataDir);
-      const snapshotDir = buildChromeSnapshot(opts.chromeUserDataDir, profile.dir);
+      profileDir = buildChromeSnapshot(opts.chromeUserDataDir, profile.dir);
       log(
         `Cloning Chrome profile "${profile.name}"` +
-          (profile.email ? ` (${profile.email})` : ' — NOT signed into Google; sign in inside the window') +
-          '…',
+          (profile.email ? ` (${profile.email})` : " — NOT signed into Google; sign in inside the window") +
+          "…",
       );
-      context = await chromium.launchPersistentContext(snapshotDir, {
-        channel: "chrome",
+    } else {
+      profileDir = providerProfileDir(provider.id);
+      fs.mkdirSync(profileDir, { recursive: true });
+      log(`Opening ${path.basename(executablePath)} with profile ${profileDir}…`);
+    }
+
+    try {
+      context = await chromium.launchPersistentContext(profileDir, {
+        executablePath,
         headless: opts.headless ?? false,
         viewport: { width: 1280, height: 860 },
         locale: "en-US",
@@ -166,23 +229,26 @@ export async function interactiveLogin(
         // Avoid Google's "This browser or app may not be secure" bot-screen:
         // drop the --enable-automation default and the webdriver blink flag.
         ignoreDefaultArgs: ["--enable-automation"],
-        args: ["--disable-blink-features=AutomationControlled", "--disable-infobars"],
+        args: launchArgs,
       });
-    } else {
-      browser = await chromium.launch({
-        headless: opts.headless ?? false,
-        ...(opts.chromiumPath ? { executablePath: opts.chromiumPath } : {}),
-      });
-      context = await browser.newContext({
-        viewport: { width: 1280, height: 860 },
-        locale: "en-US",
-        timezoneId: "UTC",
-      });
+    } catch (err) {
+      if (isMissingBrowserLaunchError(err)) {
+        throw missingBrowserError(provider.id, executablePath);
+      }
+      if (isProfileLockError(err)) {
+        throw new AibridgeError(
+          opts.useChromeProfile
+            ? `Chrome profile snapshot is locked. Close any open Chrome/login windows and retry, or use: aibridge login ${provider.id} --from-chrome`
+            : `The login browser profile for '${provider.id}' is already open (${profileDir}). Close that window and retry.`,
+        );
+      }
+      throw err;
     }
+
     const page = context.pages()[0] ?? (await context.newPage());
     log(
       `Opening ${provider.loginUrl}` +
-        (opts.useChromeProfile ? " (your real Chrome profile — existing Google SSO is one click)" : "") +
+        (opts.useChromeProfile ? " (your Chrome profile snapshot — existing SSO may already be ready)" : "") +
         " — log in there, we will detect it automatically",
     );
     await page.goto(provider.loginUrl, { waitUntil: "domcontentloaded" }).catch(() => {});
@@ -220,7 +286,7 @@ export async function interactiveLogin(
         log(`page at ${url.length > 64 ? url.slice(0, 64) + "…" : url}`);
       }
       if (++tick % 30 === 0) {
-        log(`waiting for sign-in (${Math.round((Date.now() - startedAt) / 1000)}s) — complete it in the Chrome window`);
+        log(`waiting for sign-in (${Math.round((Date.now() - startedAt) / 1000)}s) — complete it in the browser window`);
       }
       if (!noticeShown) {
         noticeShown = true;
@@ -255,22 +321,21 @@ export async function interactiveLogin(
         cookies: { ...captured.cookies, ...opts.extraCookies },
       };
     }
+    const ua = await page.evaluate(() => navigator.userAgent).catch(() => "");
     captured = {
       ...captured,
-      headers: { ...(captured.headers ?? {}), "user-agent": (await page.evaluate(() => navigator.userAgent)) ?? "" },
+      headers: { ...(captured.headers ?? {}), "user-agent": String(ua ?? "") },
       capturedAt: new Date().toISOString(),
     };
-    if (!opts.keepOpen) {
-      if (browser) await browser.close();
-      else await context.close();
-    }
+    shouldClose = !opts.keepOpen;
     return captured;
   } finally {
-    try {
-      if (browser) await browser.close();
-      else if (context) await context.close();
-    } catch {
-      /* already closed */
+    if (shouldClose && context) {
+      try {
+        await context.close();
+      } catch {
+        /* already closed */
+      }
     }
   }
 }

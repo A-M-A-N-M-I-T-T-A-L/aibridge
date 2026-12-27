@@ -725,6 +725,33 @@ function isCloudflareResponse(status: number, contentType: string, body: string)
   return /text\/html/i.test(contentType) || /just a moment|cloudflare|challenge-platform|cf-chl/i.test(body);
 }
 
+async function callBrowserTransport(
+  opts: Parameters<BrowserFetcher>[0],
+  signal?: AbortSignal,
+): ReturnType<BrowserFetcher> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  }
+  const reqOpts = signal ? ({ ...opts, signal } as Parameters<BrowserFetcher>[0]) : opts;
+  if (!signal) return browserTransport(reqOpts);
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    browserTransport(reqOpts).then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export const perplexityProvider: ProviderDefinition = {
   id: "perplexity",
   name: "Perplexity (perplexity.ai)",
@@ -791,13 +818,45 @@ export const perplexityProvider: ProviderDefinition = {
     if (!perplexityHasSession(auth)) {
       throw new AuthExpiredError("perplexity", `no ${PERPLEXITY_COOKIE_SESSION} cookie on session — re-run aibridge login perplexity`);
     }
+    const headers = perplexityHeaders({ accept: "application/json" });
     const resp = await http(PERPLEXITY_SESSION_URL, {
       auth,
-      headers: perplexityHeaders({ accept: "application/json" }),
+      headers,
       timeoutMs: 20_000,
     });
-    if (resp.status === 401 || resp.status === 403) {
-      throw new AuthExpiredError("perplexity", `auth/session HTTP ${resp.status}`);
+    if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+      const ct = resp.headers.get("content-type") ?? "";
+      const text = await resp.text().catch(() => "");
+      if (isCloudflareResponse(resp.status, ct, text)) {
+        const res = await callBrowserTransport({
+          origin: PERPLEXITY_ORIGIN,
+          pagePath: "/",
+          cookies: auth.cookies,
+          userAgent: auth.headers?.["user-agent"] ?? PERPLEXITY_UA,
+          timeoutMs: 45_000,
+          request: { url: PERPLEXITY_SESSION_URL, method: "GET", headers },
+        });
+        if (res.status === 401 || res.status === 403) {
+          throw new AuthExpiredError("perplexity", `auth/session HTTP ${res.status}`);
+        }
+        if (res.status < 200 || res.status >= 300) {
+          throw new ProviderRequestError("perplexity", `auth/session HTTP ${res.status}: ${res.text.slice(0, 300)}`, res.status, res.text);
+        }
+        let j: { user?: unknown } | null = null;
+        try {
+          j = JSON.parse(res.text) as { user?: unknown };
+        } catch {
+          j = null;
+        }
+        if (!j || !j.user || typeof j.user !== "object") {
+          throw new AuthExpiredError("perplexity", "auth/session returned no user");
+        }
+        return;
+      }
+      if (resp.status === 401 || resp.status === 403) {
+        throw new AuthExpiredError("perplexity", `auth/session HTTP ${resp.status}`);
+      }
+      throw new ProviderRequestError("perplexity", `auth/session HTTP ${resp.status}: ${text.slice(0, 300)}`, resp.status, text);
     }
     if (!resp.ok) {
       const t = await resp.text().catch(() => "");
@@ -842,18 +901,21 @@ export const perplexityProvider: ProviderDefinition = {
       signal: opts.signal,
     });
 
-    if (resp.status === 401 || resp.status === 403) {
+    if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
       const ct = resp.headers.get("content-type") ?? "";
       const text = await resp.text().catch(() => "");
       if (isCloudflareResponse(resp.status, ct, text)) {
-        const result = await browserTransport({
-          origin: PERPLEXITY_ORIGIN,
-          pagePath: "/",
-          cookies: auth.cookies,
-          userAgent: auth.headers?.["user-agent"] ?? PERPLEXITY_UA,
-          timeoutMs: 300_000,
-          request: { url: PERPLEXITY_ASK_URL, method: "POST", headers, body: JSON.stringify(body) },
-        });
+        const result = await callBrowserTransport(
+          {
+            origin: PERPLEXITY_ORIGIN,
+            pagePath: "/",
+            cookies: auth.cookies,
+            userAgent: auth.headers?.["user-agent"] ?? PERPLEXITY_UA,
+            timeoutMs: 300_000,
+            request: { url: PERPLEXITY_ASK_URL, method: "POST", headers, body: JSON.stringify(body) },
+          },
+          opts.signal,
+        );
         if (result.status === 401 || result.status === 403) {
           throw new AuthExpiredError("perplexity", `perplexity_ask HTTP ${result.status}: ${result.text.slice(0, 200)}`);
         }

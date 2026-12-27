@@ -6,7 +6,7 @@
  * // 1. capture a login once:
  * //    $ aibridge login qwen
  * // 2. use it:
- * const text = await chatOnce("zai/glm-4.7", [{ role: "user", content: "hi" }]);
+ * const text = await chatOnce("zai/glm-5.4", [{ role: "user", content: "hi" }]);
  * ```
  */
 
@@ -36,17 +36,25 @@ export {
   listSessions,
   sessionOverview,
 } from "./core/session-store.js";
-export { interactiveLogin, type LoginFlowOptions } from "./core/login.js";
+export { interactiveLogin, providerProfileDir, type LoginFlowOptions } from "./core/login.js";
+export {
+  findChromiumExecutable,
+  describeInstalledBrowsers,
+  type InstalledBrowser,
+} from "./core/browser-http.js";
+export {
+  captureFromRunningBrowser,
+  type BrowserCaptureResult,
+} from "./core/browser-capture.js";
 export { createGateway, type GatewayHandle, type GatewayOptions } from "./gateway/server.js";
 export { parseCookieString, serializeCookies, mergeCookies } from "./core/cookies.js";
 export { http, assertOk, DEFAULT_UA, type HttpOptions } from "./core/http.js";
 export { sseEvents, lineEvents, readText } from "./core/sse.js";
 export { sleep, sessionHome, sessionsFile } from "./core/config.js";
 
-import { UnknownProviderError } from "./core/errors.js";
-import { getProvider, resolveTarget } from "./core/registry.js";
+import { UnknownProviderError, NotLoggedInError } from "./core/errors.js";
+import { resolveTarget } from "./core/registry.js";
 import { loadSession, saveSession } from "./core/session-store.js";
-import { AuthExpiredError, NotLoggedInError } from "./core/errors.js";
 import type { ChatMessage, ChatOptions, ChatChunk } from "./core/types.js";
 import { interactiveLogin } from "./core/login.js";
 

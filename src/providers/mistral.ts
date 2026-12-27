@@ -209,6 +209,7 @@ export async function* mistralFramesFromResponse(resp: Response, signal?: AbortS
     const tail = parseMistralFrameLine(buf);
     if (tail !== undefined) yield tail;
   } finally {
+    void reader.cancel().catch(() => {});
     try {
       reader.releaseLock();
     } catch {
@@ -370,6 +371,33 @@ function isCloudflareHtml(resp: Response): boolean {
   return /text\/html/i.test(resp.headers.get("content-type") ?? "");
 }
 
+async function callBrowserTransport(
+  opts: Parameters<BrowserFetcher>[0],
+  signal?: AbortSignal,
+): ReturnType<BrowserFetcher> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  }
+  const reqOpts = signal ? ({ ...opts, signal } as Parameters<BrowserFetcher>[0]) : opts;
+  if (!signal) return browserTransport(reqOpts);
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    browserTransport(reqOpts).then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function* chatFrames(frames: AsyncIterable<unknown> | Iterable<unknown>): AsyncGenerator<ChatChunk> {
   const state = newPatchState();
   for await (const frame of frames as AsyncIterable<unknown>) {
@@ -522,14 +550,17 @@ export const mistralProvider: ProviderDefinition = {
 
     if (isCloudflareHtml(resp)) {
       await resp.text().catch(() => "");
-      const result = await browserTransport({
-        origin: MISTRAL_ORIGIN,
-        pagePath: "/work",
-        cookies: auth.cookies,
-        userAgent: auth.headers?.["user-agent"] ?? MISTRAL_UA,
-        timeoutMs: 300_000,
-        request: { url: MISTRAL_CHAT_URL, method: "POST", headers, body: JSON.stringify(body) },
-      });
+      const result = await callBrowserTransport(
+        {
+          origin: MISTRAL_ORIGIN,
+          pagePath: "/work",
+          cookies: auth.cookies,
+          userAgent: auth.headers?.["user-agent"] ?? MISTRAL_UA,
+          timeoutMs: 300_000,
+          request: { url: MISTRAL_CHAT_URL, method: "POST", headers, body: JSON.stringify(body) },
+        },
+        opts.signal,
+      );
       if (result.status === 401 || result.status === 403) {
         throw new AuthExpiredError("mistral", `/api/chat HTTP ${result.status}: ${result.text.slice(0, 200)}`);
       }

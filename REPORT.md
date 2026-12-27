@@ -25,10 +25,11 @@ temporary-conversation cleanup, docs/website counts refreshed to 10 live / 5 bet
 | Check | Result |
 |---|---|
 | `npx tsc --noEmit` | ✅ clean |
-| `npm test` | ✅ **305 passed / 34 files** (offline; +19 Meta tests over the previous 286/33) |
-| `npm run build` | ✅ tsup ESM + dts + postbuild smoke import |
-| `website`: `npm run check` (`astro check`) | ✅ 0 errors, 0 warnings |
-| `website`: `npm run build` | ✅ 3 pages built |
+| `npm test` | ✅ **356 passed / 36 files** (offline) |
+| `npm run build` | ✅ tsup ESM + dts (`dist/control/index.{js,d.ts}` included) + postbuild smoke import |
+| `npm pack --dry-run` | ✅ `aibridge@0.1.0`, **44 files / 447.7 kB** (1.8 MB unpacked; includes `assets/deepseek-pow.wasm`, `dist/`, `README.md`, `LICENSE`) |
+| `website`: `npm run check` (`astro check`) | ✅ 0 errors, 0 warnings, 0 hints |
+| `website`: `npm run build` | ✅ 3 pages built (Cobalt theme; static `sloplint` 0 FAIL / 0 REFLEX) |
 
 ## CLI
 
@@ -39,7 +40,7 @@ temporary-conversation cleanup, docs/website counts refreshed to 10 live / 5 bet
 | `status` | ✅ | Saved sessions + live validity probes |
 | `models [provider]` | ✅ | 101 models; provider filter; empty filter output |
 | `doctor` | ✅ | Environment checks incl. resolved session home |
-| `call <target>` | ✅ | Live stream verified for deepseek, gemini, longcat (2026-12-25), kimi, mimo, grok, claude, tencent, mistral (2026-12-26), and meta (2026-12-27: `pong` default/Instant, reasoning + answer for Thinking); `--no-stream` + missing-session errors |
+| `call <target>` | ✅ | Live stream re-verified 2026-12-27 (`pong`) for all 10 live providers: longcat, deepseek (incl. daemon non-stream + SSE), gemini, mimo, kimi, grok, claude, tencent, mistral, and meta; `--thinking`, `--no-reasoning`, `--no-stream` + missing-session errors |
 | `login <anonymous>` (longcat) | ✅ | `session captured (no login required)` |
 | `login <p> --from-chrome [port]` | ✅ | Captured live: qwen, zai, deepseek, gemini, chatgpt (2026-12-25), plus kimi, mimo, grok, claude, tencent, mistral (2026-12-26) and meta (2026-12-27, 5 cookies validated). Perplexity test profile was signed out → fails cleanly |
 | `login copilot` | ✅ (start) | Live device flow prints code + URL and waits (experimental); completion needs a GitHub Copilot seat |
@@ -47,7 +48,7 @@ temporary-conversation cleanup, docs/website counts refreshed to 10 live / 5 bet
 | `login --cookie` | ⚠️ not re-run live | Manual fallback; wire covered by provider tests |
 | `logout [provider]` | ✅ | Removes saved session(s) |
 | `serve [--port] [--host]` | ✅ | Default 8787; OpenAI API + control plane + `/ui` |
-| `start [--port] [--no-ui]` | ✅ | Default 4141 with `/ui`; `--no-ui` makes `/ui` 404 while REST/WS stay up |
+| `start [--port] [--no-ui]` | ✅ | Default 8787 with `/ui`; `--no-ui` makes `/ui` 404 while REST/WS stay up |
 | `open [--port]` | ✅ | Prints dashboard URL and opens it |
 | `tui` / no-args TUI | ✅ (automated) | Covered by `tests/tui.test.ts` against a fake terminal (render + keyboard/login view); screenshot refreshed |
 
@@ -57,7 +58,7 @@ temporary-conversation cleanup, docs/website counts refreshed to 10 live / 5 bet
 |---|---|
 | `/`, `/health`, `/v1/models` | ✅ (101 models) |
 | `/ui` (on / off) | ✅ present by default, 404 with `noUi` |
-| Control auth | ✅ 401 without/with wrong token; 200 with `x-webbridge-token` or `?token=` |
+| Control auth | ✅ 401 without/with wrong token; 200 with `x-aibridge-token` or `?token=` |
 | `/api/providers`, `/api/accounts` GET/POST/DELETE/reauth | ✅ 15 providers; unknown provider 404; anonymous capture; origin derived from `loginUrl`; reauth marks EXPIRED; delete 200 |
 | `/api/sessions` list/export/delete | ✅ GET and POST export (json + markdown); 404 unknown; 401 without token |
 | `/api/files`, `/api/config` GET/PUT, `/api/keys` | ✅ |
@@ -112,9 +113,9 @@ Verified in Brave via CDP with zero console/HTTP errors:
 | **tencent** | ✅ | ✅ `--from-chrome`, validate ✅ | ✅ | `api.hy.tencent.ai` generate/id → chat SSE → delete; httpOnly `hunyuan_token` |
 | **mistral** | ✅ | ✅ `--from-chrome`, validate ✅ | ✅ | `<len>:<json>` JSON-Patch stream; Cloudflare rejected Node fetch → headless Chromium BrowserContext fallback |
 | **perplexity** | ✅ | ⚠️ test Brave profile signed out | — pending | Adapter + 26 offline tests including browser-context fallback; `login --from-chrome 9222` after signing in |
-| **qwen** | ✅ | ✅ `--from-chrome`, validate ✅ | ⛔ upstream block | Aliyun WAF `FAIL_SYS_USER_VALIDATE` captcha (also blocks real web UI here); error surfaced cleanly |
-| **zai** | ✅ | ✅ `--from-chrome`, validate ✅ | ⛔ upstream block | `FRONTEND_CAPTCHA_REQUIRED` (browser-minted captcha token); error surfaced cleanly |
-| **chatgpt** | ✅ | ✅ `--from-chrome`, validate ✅ | ⛔ not implemented | Needs Sentinel Turnstile XOR-VM token (see `research/providers/chatgpt.md` §5.3) |
+| **qwen** | ✅ | ✅ `--from-chrome`, validate ✅ (2026-12-27) | ⛔ upstream block | Aliyun Baxia slider blocks plain HTTP, headless Brave, and real Brave CDP tab; opt-in `qwenBrowserTransport` |
+| **zai** | ✅ | ✅ `--from-chrome`, validate ✅ (2026-12-27) | ⛔ upstream block | `FRONTEND_CAPTCHA_REQUIRED` / interactive Aliyun puzzle (FE `prod-fe-1.2.115`); opt-in `zaiBrowserTransport` |
+| **chatgpt** | ✅ | ✅ `--from-chrome`, validate ✅ (2026-12-27, 25 cookies + token) | ⛔ not implemented | Needs Sentinel Turnstile XOR-VM token (see `research/providers/chatgpt.md` §5.3) |
 | **copilot** | ✅ | ✅ device-flow start (prints code, waits) | ⚠️ untested | **Experimental**; needs GitHub authorization with a Copilot seat |
 | **meta** | ✅ | ✅ `--from-chrome`, validate ✅ | ✅ stream (Thinking + Instant) | Browser-driven headless Chromium; DGW WS frames server-validated; `thinking:false`→Instant, `true`→Thinking; temp conversation deleted + account mode restored from home composer |
 | **vibes, lmarena** | removed | — | — | Removed from registry, providers, research, website, TUI on 2026-12-26 |
@@ -127,6 +128,13 @@ Verified in Brave via CDP with zero console/HTTP errors:
 - **copilotweb** — research-only spec, not registered.
 
 ## Bugs found and fixed
+
+### 2026-12-27 OSS polish, login/CLI/control/provider fixes & Cobalt redesign
+1. **Playwright-free login UX + packaging** — `findChromiumExecutable()` expanded across Windows/macOS/Linux (Chrome/Brave/Edge/Chromium/Vivaldi + `AIBRIDGE_BROWSER_EXECUTABLE`); `interactiveLogin()` uses installed browser + persistent profile under `~/.aibridge/profiles/<id>`; friendly errors when no browser is installed; `src/providers/deepseek/pow.ts` resolves `assets/deepseek-pow.wasm` relative to `import.meta.url`; `session-store` atomic writes (`0o600`); `gateway` client-abort propagation + GitHub Pages CORS; `cli` fixes (`call` target resolution, `--thinking`/`--no-reasoning`, CDP auto-detect, `doctor`, port `8787`); `npm pack --dry-run` verified (44 files, 447.7 kB).
+2. **Branding & control-plane fixes** — standardized on `aibridge`, `x_aibridge`, `x-aibridge-token`, `ab-local-`, `[aibridge]`, `AIBRIDGE_HOME`/`AIBRIDGE_KEY`/`AIBRIDGE_PASSPHRASE`, and port `8787`; added `src/control/index.ts`; atomic writes in vault/blob-store/session-store; IPv6 loopback guard, dashboard escaping/error/reasoning fixes, TUI `/model` fix.
+3. **Provider & bridge bug fixes** — `adapter-bridge` token round-trip + `tencent`/`mistral`/`meta` capabilities + `thinking: false`; `longcat` retry re-fetch; `chatgpt` error propagation + PUA index-0 stall + WS abort; `meta` missing-browser error; `perplexity` validate Cloudflare fallback; `kimi` decoupled `acquireToken` signal + DELETE in `finally` + status mapping + `reader.cancel()`; `deepseek`/`grok`/`gemini`/`claude`/`mistral`/`copilot`/`registry` fixes.
+4. **Qwen & Z.ai live re-check** — both kept `beta: true` (counts stay 15 providers / 101 models — 10 live / 5 beta / 0 roadmap); added opt-in ethical browser UI transports (no stealth flags or captcha spoofing).
+5. **All 10 live providers re-verified (`pong`)**, **Cobalt** website redesign (`astro check` 0/0/0, `astro build` green, static `sloplint` 0 FAIL / 0 REFLEX), OSS files added (`CONTRIBUTING.md`, `SECURITY.md`, `.github/workflows/ci.yml`), stray root `website-home.png`/`website-providers.png` deleted. Full suite: **356 passed / 36 files**.
 
 ### 2026-12-27 pass (Meta AI)
 1. **Meta AI promoted from roadmap stub to live** — since chat moved to the DGW WebSocket with server-validated frames (HTTP GraphQL chat removed), `src/providers/meta.ts` now drives the real www.meta.ai web app in headless Chromium (lazy Playwright + shared `findChromiumExecutable()`), injecting the captured `.meta.ai` cookie jar (`ecto_1_sess` + `datr` required; httpOnly set honored).

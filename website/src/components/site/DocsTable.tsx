@@ -10,40 +10,35 @@ import {
 
 interface Props {
   caption: string;
-  /** [first column label, second column label] */
   head: [string, string];
-  /**
-   * `name` renders as a plain-text mono cell (`<provider>` stays literal),
-   * `html` cells are trusted page-authored markup (inline <code> etc).
-   */
   rows: { name: string; html: string }[];
 }
 
-/** Static reference table for the docs page (rendered by Astro, no hydration). */
+/** Static Cobalt ruled reference table for docs. */
 export default function DocsTable({ caption, head, rows }: Props) {
   return (
     <Table className="text-sm">
-      <TableCaption className="px-3.5 pt-3 pb-1 text-left text-sm text-dim">
+      <TableCaption className="px-3.5 pt-4 pb-1 text-left text-sm text-dim">
         {caption}
       </TableCaption>
       <TableHeader>
         <TableRow>
-          <TableHead className="cell-wide h-10 px-3.5 text-sm text-dim">{head[0]}</TableHead>
-          <TableHead className="cell-wide h-10 px-3.5 text-sm text-dim">{head[1]}</TableHead>
+          <TableHead className="cell-wide h-11 px-3.5">{head[0]}</TableHead>
+          <TableHead className="cell-wide h-11 px-3.5">{head[1]}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {rows.map((row) => (
           <TableRow key={row.name} className="align-top">
-            <TableCell className="p-name align-top whitespace-normal px-3.5 py-3 text-sm font-medium text-ink">
+            <TableCell className="align-top whitespace-normal px-3.5 py-3.5 cell-mono font-normal text-ink md:w-[17rem]">
               {row.name}
               <span
-                className="cell-detail leading-[1.65] text-dim"
+                className="cell-detail font-sans leading-[1.65] text-ink-2"
                 dangerouslySetInnerHTML={{ __html: row.html }}
               />
             </TableCell>
             <td
-              className="cell-wide align-top px-3.5 py-3 leading-[1.65] text-dim whitespace-normal"
+              className="cell-wide align-top px-3.5 py-3.5 text-sm leading-[1.65] text-ink-2 whitespace-normal"
               dangerouslySetInnerHTML={{ __html: row.html }}
             />
           </TableRow>

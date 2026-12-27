@@ -229,9 +229,14 @@ function dropToken(refreshToken: string): void {
 
 /** Verified error mapping (checkResult in the reference). */
 function checkResult(status: number, data: unknown, refreshToken: string): Record<string, unknown> | null {
-  if (status === 401) {
+  if (status === 401 || status === 403) {
     dropToken(refreshToken);
-    throw new AuthExpiredError("kimi", "HTTP 401 — refresh_token dead, re-login");
+    throw new AuthExpiredError("kimi", `HTTP ${status} — refresh_token dead or forbidden, re-login`);
+  }
+  if (status === 429) {
+    const d = data as { error_type?: unknown; message?: unknown } | null;
+    const msg = d?.message ? String(d.message) : d?.error_type ? String(d.error_type) : "rate limited";
+    throw new ProviderRequestError("kimi", `HTTP 429: ${msg}`, 429);
   }
   if (data == null) return null;
   const d = data as { error_type?: unknown; message?: unknown };
@@ -243,41 +248,71 @@ function checkResult(status: number, data: unknown, refreshToken: string): Recor
   if (d.error_type === "chat.user_stream_pushing") {
     throw new ProviderRequestError("kimi", "chat.user_stream_pushing — another stream is already pushing", 409);
   }
-  throw new ProviderRequestError("kimi", `[请求kimi失败]: ${String(d.message ?? d.error_type)}`);
+  throw new ProviderRequestError(
+    "kimi",
+    `[请求kimi失败]: ${String(d.message ?? d.error_type)}`,
+    status >= 400 ? status : undefined,
+  );
 }
 
-async function requestToken(refreshToken: string, signal?: AbortSignal): Promise<TokenEntry> {
+async function requestToken(refreshToken: string): Promise<TokenEntry> {
   const headers = { ...fakeLegacyHeaders(), authorization: `Bearer ${refreshToken}` };
-  const r1 = await http(`${KIMI_LEGACY_ORIGIN}/api/auth/token/refresh`, { headers, signal, timeoutMs: 20_000 });
+  const r1 = await http(`${KIMI_LEGACY_ORIGIN}/api/auth/token/refresh`, { headers, timeoutMs: 20_000 });
   const b1 = await r1.json().catch(() => null);
   const t = checkResult(r1.status, b1, refreshToken) as { access_token?: string; refresh_token?: string };
   if (!t?.access_token) throw new ProviderRequestError("kimi", "token/refresh returned no access_token");
   const r2 = await http(`${KIMI_LEGACY_ORIGIN}/api/user`, {
     headers: { ...headers, authorization: `Bearer ${t.access_token}` },
-    signal,
     timeoutMs: 20_000,
   });
-  const b2 = checkResult(r2.status, await r2.json().catch(() => null), refreshToken) as { id?: string };
-  if (!b2?.id) throw new ProviderRequestError("kimi", "获取用户信息失败 (no user id)");
+  const b2 = await r2.json().catch(() => null);
+  const u = checkResult(r2.status, b2, refreshToken) as { id?: string };
+  if (!u?.id) throw new ProviderRequestError("kimi", "获取用户信息失败 (no user id)");
   const entry: TokenEntry = {
     accessToken: t.access_token,
     refreshToken: t.refresh_token ?? refreshToken,
-    userId: String(b2.id),
+    userId: String(u.id),
     refreshTime: Math.floor(Date.now() / 1000) + ACCESS_TOKEN_EXPIRES,
   };
   accessTokenMap.set(refreshToken, entry);
   return entry;
 }
 
+async function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function acquireToken(refreshToken: string, signal?: AbortSignal): Promise<TokenEntry> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  }
   const cached = accessTokenMap.get(refreshToken);
   if (cached && Math.floor(Date.now() / 1000) <= cached.refreshTime) return cached;
   let pending = accessTokenQueue.get(refreshToken);
   if (!pending) {
-    pending = requestToken(refreshToken, signal).finally(() => accessTokenQueue.delete(refreshToken));
+    pending = requestToken(refreshToken).finally(() => accessTokenQueue.delete(refreshToken));
     accessTokenQueue.set(refreshToken, pending);
   }
-  return pending;
+  return awaitWithSignal(pending, signal);
 }
 
 /* ------------------------------------------------------------------ *
@@ -436,6 +471,7 @@ export async function* connectFrames(resp: Response, signal?: AbortSignal): Asyn
   let buf = Buffer.alloc(0);
   try {
     for (;;) {
+      if (signal?.aborted) break;
       const { done, value } = await reader.read();
       if (done) break;
       buf = Buffer.concat([buf, value]);
@@ -458,6 +494,7 @@ export async function* connectFrames(resp: Response, signal?: AbortSignal): Asyn
       if (signal?.aborted) break;
     }
   } finally {
+    void reader.cancel().catch(() => {});
     try { reader.releaseLock(); } catch { /* noop */ }
   }
 }
@@ -631,92 +668,94 @@ async function* chatLegacy(refreshToken: string, messages: ChatMessage[], opts: 
   if (!convId) throw new ProviderRequestError("kimi", "conversation create returned no id");
 
   const sendMessages = messagesPrepare(messages);
-
-  // 2) camouflage traffic (sponsor-style, errors swallowed — verified)
-  fireCamouflage(refreshToken, convId, model, sendMessages);
-
-  // 3) research quota (verified blocking check)
-  if (isResearch) {
-    const u = await legacyCall<{ total?: number; used?: number }>(refreshToken, "GET", "/api/chat/research/usage", { signal: opts.signal });
-    if (typeof u?.total === "number" && typeof u?.used === "number" && u.used >= u.total) {
-      throw new ProviderRequestError("kimi", "探索版使用量已达到上限 (research quota exhausted)", 429);
-    }
-  }
-
-  // 4) completion stream
-  const resp = await http(`${KIMI_LEGACY_ORIGIN}/api/chat/${convId}/completion/stream`, {
-    method: "POST",
-    headers: { ...baseHeaders(), referer: `${KIMI_LEGACY_ORIGIN}/chat/${convId}` },
-    json: {
-      kimiplus_id: kimiplusId,
-      messages: sendMessages,
-      refs: [],
-      refs_file: [],
-      use_math: isMath,
-      use_research: isResearch,
-      use_search: isSearch,
-      extend: { sidebar: true },
-    },
-    signal: opts.signal,
-  });
-  if (!resp.ok) {
-    const data = await resp.json().catch(() => null);
-    checkResult(resp.status, data, refreshToken);
-    const t = JSON.stringify(data) ?? "";
-    throw new ProviderRequestError("kimi", `completion/stream HTTP ${resp.status}: ${t.slice(0, 300)}`, resp.status, t);
-  }
-
-  // 5) parse events
   let segmentId = "";
   let lengthExceed = false;
-  let webSearchCount = 0;
-  let searchFlag = false;
-  const promptLen = sendMessages[0]?.content?.length ?? 0;
-  let emittedText = "";
 
-  for await (const ev of sseEvents(resp, opts.signal)) {
-    if (!ev.data) continue;
-    let parsed: unknown;
-    try { parsed = JSON.parse(ev.data); } catch { continue; }
-    const r = parsed as LegacyStreamEvent;
+  try {
+    // 2) camouflage traffic (sponsor-style, errors swallowed — verified)
+    fireCamouflage(refreshToken, convId, model, sendMessages);
 
-    if (r.event === "cmpl" && r.text) {
-      if (searchFlag) {
-        emittedText += "\n";
-        yield { content: "\n" };
-        searchFlag = false;
+    // 3) research quota (verified blocking check)
+    if (isResearch) {
+      const u = await legacyCall<{ total?: number; used?: number }>(refreshToken, "GET", "/api/chat/research/usage", { signal: opts.signal });
+      if (typeof u?.total === "number" && typeof u?.used === "number" && u.used >= u.total) {
+        throw new ProviderRequestError("kimi", "探索版使用量已达到上限 (research quota exhausted)", 429);
       }
-      emittedText += r.text;
-      yield { content: r.text };
-    } else if (r.event === "req") {
-      segmentId = r.id ?? "";
-    } else if (r.event === "length") {
-      lengthExceed = true; // streamed reference path does not auto-continue
-    } else if (r.event === "search_plus" && r.msg?.type === "get_res") {
-      webSearchCount += 1;
-      searchFlag = true;
-      const title = r.msg.title ?? "";
-      const url = r.msg.url ?? "";
-      const line = `【检索 ${webSearchCount}】 [${title}](${url})\n`;
-      emittedText += line;
-      yield { content: line, citations: [{ title, url }] };
-    } else if (r.event === "all_done" || r.event === "error") {
-      if (r.event === "error") {
-        const notice = "\n[内容由于不合规被停止生成，我们换个话题吧]";
-        emittedText += notice;
-        yield { content: notice };
-      }
-      // usage is fabricated upstream-free (reference: 1/1/2; we use char counts)
-      yield {
-        content: "",
-        usage: { prompt_tokens: promptLen, completion_tokens: emittedText.length, total_tokens: promptLen + emittedText.length },
-      };
-      break;
     }
-  }
 
-  // 6) hide the conversation (async cleanup, errors ignored — verified)
-  fireCamo(() => legacyCall(refreshToken, "DELETE", `/api/chat/${convId}`, { signal: opts15s() }));
+    // 4) completion stream
+    const resp = await http(`${KIMI_LEGACY_ORIGIN}/api/chat/${convId}/completion/stream`, {
+      method: "POST",
+      headers: { ...baseHeaders(), referer: `${KIMI_LEGACY_ORIGIN}/chat/${convId}` },
+      json: {
+        kimiplus_id: kimiplusId,
+        messages: sendMessages,
+        refs: [],
+        refs_file: [],
+        use_math: isMath,
+        use_research: isResearch,
+        use_search: isSearch,
+        extend: { sidebar: true },
+      },
+      signal: opts.signal,
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => null);
+      checkResult(resp.status, data, refreshToken);
+      const t = JSON.stringify(data) ?? "";
+      throw new ProviderRequestError("kimi", `completion/stream HTTP ${resp.status}: ${t.slice(0, 300)}`, resp.status, t);
+    }
+
+    // 5) parse events
+    let webSearchCount = 0;
+    let searchFlag = false;
+    const promptLen = sendMessages[0]?.content?.length ?? 0;
+    let emittedText = "";
+
+    for await (const ev of sseEvents(resp, opts.signal)) {
+      if (!ev.data) continue;
+      let parsed: unknown;
+      try { parsed = JSON.parse(ev.data); } catch { continue; }
+      const r = parsed as LegacyStreamEvent;
+
+      if (r.event === "cmpl" && r.text) {
+        if (searchFlag) {
+          emittedText += "\n";
+          yield { content: "\n" };
+          searchFlag = false;
+        }
+        emittedText += r.text;
+        yield { content: r.text };
+      } else if (r.event === "req") {
+        segmentId = r.id ?? "";
+      } else if (r.event === "length") {
+        lengthExceed = true; // streamed reference path does not auto-continue
+      } else if (r.event === "search_plus" && r.msg?.type === "get_res") {
+        webSearchCount += 1;
+        searchFlag = true;
+        const title = r.msg.title ?? "";
+        const url = r.msg.url ?? "";
+        const line = `【检索 ${webSearchCount}】 [${title}](${url})\n`;
+        emittedText += line;
+        yield { content: line, citations: [{ title, url }] };
+      } else if (r.event === "all_done" || r.event === "error") {
+        if (r.event === "error") {
+          const notice = "\n[内容由于不合规被停止生成，我们换个话题吧]";
+          emittedText += notice;
+          yield { content: notice };
+        }
+        // usage is fabricated upstream-free (reference: 1/1/2; we use char counts)
+        yield {
+          content: "",
+          usage: { prompt_tokens: promptLen, completion_tokens: emittedText.length, total_tokens: promptLen + emittedText.length },
+        };
+        break;
+      }
+    }
+  } finally {
+    // 6) hide the conversation (async cleanup, errors ignored — verified)
+    fireCamo(() => legacyCall(refreshToken, "DELETE", `/api/chat/${convId}`, { signal: opts15s() }));
+  }
   void segmentId; // continuation (action:'continue') intentionally not implemented for streams
   void lengthExceed;
 }

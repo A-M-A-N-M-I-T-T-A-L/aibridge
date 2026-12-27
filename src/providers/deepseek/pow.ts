@@ -6,8 +6,10 @@
  *   instance = WebAssembly.instantiate(bytes, { wbg: {} })
  *   dedicated exports: __wbindgen_export_0 (alloc), wasm_solve(sp, ...).
  */
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { sessionHome, sleep } from "../../core/config.js";
 
 export interface PowChallenge {
@@ -39,16 +41,47 @@ type WasmExports = {
 
 let compiled: WebAssembly.Module | null = null;
 
-/** Resolve the wasm bytes: env override → local repo asset → session cache → CDN download. */
-export async function loadPowWasmBytes(wasmUrl?: string): Promise<Uint8Array> {
+/** Candidate filesystem paths for the DeepSeek PoW wasm asset. */
+export function resolvePowWasmCandidates(): string[] {
   const candidates: string[] = [];
-  if (process.env["DEEPSEEK_WASM_PATH"]) candidates.unshift(process.env["DEEPSEEK_WASM_PATH"]);
-  // repo asset (dev checkout / files install)
+  if (process.env["DEEPSEEK_WASM_PATH"]?.trim()) {
+    candidates.push(process.env["DEEPSEEK_WASM_PATH"].trim());
+  }
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    // Covers tsup-bundled dist/ chunks (..), nested dist chunks (../..), and dev src/providers/deepseek (../../..).
+    candidates.push(
+      path.resolve(here, "..", "assets", "deepseek-pow.wasm"),
+      path.resolve(here, "..", "..", "assets", "deepseek-pow.wasm"),
+      path.resolve(here, "..", "..", "..", "assets", "deepseek-pow.wasm"),
+    );
+  } catch {
+    /* import.meta.url unavailable in unusual bundler environments */
+  }
+  // repo asset (dev checkout / cwd-relative fallback)
   candidates.push(path.join(process.cwd(), "assets", "deepseek-pow.wasm"));
   // cached download
-  const cacheDir = sessionHome();
-  const cacheFile = path.join(cacheDir, "cache", "deepseek-pow.wasm");
-  candidates.push(cacheFile);
+  candidates.push(path.join(sessionHome(), "cache", "deepseek-pow.wasm"));
+  return [...new Set(candidates)];
+}
+
+/** Return the first locally available PoW wasm asset path (for diagnostics). */
+export function findLocalPowWasm(): string | undefined {
+  for (const p of resolvePowWasmCandidates()) {
+    try {
+      const stat = fsSync.statSync(p);
+      if (stat.isFile() && stat.size > 1000) return p;
+    } catch {
+      /* keep probing */
+    }
+  }
+  return undefined;
+}
+
+/** Resolve the wasm bytes: env override → bundled package asset → cwd asset → session cache → CDN download. */
+export async function loadPowWasmBytes(wasmUrl?: string): Promise<Uint8Array> {
+  const candidates = resolvePowWasmCandidates();
+  const cacheFile = path.join(sessionHome(), "cache", "deepseek-pow.wasm");
 
   for (const p of candidates) {
     try {

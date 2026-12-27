@@ -13,6 +13,7 @@ import {
   buildMistralChatBody,
   buildMistralPrompt,
   mistralCsrfToken,
+  mistralFramesFromResponse,
   mistralFramesFromText,
   mistralHasSession,
   mistralHeaders,
@@ -425,5 +426,24 @@ describe("mistral provider (msw)", () => {
     await expect(mistralProvider.isLoggedIn(page, null)).resolves.toBe(true);
     const auth = await mistralProvider.capture(page, null);
     expect(auth.cookies).toMatchObject({ csrftoken: "page-csrf", ory_session_x: "page-sess" });
+  });
+
+  it("cancels the response reader when exiting mistralFramesFromResponse early", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const enc = new TextEncoder();
+        controller.enqueue(enc.encode(frame({ json: { type: "bootstrap" } })));
+        controller.enqueue(enc.encode("8:null\n"));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const resp = new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    for await (const _ of mistralFramesFromResponse(resp)) {
+      break;
+    }
+    expect(cancelled).toBe(true);
   });
 });

@@ -348,6 +348,21 @@ describe("chatgpt SSE parser", () => {
     expect(stripPua("a\ue001b")).toBe("ab");
   });
 
+  it("releases held text once a PUA marker at index 0 exceeds MAX_CITE_HOLD", () => {
+    const emitted: string[] = [];
+    const parser = new ChatgptStreamParser((c) => {
+      if (c.content) emitted.push(c.content);
+    });
+    parser.push(
+      '{"p":"/message","o":"patch","v":{"id":"m-1","author":{"role":"assistant"},"content":{"content_type":"text","parts":[]},"metadata":{}}}',
+    );
+    const body = "a".repeat(4100);
+    parser.push(JSON.stringify({ p: "/message/content/parts/0", o: "append", v: `\ue200 Hu \ue300${body}` }));
+    expect(emitted.join("")).toBe(` Hu ${body}`);
+    parser.flushFinal();
+    expect(emitted.join("")).toBe(` Hu ${body}`);
+  });
+
   it("handles legacy full-message cumulative frames", () => {
     const out = parseCollected([
       '{"message":{"id":"m-1","author":{"role":"assistant"},"content":{"content_type":"text","parts":["Hello"]},"metadata":{}},"conversation_id":"c1"}',
@@ -425,5 +440,26 @@ describe("chatgpt provider (msw e2e)", () => {
   it("session exchange without a session cookie is an auth expiry", async () => {
     const noCookie: AuthData = { ...fakeAuth, token: undefined, cookies: {} };
     await expect(chatgptProvider.validate(noCookie)).rejects.toThrow(/session-token/);
+  });
+
+  it("propagates HTTP stream errors instead of swallowing them", async () => {
+    server.use(
+      http.post(`${BACKEND}/f/conversation`, () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(
+                'data: {"p":"/message","o":"patch","v":{"id":"m-1","author":{"role":"assistant"},"content":{"content_type":"markdown","parts":[]},"metadata":{}}}\n\n',
+              ),
+            );
+            controller.error(new Error("boom-stream-reset"));
+          },
+        });
+        return new HttpResponse(stream, { headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    await expect(collect(chatgptProvider.chat(fakeAuth, [{ role: "user", content: "hello" }], {}))).rejects.toThrow(
+      /boom-stream-reset/,
+    );
   });
 });

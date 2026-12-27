@@ -97,7 +97,7 @@ export async function grokSession(auth: AuthData, signal?: AbortSignal): Promise
     if (body.includes("anti-bot") || body.includes('"code":7') || body.includes("Cloudflare")) {
       throw new ProviderRequestError(
         "grok",
-        "403 anti-bot — Cloudflare clearance/statsig rejected; re-run `aibridge login grok --chrome` from the same network to refresh the jar",
+        "403 anti-bot — Cloudflare clearance/statsig rejected; re-run `aibridge login grok --from-chrome [port]` (or `--cookie`) from the same network to refresh the jar",
         403,
         body.slice(0, 300),
       );
@@ -247,6 +247,9 @@ export const grokProvider: ProviderDefinition = {
     let uid = String(auth.meta?.uid ?? "");
     if (!uid) uid = (await grokSession(auth, opts.signal)).uid;
     if (!uid) throw new ProviderRequestError("grok", "no user id resolved from /api/auth/session");
+    if (opts.signal?.aborted) {
+      throw opts.signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    }
 
     const cookieHeader = `${serializeCookies(auth.cookies)}; x-userid=${encodeURIComponent(uid)}`;
     const ws = await (socketFactory ?? defaultGrokSocketFactory)(
@@ -260,6 +263,14 @@ export const grokProvider: ProviderDefinition = {
         pragma: "no-cache",
       },
     );
+    if (opts.signal?.aborted) {
+      try {
+        ws.close();
+      } catch {
+        /* noop */
+      }
+      throw opts.signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    }
 
     const send = (obj: unknown): void => {
       ws.send(JSON.stringify(obj));
@@ -423,7 +434,7 @@ export const grokProvider: ProviderDefinition = {
           const e = ev.event?.error;
           const msg = e?.message ?? "unknown";
           if (/usage limit|usage quota/i.test(msg)) {
-            throw new ProviderRequestError("grok", `tier quota exhausted: ${msg}`);
+            throw new ProviderRequestError("grok", `tier quota exhausted: ${msg}`, 429);
           }
           throw new ProviderRequestError("grok", `stream error ${e?.code ?? ""}: ${msg}`);
         } else if (type === "session.ended") {

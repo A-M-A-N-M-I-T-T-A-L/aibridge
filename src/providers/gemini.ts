@@ -77,6 +77,9 @@ export async function geminiBootstrap(auth: AuthData, signal?: AbortSignal): Pro
     timeoutMs: 30_000,
     signal,
   });
+  if (resp.status === 401 || resp.status === 403) {
+    throw new AuthExpiredError("gemini", `init GET /app HTTP ${resp.status}`);
+  }
   if (resp.status === 429) {
     throw new ProviderRequestError("gemini", "init GET 429 — IP temporarily flagged; retry later or from another network", 429);
   }
@@ -358,7 +361,7 @@ export const geminiProvider: ProviderDefinition = {
   defaultModel: "gemini-flash",
   notes:
     "Live chat verified 2026-12-25 (stream + non-stream via `--from-chrome`). " +
-    "Login IS a Google account — use `aibridge login gemini --chrome` (close Chrome first) for 1-click SSO. " +
+    "Login IS a Google account — use `aibridge login gemini --from-chrome [port]` or `--cookie \"<Cookie header>\"`. " +
     "Cookies are httpOnly and sessions rotate ~40 min; re-capture with `--from-chrome` or `--cookie`.",
 
   async isLoggedIn(page) {

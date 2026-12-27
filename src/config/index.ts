@@ -1,5 +1,5 @@
 /**
- * Config loader: `~/.aibridge/config.yaml` (or `WEBBRIDGE_HOME` / `AIBRIDGE_HOME`),
+ * Config loader: `~/.aibridge/config.yaml` (or `AIBRIDGE_HOME`),
  * hot-reloaded and editable from either UI (ARCHITECTURE.md §15).
  *
  * Both YAML and JSON are accepted; the Zod schema fills every default so a
@@ -19,6 +19,8 @@ export * from "./schema.js";
 export { parseSimpleYaml, stringifySimpleYaml } from "./yaml.js";
 
 export function configHome(): string {
+  const ab = process.env["AIBRIDGE_HOME"];
+  if (ab && ab.trim()) return path.resolve(ab.trim());
   const wb = process.env["WEBBRIDGE_HOME"];
   if (wb && wb.trim()) return path.resolve(wb.trim());
   return sessionHome();
@@ -81,13 +83,18 @@ export async function saveConfig(config: BridgeConfig, file = configFile()): Pro
   const text = file.endsWith(".json")
     ? JSON.stringify(config, null, 2) + "\n"
     : stringifySimpleYaml(config) + "\n";
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, text, { encoding: "utf8", mode: 0o600 });
-  await fs.rename(tmp, file);
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, text, { encoding: "utf8", mode: 0o600 });
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 export function generateApiKey(): string {
-  return `wb-local-${randomBytes(18).toString("base64url")}`;
+  return `ab-local-${randomBytes(18).toString("base64url")}`;
 }
 
 /** Ensure at least one API key exists; returns the (possibly updated) config. */

@@ -101,6 +101,20 @@ describe("router + limiter", () => {
     await router.select(req()); // consumes the single token
     await expect(router.select(req())).rejects.toThrow(/rate limited/i);
   });
+
+  it("throws CANCELLED when aborted while waiting for a rate-limit slot", async () => {
+    const router = new RateLimitedRouter({
+      auth: fakeAuth([{ id: "qwen:only", provider: "qwen" }]),
+      config: { limits: { default: { rpm: 1, concurrency: 2 }, providers: {}, jitterMs: [0, 0] } } as never,
+      getAdapter: (id) => adapter(id),
+      maxWaitMs: 5_000,
+    });
+    const req = () => normalizeRequest({ model: "qwen/qwen3-max", messages: [{ role: "user", content: "hi" }] });
+    await router.select(req());
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 20);
+    await expect(router.select(req(), ctrl.signal)).rejects.toThrow(/aborted/i);
+  });
 });
 
 afterAll(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } });

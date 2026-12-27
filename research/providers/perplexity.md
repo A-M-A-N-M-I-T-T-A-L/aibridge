@@ -66,7 +66,7 @@ silently degrades every request to the free `turbo` model.
 
 Three source-verified paths:
 
-1. **Browser export** (the websession path). The primary repo's README: export
+1. **Browser export** (the aibridge path). The primary repo's README: export
    cookies from `perplexity.com` (cookie-export extension) and copy
    `__Secure-next-auth.session-token` + `next-auth.csrf-token`. pplx-proxy's
    README says the same via F12 → Application → Cookies.
@@ -311,7 +311,7 @@ blob. pplx-proxy assembles it as a JSON string carrying the whole conversation:
 {"instructions": ["<system prompt lines>"], "history": [["user","..."],["assistant","..."]], "query": "<current user message>"}
 ```
 
-For websession that means: flatten the OpenAI `messages[]` into this JSON blob
+For aibridge that means: flatten the OpenAI `messages[]` into this JSON blob
 and pass the whole thing every turn (`save_to_library: false` / incognito keeps it
 ephemeral). Alternative = the follow-up path (§7) which sends only the raw query
 and lets the server hold the context — cheaper but 1-hour memory.
@@ -749,7 +749,7 @@ Simplest test payload: `"query_str": "Tell me more"`.
 
 ---
 
-## 12. Websession adapter strategy + feasibility
+## 12. aibridge adapter strategy + feasibility
 
 - **Login**: Playwright → `https://www.perplexity.ai` (Google login button is
   the normal user path), then export the whole `www.perplexity.ai` cookie jar.

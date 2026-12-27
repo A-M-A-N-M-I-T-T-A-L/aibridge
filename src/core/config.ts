@@ -7,8 +7,8 @@ import path from "node:path";
  * (legacy `WEBSESSION_HOME` still honored).
  */
 export function sessionHome(): string {
-  const env = process.env["AIBRIDGE_HOME"] ?? process.env["WEBSESSION_HOME"];
-  if (env && env.trim()) return path.resolve(env.trim());
+  const env = process.env["AIBRIDGE_HOME"]?.trim() || process.env["WEBSESSION_HOME"]?.trim();
+  if (env) return path.resolve(env);
   return path.join(os.homedir(), ".aibridge");
 }
 

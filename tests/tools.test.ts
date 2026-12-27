@@ -111,8 +111,15 @@ describe("streaming tool parser", () => {
     expect(out.some((d) => d.toolCalls)).toBe(true);
     expect(repairJson("{'a':1,}")?.value).toEqual({ a: 1 });
     expect(coerceToSchema({ n: "5" }, { type: "object", properties: { n: { type: "number" } } }).value).toEqual({ n: 5 });
+    expect(coerceToSchema(["1", "2"], { type: "array", items: { type: "integer" } }).value).toEqual([1, 2]);
     expect(fuzzyMatchTool("read-file", tools)).toBe("read_file");
     expect(validateToolCall({ name: "nope", arguments: {} }, tools).ok).toBe(false);
+    // Same tool name with a different schema must not reuse a stale cached validator.
+    const toolV1: ToolDefinition = { name: "dyn", parameters: { type: "object", properties: { a: { type: "string" } }, required: ["a"] } };
+    const toolV2: ToolDefinition = { name: "dyn", parameters: { type: "object", properties: { b: { type: "integer" } }, required: ["b"] } };
+    expect(validateToolCall({ name: "dyn", arguments: { a: "ok" } }, [toolV1]).ok).toBe(true);
+    expect(validateToolCall({ name: "dyn", arguments: { b: 42 } }, [toolV2]).ok).toBe(true);
+    expect(validateToolCall({ name: "dyn", arguments: { a: "ok" } }, [toolV2]).ok).toBe(false);
   });
 
   it("does not emit invalid calls as text so retries can be clean", () => {

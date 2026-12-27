@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, MessageSquareText, Square, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -22,35 +22,34 @@ import {
 } from "./upstream";
 
 const SUGGESTIONS = [
-  "How do I log in to Qwen?",
+  "How do I log in to DeepSeek?",
   "Which providers work without login?",
   "Show me a curl example",
 ] as const;
 
-const MAX_TURNS = 12; // user+assistant pairs sent upstream, keeps payloads small
+const MAX_TURNS = 12;
 
 interface Msg {
   id: number;
   role: "user" | "assistant";
   content: string;
-  /** 'note' → offline note + retry · 'error' → partial + error line appended in content */
   note?: boolean;
 }
 
 const PANEL_CLASSES =
   "top-auto left-auto translate-x-0 translate-y-0 " +
-  "bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] " +
-  "flex flex-col gap-0 p-0 rounded-none border-rule bg-paper-2 outline-none " +
+  "bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] " +
+  "flex flex-col gap-0 p-0 rounded-lg border border-rule-2 bg-paper-pure shadow-xl outline-none " +
   "text-left " +
-  "w-[min(calc(100%_-_1.5rem),420px)] max-w-[min(calc(100%_-_1.5rem),420px)] " +
-  "h-[min(calc(100svh_-_1.5rem_-_var(--abp-kb,0px)),600px)] " +
+  "w-[min(calc(100%_-_2rem),420px)] max-w-[min(calc(100%_-_2rem),420px)] " +
+  "h-[min(calc(100svh_-_2rem_-_var(--abp-kb,0px)),580px)] " +
   "duration-150";
 
 let nextId = 1;
 
 export default function Assistant() {
   const [open, setOpen] = useState(false);
-  const [upstream, setUpstream] = useState<Upstream | null>(null); // null = not probed yet
+  const [upstream, setUpstream] = useState<Upstream | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
@@ -65,16 +64,12 @@ export default function Assistant() {
   upstreamRef.current = upstream;
   messagesRef.current = messages;
 
-  /* focus the input once the panel animation has placed it (0.24s slide-up) */
   useEffect(() => {
     if (!open) return;
     const t = window.setTimeout(() => inputRef.current?.focus(), 240);
     return () => window.clearTimeout(t);
   }, [open]);
 
-  /* phones: lift the panel above the on-screen keyboard. The keyboard does
-     not resize 100svh, so the visible gap (window minus visual viewport)
-     becomes --abp-kb, which the panel geometry subtracts. */
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
@@ -92,13 +87,12 @@ export default function Assistant() {
     };
   }, []);
 
-  /* probe the local gateway when the panel first opens */
   useEffect(() => {
     if (!open) return;
     if (upstreamRef.current !== null) return;
     let alive = true;
     (async () => {
-      setUpstream(null); // keeps header in "scanning" state until resolved
+      setUpstream(null);
       const found = await probeUpstream();
       if (!alive) return;
       setUpstream(found);
@@ -109,14 +103,12 @@ export default function Assistant() {
     };
   }, [open]);
 
-  /* abort a running stream when the panel closes or the page unmounts */
   useEffect(() => {
     if (open) return;
     abortRef.current?.abort();
   }, [open]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  /* keep the transcript pinned to the newest content while streaming */
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -124,7 +116,7 @@ export default function Assistant() {
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
       if (nearBottom || busy) el.scrollTop = el.scrollHeight;
     }
-  }, [messages, busy]);
+  }, [messages, busy, open]);
 
   const patchLast = (patch: Partial<Msg>) => {
     setMessages((prev) => {
@@ -157,7 +149,6 @@ export default function Assistant() {
         return;
       }
 
-      /* last user turn + completed assistant turns, oldest last */
       const history: ChatMsg[] = messagesRef.current
         .filter((m) => m.role === "user" || !m.note)
         .slice(-MAX_TURNS)
@@ -168,18 +159,17 @@ export default function Assistant() {
         acc += delta;
         patchLast({ content: acc });
       }
-      if (acc === "") patchLast({ content: "the upstream returned no text, try again" });
+      if (acc === "") patchLast({ content: "The upstream returned no text. Try again." });
     } catch (err) {
       if (err instanceof StreamAborted) {
         patchLast({ content: acc, note: false });
       } else if (acc === "") {
-        /* nothing streamed at all, neither upstream helped, degrade honestly */
         upstreamRef.current = { state: "none" };
         setUpstream({ state: "none" });
         patchLast({ content: OFFLINE_NOTE, note: true });
       } else {
         patchLast({
-          content: `${acc}\nstream broke mid-answer (${String(err).slice(0, 140)}); what's above is partial.`,
+          content: `${acc}\nStream interrupted (${String(err).slice(0, 140)}). Text above is partial.`,
         });
       }
     } finally {
@@ -189,14 +179,10 @@ export default function Assistant() {
     }
   }
 
-  /* messagesRef is mirrored in the render body above for stale-free reads */
-
   function send(text: string) {
     const trimmed = text.trim();
     if (trimmed === "" || busyRef.current) return;
     setDraft("");
-    /* keep messagesRef in sync immediately: respond() reads the history
-       synchronously, before React re-renders with the new turn. */
     const next: Msg[] = [
       ...messagesRef.current,
       { id: nextId++, role: "user", content: trimmed },
@@ -209,7 +195,6 @@ export default function Assistant() {
 
   async function onRetry() {
     if (busyRef.current) return;
-    /* drop the offline note and force a fresh probe before answering again */
     const next: Msg[] = [
       ...messagesRef.current.filter((m) => !(m.note && m.role === "assistant")),
       { id: nextId++, role: "assistant", content: "" },
@@ -232,49 +217,32 @@ export default function Assistant() {
 
   const status =
     upstream === null
-      ? { label: "scanning…", dot: "bg-dim", aria: "scanning for an upstream" }
+      ? { label: "Checking gateway...", aria: "Scanning for an upstream" }
       : upstream.state === "local"
         ? {
-            label: `local gateway · ${upstream.model}`,
-            dot: "bg-signal",
-            aria: "local aibridge gateway is answering",
+            label: `Local gateway (${upstream.model})`,
+            aria: "Local aibridge gateway is answering",
           }
         : upstream.state === "fallback"
           ? {
-              label: "public fallback",
-              dot: "bg-ink-2",
-              aria: "using the public fallback model",
+              label: "Public fallback",
+              aria: "Using the public fallback model",
             }
-          : { label: "no model in reach", dot: "bg-dim", aria: "no upstream available" };
+          : { label: "Offline", aria: "No upstream available" };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-      }}
-    >
-      {/* the entry point: a square signal block, no glow */}
+    <Dialog open={open} onOpenChange={setOpen}>
       <div data-abr-fab>
         <DialogTrigger asChild>
-          <Button
+          <button
+            type="button"
             aria-label="Open the aibridge assistant"
-            title="aibridge assistant"
-            className={cn(
-              "fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-40 size-12 rounded-none border border-rule-2 bg-signal p-0 text-base text-signal-ink",
-              "transition-colors duration-150 active:translate-y-px",
-              "hover:bg-signal hover:text-signal-ink",
-              "focus-visible:outline-signal focus-visible:outline-2 focus-visible:outline-offset-2",
-            )}
+            title="Ask docs"
+            className="key key--sm fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-40"
           >
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-none border border-signal/30"
-            />
-            <span aria-hidden="true" className="relative">
-              ◆
-            </span>
-          </Button>
+            <MessageSquareText aria-hidden="true" className="size-4 text-signal" />
+            <span>Ask docs</span>
+          </button>
         </DialogTrigger>
       </div>
 
@@ -284,42 +252,38 @@ export default function Assistant() {
         aria-describedby={undefined}
         className={PANEL_CLASSES}
       >
-        {/* header */}
-        <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
-          <DialogTitle className="font-mono text-sm font-medium text-ink">
+        <div className="flex items-center gap-2 border-b border-rule bg-paper-2 px-4 py-3">
+          <DialogTitle className="font-display text-base font-semibold leading-none tracking-[-0.02em] text-ink">
             aibridge assistant
           </DialogTitle>
-          <span
-            aria-hidden="true"
-            className={cn("ml-1 inline-block size-2 rounded-none", status.dot)}
-          />
           <span aria-live="polite" className="sr-only">
             {status.aria}
           </span>
-          <span className="ml-auto min-w-0 truncate pl-3 font-mono text-sm text-dim">
+          <span className="ml-auto min-w-0 truncate pl-3 font-sans text-xs text-dim">
             {status.label}
           </span>
           <DialogClose asChild>
             <Button
+              type="button"
               variant="ghost"
               size="icon"
               aria-label="Close assistant"
-              className="size-10 text-dim hover:text-ink focus-visible:text-ink rounded-none"
+              className="size-9 rounded-md text-dim hover:bg-paper-3 hover:text-ink"
             >
-              <span aria-hidden="true" className="font-mono text-base leading-none">
-                ×
-              </span>
+              <X aria-hidden="true" className="size-4" />
             </Button>
           </DialogClose>
         </div>
 
-        {/* transcript */}
-        <div ref={scrollRef} className="abp-scrollpane min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+        <div
+          ref={scrollRef}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
+        >
           <div role="log" aria-label="Assistant transcript">
             {messages.length === 0 ? (
-              <div className="mt-2 mb-4 flex flex-col items-start gap-2">
-                <p className="mb-1 font-mono text-sm text-dim">
-                  ask me anything about aibridge.
+              <div className="mt-1 mb-4 flex flex-col items-start gap-2">
+                <p className="mb-1 font-sans text-sm text-dim">
+                  Ask anything about aibridge setup, providers, or the gateway API.
                 </p>
                 {SUGGESTIONS.map((s) => (
                   <button
@@ -327,7 +291,7 @@ export default function Assistant() {
                     type="button"
                     onClick={() => send(s)}
                     disabled={busy}
-                    className="w-fit rounded-none border border-rule bg-transparent px-3 py-1.5 text-left font-mono text-sm text-dim transition-colors hover:border-rule-2 hover:text-ink disabled:opacity-50"
+                    className="w-fit cursor-pointer rounded-md border border-rule bg-paper px-3 py-2 text-left font-sans text-sm text-ink-2 transition-colors hover:border-signal hover:text-ink disabled:opacity-50"
                   >
                     {s}
                   </button>
@@ -339,7 +303,7 @@ export default function Assistant() {
                   m.role === "user" ? (
                     <div
                       key={m.id}
-                      className="max-w-[88%] self-end rounded-none border border-rule bg-paper-3 px-3 py-2 text-sm leading-[1.6] text-ink animate-msg-in"
+                      className="max-w-[88%] self-end rounded-md border border-rule bg-wash px-3.5 py-2 text-sm leading-[1.6] text-ink animate-msg-in"
                     >
                       {m.content}
                     </div>
@@ -356,17 +320,18 @@ export default function Assistant() {
                         streaming={busy && m === messages[messages.length - 1]}
                       />
                       {m.content === "" && busy && !m.note ? (
-                        <span className="font-mono text-[12px] text-dim">connecting…</span>
+                        <span className="font-sans text-xs text-dim">Connecting...</span>
                       ) : null}
                       {m.note ? (
                         <Button
+                          type="button"
                           variant="outline"
                           size="sm"
                           onClick={() => void onRetry()}
                           disabled={busy}
-                          className="mt-2 h-8 rounded-none border-rule bg-transparent px-2.5 font-mono text-sm text-signal hover:bg-transparent hover:text-ink focus-visible:text-signal"
+                          className="mt-2 h-8 rounded-md border-rule-2 bg-paper-pure px-3 font-display text-xs font-medium text-ink hover:border-signal hover:text-signal"
                         >
-                          retry
+                          Retry
                         </Button>
                       ) : null}
                     </div>
@@ -377,20 +342,19 @@ export default function Assistant() {
           </div>
         </div>
 
-        {/* composer */}
         <form
           onSubmit={onSubmit}
-          className="flex items-center gap-2 border-t border-rule px-3 py-3"
+          className="flex items-center gap-2 border-t border-rule bg-paper-2 px-3 py-3"
         >
           <Input
             ref={inputRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="ask the aibridge assistant…"
+            placeholder="Ask the aibridge assistant…"
             aria-label="Message the aibridge assistant"
             autoComplete="off"
             spellCheck={false}
-            className="h-10 flex-1 rounded-none border-rule bg-transparent font-mono text-base text-ink selection:bg-signal/20 sm:text-sm"
+            className="h-11 flex-1 rounded-md border-rule-2 bg-paper-pure font-sans text-base text-ink sm:text-sm"
           />
           {busy ? (
             <Button
@@ -398,7 +362,7 @@ export default function Assistant() {
               onClick={stop}
               size="icon"
               aria-label="Stop the assistant"
-              className="size-10 rounded-none border border-rule-2 bg-signal text-signal-ink hover:bg-signal hover:text-signal-ink"
+              className="size-11 rounded-md bg-signal text-signal-ink hover:bg-signal/90"
             >
               <Square aria-hidden="true" className="size-3.5" />
             </Button>
@@ -408,7 +372,7 @@ export default function Assistant() {
               size="icon"
               aria-label="Send message"
               disabled={draft.trim() === ""}
-              className="size-10 rounded-none bg-signal text-signal-ink hover:bg-signal disabled:border-rule disabled:bg-paper-2 disabled:text-dim focus-visible:outline-signal focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="size-11 rounded-md bg-signal text-signal-ink hover:bg-signal/90 disabled:border disabled:border-rule disabled:bg-paper-3 disabled:text-dim"
             >
               <ArrowUp aria-hidden="true" className="size-4" />
             </Button>

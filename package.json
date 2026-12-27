@@ -7,7 +7,11 @@
   "author": "aibridge contributors",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aibridge/aibridge.git"
+    "url": "git+https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge.git"
+  },
+  "homepage": "https://a-m-a-n-m-i-t-t-a-l.github.io/aibridge",
+  "bugs": {
+    "url": "https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge/issues"
   },
   "keywords": [
     "openai",
@@ -37,8 +41,8 @@
       "import": "./dist/gateway/index.js"
     },
     "./control": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "types": "./dist/control/index.d.ts",
+      "import": "./dist/control/index.js"
     }
   },
   "main": "./dist/index.js",
@@ -48,6 +52,7 @@
   },
   "files": [
     "dist",
+    "assets",
     "README.md",
     "LICENSE"
   ],

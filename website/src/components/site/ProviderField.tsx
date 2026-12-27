@@ -1,38 +1,15 @@
-import { cn } from '@/lib/utils';
-import { logoSrc } from './logos';
+import { cn } from "@/lib/utils";
+import { PROVIDERS } from "@/lib/providers";
+import { logoSrc } from "./logos";
 
-/* The provider field: every name in the jar, set as chips. Static on purpose,
-   one ambient loop on the page is enough (the wire above carries it). */
-
-const TIERS: { name: string; tier: 'live' | 'beta' }[] = [
-  { name: 'longcat', tier: 'live' },
-  { name: 'deepseek', tier: 'live' },
-  { name: 'gemini', tier: 'live' },
-  { name: 'mimo', tier: 'live' },
-  { name: 'kimi', tier: 'live' },
-  { name: 'grok', tier: 'live' },
-  { name: 'claude', tier: 'live' },
-  { name: 'tencent', tier: 'live' },
-  { name: 'mistral', tier: 'live' },
-  { name: 'qwen', tier: 'beta' },
-  { name: 'zai', tier: 'beta' },
-  { name: 'chatgpt', tier: 'beta' },
-  { name: 'copilot', tier: 'beta' },
-  { name: 'perplexity', tier: 'beta' },
-  { name: 'meta', tier: 'live' },
-];
-
-/** Every provider name, with its tier read from the chip's own weight. */
+/** Every registered provider as crisp Cobalt chips with real brand logos. */
 export default function ProviderField() {
   return (
     <ul className="strip-row" aria-label="Providers, by tier">
-      {TIERS.map((t) => (
-        <li
-          key={t.name}
-          className={cn('strip-chip', t.tier === 'beta' && 'is-beta')}
-        >
-          <img src={logoSrc(t.name)} alt="" width={16} height={16} loading="lazy" />
-          <span>{t.name}</span>
+      {PROVIDERS.map((p) => (
+        <li key={p.name} className={cn("strip-chip", p.tier === "beta" && "is-beta")}>
+          <img src={logoSrc(p.name)} alt="" width={18} height={18} />
+          <span>{p.name}</span>
         </li>
       ))}
     </ul>

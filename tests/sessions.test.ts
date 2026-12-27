@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { canonicalize, hashChain, commonPrefixLength, compileIgnore, GENESIS_HASH, estimateTokens } from "../src/sessions/hash.js";
 import { SessionServiceImpl, seedTranscript } from "../src/sessions/manager.js";
-import { getSessionState, sessionStateFile } from "../src/sessions/store.js";
+import { getSessionState, mutateState, sessionStateFile } from "../src/sessions/store.js";
 import type { PreparedRequest, TurnRecord } from "../src/core/architecture-types.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aibridge-sessions-"));
@@ -71,7 +71,7 @@ describe("session manager", () => {
 
     const state = await getSessionState();
     expect(state.sessions[s2.sessionId]!.turns).toHaveLength(4);
-    expect(state.sessions[s2.sessionId]!.label).toContain("[webbridge]");
+    expect(state.sessions[s2.sessionId]!.label).toContain("[aibridge]");
   });
 
   it("FORKs on retry with message-tree support and REPLAY-TAIL otherwise", async () => {
@@ -126,6 +126,18 @@ describe("session manager", () => {
     }
     const state = await getSessionState();
     expect(Object.values(state.sessions).filter((s) => s.accountId === "a1")).toHaveLength(2);
+  });
+
+  it("recovers the write queue after a throwing mutation", async () => {
+    await expect(mutateState(() => { throw new Error("boom"); })).rejects.toThrow("boom");
+    await mutateState((state) => {
+      state.sessions["s_after"] = {
+        id: "s_after", provider: "longcat", accountId: "a1", conversationId: "c1",
+        prefixHash: "p", tokenEstimate: 1, lastUsed: Date.now(), status: "ACTIVE",
+        label: "[aibridge] ok", turns: [],
+      };
+    });
+    expect((await getSessionState()).sessions["s_after"]?.label).toBe("[aibridge] ok");
   });
 });
 

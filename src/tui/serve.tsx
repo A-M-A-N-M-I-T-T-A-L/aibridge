@@ -6,12 +6,13 @@ import { Spinner } from "./spinner.js";
 
 interface Props {
   areaRows: number;
+  gateway: DaemonHandle | null;
   onBack: () => void;
   onGateway: (g: DaemonHandle | null) => void;
 }
 
-export function ServeScreen({ onBack, onGateway }: Props) {
-  const [gw, setGw] = useState<DaemonHandle | null>(null);
+export function ServeScreen({ gateway, onBack, onGateway }: Props) {
+  const [gw, setGw] = useState<DaemonHandle | null>(gateway);
   const [lines, setLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -34,7 +35,6 @@ export function ServeScreen({ onBack, onGateway }: Props) {
     setBusy(true);
     try {
       const g = await createDaemon({
-        port: 8787,
         host: "127.0.0.1",
         logLevel: "info",
         logRequests: true,
@@ -46,7 +46,7 @@ export function ServeScreen({ onBack, onGateway }: Props) {
       setLines((prev) => [
         ...prev.slice(-60),
         `${g.url}/v1 — OPENAI_BASE_URL ready`,
-        `${g.url}/ui — web dashboard (token: ${g.context.sessionToken.slice(0, 8)}…)`,
+        `${g.url}/ui — aibridge dashboard (token: ${g.context.sessionToken.slice(0, 8)}…)`,
       ]);
     } catch (e) {
       setError((e as Error).message);
@@ -63,7 +63,7 @@ export function ServeScreen({ onBack, onGateway }: Props) {
     <Box flexDirection="column">
       <Box gap={1}>
         <Text> </Text>
-        <Text bold>gateway</Text>
+        <Text bold>aibridge gateway</Text>
         {busy ? <Spinner label={gw ? "stopping…" : "starting…"} /> : null}
         {gw ? <Text color={TUI.ok}>● live</Text> : error ? <Text color={TUI.bad}>✗ {error}</Text> : <Text dimColor>○ off</Text>}
         <Text dimColor>{gw ? " — ⏎ stops it" : " — ⏎ starts it"}</Text>
@@ -75,7 +75,7 @@ export function ServeScreen({ onBack, onGateway }: Props) {
           <Text color={TUI.amber}> {gw.url}/v1</Text>
           <Text dimColor>
             {" "}
-            curl {gw.url}/v1/chat/completions -d {'{"model":"zai/glm-4.7","messages":[…]}'}
+            curl {gw.url}/v1/chat/completions -d {'{"model":"longcat/longcat-chat","messages":[…]}'}
           </Text>
         </Box>
       ) : null}

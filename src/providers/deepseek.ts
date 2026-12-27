@@ -292,7 +292,7 @@ export const deepseekProvider: ProviderDefinition = {
       timeoutMs: 20_000,
     });
     if (resp.status === 401 || resp.status === 403) throw new AuthExpiredError("deepseek", `HTTP ${resp.status}`);
-    if (!resp.ok) throw new ProviderRequestError("deepseek", `pow probe HTTP ${resp.status}`);
+    if (!resp.ok) throw new ProviderRequestError("deepseek", `pow probe HTTP ${resp.status}`, resp.status);
     const j = (await resp.json()) as { data?: { biz_data?: { challenge?: unknown } } };
     const challenge = j?.data?.biz_data?.challenge;
     if (!challenge) {
@@ -318,7 +318,7 @@ export const deepseekProvider: ProviderDefinition = {
       auth, headers, json: { target_path: "/api/v0/chat/completion" }, signal: opts.signal,
     });
     if (pReq.status === 401 || pReq.status === 403) throw new AuthExpiredError("deepseek", `HTTP ${pReq.status}`);
-    if (!pReq.ok) throw new ProviderRequestError("deepseek", `create_pow_challenge HTTP ${pReq.status}`);
+    if (!pReq.ok) throw new ProviderRequestError("deepseek", `create_pow_challenge HTTP ${pReq.status}`, pReq.status);
     const pJson = (await pReq.json()) as { data?: { biz_data?: { challenge?: PowChallenge } } };
     const challenge = pJson?.data?.biz_data?.challenge;
     if (!challenge) {
@@ -333,7 +333,7 @@ export const deepseekProvider: ProviderDefinition = {
     if (!sReq.ok && (sReq.status === 401 || sReq.status === 403)) {
       throw new AuthExpiredError("deepseek", `HTTP ${sReq.status}`);
     }
-    if (!sReq.ok) throw new ProviderRequestError("deepseek", `chat_session/create HTTP ${sReq.status}`);
+    if (!sReq.ok) throw new ProviderRequestError("deepseek", `chat_session/create HTTP ${sReq.status}`, sReq.status);
     const sJson = (await sReq.json()) as {
       data?: { biz_data?: { chat_session?: { id?: string }; id?: string } };
       biz_data?: { chat_session?: { id?: string }; id?: string };

@@ -1,7 +1,7 @@
 /**
  * Encrypted credential vault (§11.1, §16).
- * AES-256-GCM at rest. Key sources, in order: WEBBRIDGE_KEY (hex/base64),
- * OS keychain via optional `keytar`, WEBBRIDGE_PASSPHRASE (scrypt), then a
+ * AES-256-GCM at rest. Key sources, in order: AIBRIDGE_KEY (hex/base64),
+ * OS keychain via optional `keytar`, AIBRIDGE_PASSPHRASE (scrypt), then a
  * 0600 local key file with an explicit warning. Files are always 0600.
  */
 import fs from "node:fs/promises";
@@ -27,11 +27,28 @@ interface VaultFile {
   keySource?: string;
 }
 
+async function atomicWriteFile(file: string, content: string): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, content, { encoding: "utf8", mode: 0o600 });
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
 async function resolveKey(): Promise<{ key: Buffer; source: string; warning?: string }> {
-  const envKey = process.env["WEBBRIDGE_KEY"];
+  const envKey = process.env["AIBRIDGE_KEY"] ?? process.env["WEBBRIDGE_KEY"];
   if (envKey) {
     const key = /^[0-9a-f]{64}$/i.test(envKey) ? Buffer.from(envKey, "hex") : Buffer.from(envKey, "base64");
-    if (key.length === 32) return { key, source: "env:WEBBRIDGE_KEY" };
+    if (key.length === 32) {
+      return {
+        key,
+        source: process.env["AIBRIDGE_KEY"] ? "env:AIBRIDGE_KEY" : "env:legacy",
+      };
+    }
   }
   try {
     // @ts-expect-error optional dependency — resolved at runtime only when installed
@@ -45,13 +62,13 @@ async function resolveKey(): Promise<{ key: Buffer; source: string; warning?: st
     return { key: Buffer.from(stored, "hex"), source: "os-keychain" };
   } catch { /* keytar not installed — try passphrase / key file */ }
 
-  const passphrase = process.env["WEBBRIDGE_PASSPHRASE"];
+  const passphrase = process.env["AIBRIDGE_PASSPHRASE"] ?? process.env["WEBBRIDGE_PASSPHRASE"];
   if (passphrase) {
     const salt = createHash("sha256").update(sessionHome()).digest();
     return {
       key: scryptSync(passphrase, salt, 32),
       source: "passphrase:scrypt",
-      warning: "Vault is protected by a passphrase stored in the environment; keep WEBBRIDGE_PASSPHRASE safe.",
+      warning: "Vault is protected by a passphrase stored in the environment; keep AIBRIDGE_PASSPHRASE safe.",
     };
   }
 
@@ -61,16 +78,15 @@ async function resolveKey(): Promise<{ key: Buffer; source: string; warning?: st
     if (key.length === 32) {
       return {
         key, source: "local-key-file",
-        warning: "Vault key is a local 0600 file next to the credentials — anyone with this machine's home can read them. Use WEBBRIDGE_KEY or an OS keychain for stronger protection.",
+        warning: "Vault key is a local 0600 file next to the credentials — anyone with this machine's home can read them. Use AIBRIDGE_KEY or an OS keychain for stronger protection.",
       };
     }
   } catch { /* generate below */ }
   const key = randomBytes(32);
-  await fs.mkdir(sessionHome(), { recursive: true });
-  await fs.writeFile(keyFile(), key.toString("hex"), { encoding: "utf8", mode: 0o600 });
+  await atomicWriteFile(keyFile(), key.toString("hex"));
   return {
     key, source: "local-key-file",
-    warning: "Generated a local 0600 vault key. For stronger protection set WEBBRIDGE_KEY or install keytar.",
+    warning: "Generated a local 0600 vault key. For stronger protection set AIBRIDGE_KEY or install keytar.",
   };
 }
 
@@ -117,10 +133,7 @@ export class Vault {
       data: encrypted.toString("base64"),
       keySource: this.source,
     };
-    await fs.mkdir(sessionHome(), { recursive: true });
-    const tmp = `${vaultFile()}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(file, null, 2), { encoding: "utf8", mode: 0o600 });
-    await fs.rename(tmp, vaultFile());
+    await atomicWriteFile(vaultFile(), JSON.stringify(file, null, 2));
   }
 
   async get(accountId: string): Promise<Credential | null> {

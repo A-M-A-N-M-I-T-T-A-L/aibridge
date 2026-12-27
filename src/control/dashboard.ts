@@ -11,7 +11,7 @@ export function DASHBOARD_HTML(token: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
 <link rel="icon" href="data:," />
-<title>webbridge · control plane</title>
+<title>aibridge · control plane</title>
 <style>
   :root {
     --bg:#0b100d; --panel:#0e1511; --panel2:#111a14; --line:#1e2d23;
@@ -73,7 +73,7 @@ export function DASHBOARD_HTML(token: string): string {
 <body>
 <div class="app">
   <aside>
-    <div class="brand"><b>◆ webbridge</b><small>control plane · local</small></div>
+    <div class="brand"><b>◆ aibridge</b><small>control plane · local</small></div>
     <nav id="nav">
       <a href="#overview" class="on">▣ overview</a>
       <a href="#providers">◈ providers</a>
@@ -90,7 +90,7 @@ export function DASHBOARD_HTML(token: string): string {
   </aside>
   <main>
     <h1 id="title">Overview</h1>
-    <p class="lede" id="lede">One daemon, one SQLite-style state store, every provider behind one OpenAI-compatible API.</p>
+    <p class="lede" id="lede">One daemon, one state store, every provider behind one OpenAI-compatible API.</p>
 
     <section id="overview">
       <div class="grid g4" id="stats">
@@ -181,11 +181,13 @@ export function DASHBOARD_HTML(token: string): string {
 <div class="toast" id="toast"></div>
 <script>
 (function(){
-  var TOKEN = ${JSON.stringify(token)};
+  var TOKEN = ${JSON.stringify(token).replace(/</g, "\\u003c")};
   var API = '';
-  function api(path, opts){ opts = opts||{}; opts.headers = opts.headers||{}; opts.headers['x-webbridge-token']=TOKEN;
+  function errText(e){ if(!e) return ''; if(typeof e==='string') return e; return e.message||e.code||JSON.stringify(e); }
+  function safeUrl(u){ var s=String(u||''); return (s.startsWith('/')||/^https?:\\/\\//i.test(s))?s:'#'; }
+  function api(path, opts){ opts = opts||{}; opts.headers = opts.headers||{}; opts.headers['x-aibridge-token']=TOKEN;
     if(opts.body && typeof opts.body!=='string'){ opts.headers['content-type']='application/json'; opts.body=JSON.stringify(opts.body); }
-    return fetch(API+path, opts).then(function(r){ return r.json().catch(function(){return {ok:r.ok,status:r.status};}); }); }
+    return fetch(API+path, opts).then(function(r){ return r.json().catch(function(){return {ok:r.ok,status:r.status};}).then(function(d){ if(d&&typeof d==='object'&&!r.ok&&!d.error){ d.error='HTTP '+r.status; } return d; }); }); }
   function toast(msg){ var t=document.getElementById('toast'); t.textContent=msg; t.className='toast show'; setTimeout(function(){t.className='toast';},2200); }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
   function dot(s){ var c = /ACTIVE|ok|ready|done/.test(s)?'ok':/EXPIRED|DEGRADED|failed|bad/.test(s)?'bad':'warn'; return '<span class="dot '+c+'"></span>'+esc(s); }
@@ -226,11 +228,12 @@ export function DASHBOARD_HTML(token: string): string {
   }
   function loadStats(){
     api('/api/accounts').then(function(d){
+      if(!d||d.error){ document.getElementById('s-daemon').textContent='● error'; return; }
       var acc=(d.accounts||[]).length; document.getElementById('s-accounts').textContent=acc;
       document.getElementById('s-daemon').textContent='● online';
     }).catch(function(){ document.getElementById('s-daemon').textContent='● offline'; });
-    api('/api/sessions').then(function(d){ document.getElementById('s-sessions').textContent=(d.sessions||[]).length; });
-    api('/api/metrics').then(function(d){ var c=(d.counters||{})['bridge_requests_total']||0; document.getElementById('s-requests').textContent=c; });
+    api('/api/sessions').then(function(d){ if(d&&!d.error) document.getElementById('s-sessions').textContent=(d.sessions||[]).length; });
+    api('/api/metrics').then(function(d){ if(d&&!d.error){ var c=(d.counters||{})['bridge_requests_total']||0; document.getElementById('s-requests').textContent=c; } });
   }
   function loadProviders(){
     api('/api/providers').then(function(d){
@@ -256,7 +259,7 @@ export function DASHBOARD_HTML(token: string): string {
   function loadFiles(){
     api('/api/files').then(function(d){
       document.getElementById('files-body').innerHTML=(d.files||[]).map(function(f){
-        return '<tr><td>'+esc(f.name)+'</td><td>'+esc(f.mime)+'</td><td>'+f.size+'</td><td><a href="'+esc(f.url)+'" target="_blank">'+esc(f.url)+'</a></td></tr>';
+        return '<tr><td>'+esc(f.name)+'</td><td>'+esc(f.mime)+'</td><td>'+f.size+'</td><td><a href="'+esc(safeUrl(f.url))+'" target="_blank" rel="noopener">'+esc(f.url)+'</a></td></tr>';
       }).join('')||'<tr><td colspan="4">No generated files yet.</td></tr>';
     });
   }
@@ -294,13 +297,13 @@ export function DASHBOARD_HTML(token: string): string {
   document.getElementById('add-account').addEventListener('click', function(){
     var provider=document.getElementById('new-account-provider').value.trim();
     var raw=document.getElementById('new-account-cookies').value.trim();
-    var cookies={}; raw.split(/;\s*/).forEach(function(part){ var i=part.indexOf('='); if(i>0) cookies[part.slice(0,i).trim()]=part.slice(i+1).trim(); });
-    api('/api/accounts',{method:'POST',body:{providerId:provider,cookies:cookies}}).then(function(d){ toast(d.error||('added '+provider)); loadAccounts(); });
+    var cookies={}; raw.split(/;\\s*/).forEach(function(part){ var i=part.indexOf('='); if(i>0) cookies[part.slice(0,i).trim()]=part.slice(i+1).trim(); });
+    api('/api/accounts',{method:'POST',body:{providerId:provider,cookies:cookies}}).then(function(d){ toast(d&&d.error?errText(d.error):('added '+provider)); loadAccounts(); });
   });
   document.getElementById('accounts-body').addEventListener('click',function(e){
     var r=e.target.getAttribute('data-reauth'); var del=e.target.getAttribute('data-del');
-    if(r){ api('/api/accounts/'+encodeURIComponent(r)+'/reauth',{method:'POST'}).then(function(){toast('re-auth started');loadAccounts();}); }
-    if(del){ api('/api/accounts/'+encodeURIComponent(del),{method:'DELETE'}).then(function(){toast('removed');loadAccounts();}); }
+    if(r){ api('/api/accounts/'+encodeURIComponent(r)+'/reauth',{method:'POST'}).then(function(d){toast(d&&d.error?errText(d.error):'re-auth started');loadAccounts();}); }
+    if(del){ api('/api/accounts/'+encodeURIComponent(del),{method:'DELETE'}).then(function(d){toast(d&&d.error?errText(d.error):'removed');loadAccounts();}); }
   });
   document.getElementById('sessions-body').addEventListener('click',function(e){
     var exp=e.target.getAttribute('data-exp'); var del=e.target.getAttribute('data-sdel');
@@ -310,8 +313,10 @@ export function DASHBOARD_HTML(token: string): string {
   document.getElementById('reload-config').addEventListener('click',function(){ loadConfig(); toast('config reloaded'); });
   document.getElementById('new-key').addEventListener('click',function(){
     api('/api/keys',{method:'POST'}).then(function(d){
-      document.getElementById('new-key-value').textContent=d.key||'';
-      if(d.key){ document.getElementById('api-key').value=d.key; }
+      if(!d||d.error||!d.key){ toast(errText(d&&d.error)||'failed to generate key'); return; }
+      document.getElementById('new-key-value').textContent=d.key;
+      document.getElementById('api-key').value=d.key;
+      loadConnect();
       toast('API key generated');
     });
   });
@@ -332,7 +337,7 @@ export function DASHBOARD_HTML(token: string): string {
     .then(function(res){
       if(!res.ok) return res.text().then(function(t){ throw new Error('HTTP '+res.status+': '+t.slice(0,300)); });
       if(!stream) return res.json().then(function(j){ var m=(j.choices&&j.choices[0]&&j.choices[0].message)||{}; out.textContent=m.content||''; if(m.reasoning_content){ var d=document.createElement('div'); d.className='reason'; d.textContent=m.reasoning_content; reason.appendChild(d);} toast('done'); });
-      var reader=res.body.getReader(), dec=new TextDecoder(), buf='';
+      var reader=res.body.getReader(), dec=new TextDecoder(), buf='', reasonEl=null;
       function pump(){ return reader.read().then(function(x){
         if(x.done){ toast('stream complete'); return; }
         buf+=dec.decode(x.value,{stream:true}); var cut;
@@ -344,7 +349,7 @@ export function DASHBOARD_HTML(token: string): string {
               if(j.error){ out.textContent+='\\n[error] '+(j.error.message||j.error.code); return; }
               var d=(j.choices&&j.choices[0]&&j.choices[0].delta)||{};
               if(d.content) out.textContent+=d.content;
-              if(d.reasoning_content){ var r=document.createElement('div'); r.className='reason'; r.textContent=d.reasoning_content; reason.appendChild(r); }
+              if(d.reasoning_content){ if(!reasonEl){ reasonEl=document.createElement('div'); reasonEl.className='reason'; reason.appendChild(reasonEl); } reasonEl.textContent+=d.reasoning_content; }
               if(d.tool_calls){ d.tool_calls.forEach(function(c){ var el=document.createElement('div'); el.className='call'; el.textContent='tool call: '+(c.function&&c.function.name||'?')+' '+(c.function&&c.function.arguments||''); reason.appendChild(el); }); }
             }catch(e){}
           });

@@ -1,0 +1,227 @@
+---
+// Cobalt's signature generated ASCII field on an 8x16 cell behind the hero.
+// Browser chat providers stream raw sessions from the left, converge at the
+// vertical gateway line (127.0.0.1:8787), and emit typed OpenAI SSE routes on
+// the right. Uses one canvas, pauses off-screen, and stays static under
+// prefers-reduced-motion.
+---
+
+<div class="hero-canvas-layer" aria-hidden="true">
+  <div class="hero-field-fallback"></div>
+  <canvas class="hero-field-canvas" data-cobalt-field></canvas>
+</div>
+
+<script is:inline>
+  (function () {
+    var canvas = document.querySelector('[data-cobalt-field]');
+    if (!canvas) return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var CELL_W = 8;
+    var CELL_H = 16;
+    var RAMP = ' .:-=+*#%@';
+    var LANES = [
+      { y: 0.14, left: '{"model":"deepseek-chat"}', right: 'POST /v1/chat/completions', err: false },
+      { y: 0.24, left: 'cookie: __Secure-1PSID', right: 'gemini/gemini-flash', err: false },
+      { y: 0.34, left: 'wss://grok.com/mgw', right: 'grok/grok-chat-fast', err: false },
+      { y: 0.44, left: '401 session_expired', right: 'reauth -> login window', err: true },
+      { y: 0.54, left: 'anon: longcat.chat', right: 'longcat/longcat-chat', err: false },
+      { y: 0.64, left: 'sse: thinking_delta', right: 'delta.reasoning_content', err: false },
+      { y: 0.74, left: 'cookie: ecto_1_sess', right: 'meta/llama-4-maverick', err: false },
+    ];
+
+    var state = { w: 0, h: 0, dpr: 1, cols: 0, rows: 0, gx: 0, px: -999, py: -999, visible: true, raf: 0, last: 0 };
+    var palette = {};
+
+    function readPalette() {
+      var cs = getComputedStyle(document.documentElement);
+      palette.g1 = cs.getPropertyValue('--color-glyph-1').trim();
+      palette.g2 = cs.getPropertyValue('--color-glyph-2').trim();
+      palette.g3 = cs.getPropertyValue('--color-glyph-3').trim();
+      palette.g4 = cs.getPropertyValue('--color-glyph-4').trim();
+      palette.deep = cs.getPropertyValue('--color-accent-deep').trim();
+      palette.accent = cs.getPropertyValue('--color-accent').trim();
+      palette.err = cs.getPropertyValue('--color-error-ink').trim();
+      palette.ink = cs.getPropertyValue('--color-ink-2').trim();
+      palette.muted = cs.getPropertyValue('--color-muted').trim();
+      palette.paper = cs.getPropertyValue('--color-paper').trim();
+      palette.rule = cs.getPropertyValue('--color-rule-2').trim();
+      palette.mono = cs.getPropertyValue('--font-outlier').trim() || 'monospace';
+    }
+
+    function resize() {
+      var rect = canvas.parentElement.getBoundingClientRect();
+      state.w = Math.max(1, Math.round(rect.width));
+      state.h = Math.max(1, Math.round(rect.height));
+      state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = state.w * state.dpr;
+      canvas.height = state.h * state.dpr;
+      state.cols = Math.ceil(state.w / CELL_W);
+      state.rows = Math.ceil(state.h / CELL_H);
+      state.gx = Math.floor(state.cols * 0.68);
+      readPalette();
+    }
+
+    function hash(x, y, t) {
+      var n = Math.sin(x * 127.1 + y * 311.7 + t * 0.6) * 43758.5453;
+      return n - Math.floor(n);
+    }
+
+    function draw(now) {
+      var t = now * 0.001;
+      ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      ctx.clearRect(0, 0, state.w, state.h);
+
+      ctx.font = '400 11px ' + palette.mono;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+
+      var laneRows = LANES.map(function (l) { return Math.round(l.y * state.rows); });
+      var gxPx = state.gx * CELL_W;
+
+      /* subtle vertical gateway spine */
+      ctx.strokeStyle = palette.g3;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(gxPx + 0.5, CELL_H * 2);
+      ctx.lineTo(gxPx + 0.5, state.h - CELL_H * 2);
+      ctx.stroke();
+
+      /* ambient ASCII noise converging on the gateway spine */
+      for (var y = 1; y < state.rows - 1; y++) {
+        var nearestDist = 999;
+        var isErr = false;
+        for (var li = 0; li < laneRows.length; li++) {
+          var d = Math.abs(y - laneRows[li]);
+          if (d < nearestDist) {
+            nearestDist = d;
+            isErr = LANES[li].err;
+          }
+        }
+        var rowY = y * CELL_H + CELL_H / 2;
+
+        for (var x = Math.floor(state.cols * 0.25); x < state.cols; x++) {
+          var colX = x * CELL_W + CELL_W / 2;
+          var distToSpine = Math.abs(x - state.gx);
+          var ptrDist = Math.hypot(colX - state.px, rowY - state.py);
+          var lens = ptrDist < 120 ? (1 - ptrDist / 120) * 0.45 : 0;
+
+          if (x < state.gx) {
+            /* incoming raw browser stream clusters */
+            var wave = Math.sin(x * 0.14 - t * 1.4 + y * 0.35) * 0.5 + 0.5;
+            var nearLane = nearestDist === 0 ? 0.65 : nearestDist === 1 ? 0.28 : 0.04;
+            var spinePull = Math.max(0, 1 - distToSpine / 16) * 0.32;
+            var density = nearLane * (0.55 + 0.45 * wave) + spinePull + lens;
+            if (density < 0.22) continue;
+            var idx = Math.min(RAMP.length - 1, Math.floor(density * (RAMP.length - 1)));
+            var ch = density > 0.62 ? RAMP[idx] : hash(x, y, Math.floor(t * 2)) > 0.5 ? ':' : '.';
+            if (isErr && nearestDist === 0 && distToSpine < 18) {
+              ctx.fillStyle = density > 0.65 ? palette.err : palette.g2;
+            } else if (density > 0.78) {
+              ctx.fillStyle = palette.deep;
+            } else if (density > 0.56) {
+              ctx.fillStyle = palette.g4;
+            } else if (density > 0.38) {
+              ctx.fillStyle = palette.g3;
+            } else {
+              ctx.fillStyle = palette.g1;
+            }
+            ctx.fillText(ch, colX, rowY);
+          } else if (x > state.gx) {
+            /* resolved structured stream rails after gateway */
+            if (nearestDist !== 0 && lens < 0.18) continue;
+            if (nearestDist === 0) {
+              var pulse = Math.sin(x * 0.22 - t * 2.2) * 0.5 + 0.5;
+              var glyph = pulse > 0.62 ? '-' : pulse > 0.3 ? ':' : '.';
+              ctx.fillStyle = isErr ? palette.err : pulse > 0.65 ? palette.g4 : palette.g2;
+              ctx.fillText(glyph, colX, rowY);
+            } else if (lens >= 0.18) {
+              ctx.fillStyle = palette.g2;
+              ctx.fillText(':', colX, rowY);
+            }
+          }
+        }
+      }
+
+      /* crisp labeled pills along the gateway spine (desktop width only) */
+      if (state.w >= 760) {
+        ctx.textAlign = 'left';
+        ctx.font = '400 11px ' + palette.mono;
+        var topLabel = '127.0.0.1:8787';
+        var tw = ctx.measureText(topLabel).width + 12;
+        ctx.fillStyle = palette.paper;
+        ctx.fillRect(gxPx - tw / 2, CELL_H * 0.8, tw, 18);
+        ctx.fillStyle = palette.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText(topLabel, gxPx, CELL_H * 0.8 + 9);
+
+        for (var i = 0; i < LANES.length; i++) {
+          var lane = LANES[i];
+          var ly = laneRows[i] * CELL_H + CELL_H / 2;
+          var rx = gxPx + CELL_W * 3;
+          var rw = ctx.measureText(lane.right).width + 12;
+          if (rx + rw < state.w - 16) {
+            ctx.fillStyle = palette.paper;
+            ctx.fillRect(rx - 6, ly - 9, rw, 18);
+            ctx.textAlign = 'left';
+            ctx.fillStyle = lane.err ? palette.err : palette.ink;
+            ctx.fillText(lane.right, rx, ly);
+          }
+          var lx = gxPx - CELL_W * 3;
+          var lw = ctx.measureText(lane.left).width + 12;
+          if (lx - lw > state.w * 0.42) {
+            ctx.fillStyle = palette.paper;
+            ctx.fillRect(lx - lw + 6, ly - 9, lw, 18);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = lane.err ? palette.err : palette.muted;
+            ctx.fillText(lane.left, lx, ly);
+          }
+        }
+      }
+    }
+
+    function loop(now) {
+      if (!state.visible || reduce) {
+        state.raf = 0;
+        return;
+      }
+      if (now - state.last >= 33) {
+        state.last = now;
+        draw(now);
+      }
+      state.raf = requestAnimationFrame(loop);
+    }
+
+    resize();
+    draw(0);
+
+    var hero = canvas.closest('.hero');
+    if (hero && !reduce) {
+      hero.addEventListener('pointermove', function (e) {
+        var r = canvas.getBoundingClientRect();
+        state.px = e.clientX - r.left;
+        state.py = e.clientY - r.top;
+      }, { passive: true });
+      hero.addEventListener('pointerleave', function () {
+        state.px = -999;
+        state.py = -999;
+      });
+    }
+
+    window.addEventListener('resize', function () {
+      resize();
+      draw(performance.now());
+    });
+
+    if ('IntersectionObserver' in window && !reduce) {
+      new IntersectionObserver(function (entries) {
+        state.visible = entries[0].isIntersecting;
+        if (state.visible && !state.raf) state.raf = requestAnimationFrame(loop);
+      }, { rootMargin: '80px' }).observe(canvas);
+    } else if (!reduce) {
+      state.raf = requestAnimationFrame(loop);
+    }
+  })();
+</script>

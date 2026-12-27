@@ -4,15 +4,17 @@
  *
  * Playwright is imported lazily and only when a provider actually needs the
  * fallback. A headless Chromium instance is launched with the captured cookies
- * injected, the provider origin is opened, and the request is made from inside
- * the page so the TLS/HTTP2 fingerprint and Cloudflare clearance match a real
- * browser. Responses are buffered (`res.text()`) and returned to the caller.
+ * (and optional localStorage entries) injected, the provider origin is opened,
+ * and the request is made from inside the page so the TLS/HTTP2 fingerprint
+ * and Cloudflare clearance match a real browser. Responses are buffered
+ * (`res.text()`) and returned to the caller.
  *
  * Set `AIBRIDGE_BROWSER_EXECUTABLE` to override the Chromium binary; otherwise
- * common Chrome/Chromium/Edge/Brave paths are probed and Playwright's bundled
- * Chromium is used as the last resort.
+ * common Chrome, Brave, Edge, Chromium, and Vivaldi paths are probed.
  */
 import fs from "node:fs";
+import path from "node:path";
+import { AibridgeError } from "./errors.js";
 
 export interface BrowserFetchRequest {
   url: string;
@@ -33,38 +35,128 @@ export interface BrowserFetchOptions {
   /** Path opened before the in-page fetch (default "/") */
   pagePath?: string;
   cookies: Record<string, string>;
+  /** Optional localStorage key/value pairs injected for `origin` before page scripts run. */
+  localStorage?: Record<string, string>;
   request: BrowserFetchRequest;
   userAgent?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export type BrowserFetcher = (opts: BrowserFetchOptions) => Promise<BrowserFetchResult>;
 
-const CHROMIUM_CANDIDATES = [
-  process.env.AIBRIDGE_BROWSER_EXECUTABLE,
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe",
-  "C:/Program Files (x86)/BraveSoftware/Brave-Browser/Application/brave.exe",
-  "/usr/bin/google-chrome",
-  "/usr/bin/google-chrome-stable",
-  "/usr/bin/chromium",
-  "/usr/bin/chromium-browser",
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-].filter((p): p is string => Boolean(p));
+export interface InstalledBrowser {
+  name: string;
+  path: string;
+}
 
+interface BrowserCandidate {
+  name: string;
+  path: string;
+}
+
+function browserCandidates(): BrowserCandidate[] {
+  const out: BrowserCandidate[] = [];
+  const envOverride = process.env["AIBRIDGE_BROWSER_EXECUTABLE"]?.trim();
+  if (envOverride) {
+    out.push({ name: "Custom (AIBRIDGE_BROWSER_EXECUTABLE)", path: envOverride });
+  }
+
+  const winBases = [
+    process.env["ProgramFiles"],
+    process.env["ProgramFiles(x86)"],
+    process.env["LOCALAPPDATA"],
+  ].filter((b): b is string => Boolean(b && b.trim()));
+
+  for (const base of winBases) {
+    out.push(
+      { name: "Google Chrome", path: path.win32.join(base, "Google", "Chrome", "Application", "chrome.exe") },
+      { name: "Brave", path: path.win32.join(base, "BraveSoftware", "Brave-Browser", "Application", "brave.exe") },
+      { name: "Microsoft Edge", path: path.win32.join(base, "Microsoft", "Edge", "Application", "msedge.exe") },
+      { name: "Chromium", path: path.win32.join(base, "Chromium", "Application", "chrome.exe") },
+      { name: "Vivaldi", path: path.win32.join(base, "Vivaldi", "Application", "vivaldi.exe") },
+    );
+  }
+
+  // macOS standard application bundles
+  out.push(
+    { name: "Google Chrome", path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
+    { name: "Brave", path: "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" },
+    { name: "Microsoft Edge", path: "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" },
+    { name: "Chromium", path: "/Applications/Chromium.app/Contents/MacOS/Chromium" },
+    { name: "Vivaldi", path: "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi" },
+  );
+
+  // Linux common binary paths
+  out.push(
+    { name: "Google Chrome", path: "/usr/bin/google-chrome" },
+    { name: "Google Chrome", path: "/usr/bin/google-chrome-stable" },
+    { name: "Brave", path: "/usr/bin/brave-browser" },
+    { name: "Microsoft Edge", path: "/usr/bin/microsoft-edge" },
+    { name: "Chromium", path: "/usr/bin/chromium" },
+    { name: "Chromium", path: "/usr/bin/chromium-browser" },
+    { name: "Vivaldi", path: "/usr/bin/vivaldi" },
+  );
+
+  const seen = new Set<string>();
+  return out.filter((c) => {
+    const key = process.platform === "win32" ? c.path.toLowerCase() : c.path;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Return the first installed Chromium-based browser executable found on this machine. */
 export function findChromiumExecutable(): string | undefined {
-  for (const p of CHROMIUM_CANDIDATES) {
+  for (const c of browserCandidates()) {
     try {
-      if (fs.existsSync(p)) return p;
+      if (fs.existsSync(c.path)) return c.path;
     } catch {
       /* keep probing */
     }
   }
   return undefined;
+}
+
+/** List all Chromium-based browsers currently found on disk (useful for diagnostics). */
+export function describeInstalledBrowsers(): InstalledBrowser[] {
+  const found: InstalledBrowser[] = [];
+  for (const c of browserCandidates()) {
+    try {
+      if (fs.existsSync(c.path)) found.push({ name: c.name, path: c.path });
+    } catch {
+      /* keep probing */
+    }
+  }
+  return found;
+}
+
+/** Detect Playwright's missing-browser launch errors so users never see an install-box dump. */
+export function isMissingBrowserLaunchError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /Executable doesn't exist|playwright install|Please run.*playwright|Failed to launch.*browser|Chromium distribution/i.test(
+    msg,
+  );
+}
+
+/** Build a friendly, actionable error when no Chromium-based browser can be launched. */
+export function missingBrowserError(providerId?: string, overridePath?: string): AibridgeError {
+  const target = providerId ?? "<provider>";
+  const badOverride =
+    overridePath && overridePath.trim()
+      ? `\n  Configured executable was not found: ${overridePath}`
+      : process.env["AIBRIDGE_BROWSER_EXECUTABLE"]?.trim()
+        ? `\n  AIBRIDGE_BROWSER_EXECUTABLE was not found: ${process.env["AIBRIDGE_BROWSER_EXECUTABLE"].trim()}`
+        : "";
+  return new AibridgeError(
+    `No Chromium-based browser (Chrome, Brave, Edge, Chromium, or Vivaldi) was found.${badOverride}\n` +
+      `  Options:\n` +
+      `    1. Install Google Chrome, Brave, or Microsoft Edge.\n` +
+      `    2. Point AIBRIDGE_BROWSER_EXECUTABLE to your browser executable.\n` +
+      `    3. Attach to an already-running debug browser: aibridge login ${target} --from-chrome\n` +
+      `    4. Paste a Cookie header directly: aibridge login ${target} --cookie "<value>"`,
+  );
 }
 
 /** Headers a browser will not let page JS set (or that the browser supplies). */
@@ -93,16 +185,33 @@ export function sanitizeBrowserHeaders(headers: Record<string, string> = {}): Re
   return out;
 }
 
-/** Real headless-browser fetch: Playwright Chromium with injected cookies. */
+/** Real headless-browser fetch: Playwright Chromium driving an installed browser with injected cookies. */
 export async function browserFetch(opts: BrowserFetchOptions): Promise<BrowserFetchResult> {
-  const { chromium } = await import("playwright");
   const executablePath = findChromiumExecutable();
-  const browser = await chromium.launch({
-    headless: true,
-    ...(executablePath ? { executablePath } : {}),
-    args: ["--disable-blink-features=AutomationControlled", "--no-sandbox"],
-  });
+  if (!executablePath) throw missingBrowserError();
+
+  const { chromium } = await import("playwright");
+  let browser: import("playwright").Browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      executablePath,
+      args: ["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+    });
+  } catch (err) {
+    if (isMissingBrowserLaunchError(err)) throw missingBrowserError(undefined, executablePath);
+    throw err;
+  }
+
   const timeoutMs = opts.timeoutMs ?? 120_000;
+  const onAbort = () => {
+    void browser.close().catch(() => undefined);
+  };
+  if (opts.signal?.aborted) {
+    await browser.close().catch(() => undefined);
+    throw new Error("browser fetch aborted");
+  }
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const context = await browser.newContext({
       userAgent: opts.userAgent,
@@ -114,6 +223,30 @@ export async function browserFetch(opts: BrowserFetchOptions): Promise<BrowserFe
       .filter(([name]) => Boolean(name))
       .map(([name, value]) => ({ name, value: String(value ?? ""), url: cookieUrl }));
     if (cookies.length) await context.addCookies(cookies);
+
+    const lsEntries = Object.entries(opts.localStorage ?? {}).filter(([k]) => Boolean(k));
+    if (lsEntries.length) {
+      let targetOrigin = opts.origin;
+      try {
+        targetOrigin = new URL(opts.origin).origin;
+      } catch {
+        /* keep raw origin */
+      }
+      await context.addInitScript(
+        ({ targetOrigin: expected, entries }: { targetOrigin: string; entries: Array<[string, string]> }) => {
+          if (window.location.origin !== expected) return;
+          for (const [k, v] of entries) {
+            try {
+              window.localStorage.setItem(k, v);
+            } catch {
+              /* storage unavailable */
+            }
+          }
+        },
+        { targetOrigin, entries: lsEntries },
+      );
+    }
+
     const page = await context.newPage();
     page.setDefaultTimeout(timeoutMs);
     await page.goto(`${opts.origin}${opts.pagePath ?? "/"}`, {
@@ -152,6 +285,7 @@ export async function browserFetch(opts: BrowserFetchOptions): Promise<BrowserFe
       if (timer) clearTimeout(timer);
     }
   } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
     await browser.close().catch(() => undefined);
   }
 }

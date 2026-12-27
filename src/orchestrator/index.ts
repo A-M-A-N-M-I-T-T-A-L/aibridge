@@ -120,7 +120,10 @@ export function createOrchestrator(
           // Heuristic gate failed — fall back to the normal single-provider path.
           const concrete = candidates[0]?.id ?? model.replace(/^swarm\//, "");
           yield* handleChat({ ...request, model: concrete }, services);
+          record.dag.nodes.find((n) => n.id === "plan")!.status = "done";
+          record.dag.nodes.find((n) => n.id === "synthesize")!.status = "done";
           record.status = "done";
+          record.finishedAt = Date.now();
           return;
         }
 

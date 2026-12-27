@@ -7,7 +7,7 @@ import type { Credential, ProviderAdapter, ControlEvent } from "../src/core/arch
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aibridge-auth-"));
 process.env.AIBRIDGE_HOME = tmp;
-process.env.WEBBRIDGE_KEY = "11".repeat(32);
+process.env.AIBRIDGE_KEY = "11".repeat(32);
 
 function cred(overrides: Partial<Credential> = {}): Credential {
   return {
@@ -38,7 +38,7 @@ function fakeAdapter(valid = true): ProviderAdapter {
 describe("credential vault", () => {
   it("encrypts at rest and round-trips credentials", async () => {
     const v = await new Vault().init();
-    expect(v.keySource).toBe("env:WEBBRIDGE_KEY");
+    expect(v.keySource).toBe("env:AIBRIDGE_KEY");
     await v.set("a1", cred());
     const raw = fs.readFileSync(vaultFile(), "utf8");
     expect(raw).not.toContain("abc");
@@ -48,15 +48,35 @@ describe("credential vault", () => {
     await v.delete("a1");
     expect(await v.get("a1")).toBeNull();
   });
+  it("falls back silently to WEBBRIDGE_KEY when AIBRIDGE_KEY is unset", async () => {
+    const saved = process.env.AIBRIDGE_KEY;
+    delete process.env.AIBRIDGE_KEY;
+    process.env.WEBBRIDGE_KEY = "33".repeat(32);
+    try {
+      const v = await new Vault().init();
+      expect(v.keySource).toBe("env:legacy");
+    } finally {
+      delete process.env.WEBBRIDGE_KEY;
+      process.env.AIBRIDGE_KEY = saved;
+    }
+  });
 });
 
 describe("set-cookie rotation", () => {
   it("merges Set-Cookie updates and drops expired cookies", () => {
     const c = cred();
-    const updated = applySetCookies(c, { "set-cookie": ["sid=xyz; HttpOnly; Path=/", "old=; Expires=Thu, 01 Jan 1970 00:00:00 GMT"] });
+    const updated = applySetCookies(c, {
+      "set-cookie": [
+        "sid=xyz; HttpOnly; Path=/",
+        "old=; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+        "temp=1; Path=/",
+      ],
+    });
     expect(updated.cookies?.find((x) => x.name === "sid")?.value).toBe("xyz");
     expect(updated.cookies?.find((x) => x.name === "sid")?.httpOnly).toBe(true);
     expect(updated.cookies?.some((x) => x.name === "old")).toBe(false);
+    const cleared = applySetCookies(updated, { "set-cookie": ["temp=1; Max-Age=0; Path=/"] });
+    expect(cleared.cookies?.some((x) => x.name === "temp")).toBe(false);
   });
 });
 
@@ -103,4 +123,4 @@ describe("auth manager state machine", () => {
   });
 });
 
-afterAll(() => { delete process.env.WEBBRIDGE_KEY; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } });
+afterAll(() => { delete process.env.AIBRIDGE_KEY; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } });

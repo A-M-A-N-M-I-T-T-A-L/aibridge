@@ -72,32 +72,75 @@ export interface PollDeviceOptions {
   maxPolls?: number;
   /** Injectable delay for tests (default sleep helper). */
   sleepFn?: (ms: number) => Promise<void>;
+  /** Optional abort signal to stop polling promptly. */
+  signal?: AbortSignal;
+}
+
+function abortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+function sleepWithSignal(
+  ms: number,
+  sleepFn: ((ms: number) => Promise<void>) | undefined,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (!signal) {
+    return sleepFn ? sleepFn(ms) : new Promise<void>((r) => setTimeout(r, ms));
+  }
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      reject(abortError(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    const done = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      fn();
+    };
+    if (sleepFn) {
+      sleepFn(ms).then(
+        () => done(resolve),
+        (err) => done(() => reject(err)),
+      );
+    } else {
+      timer = setTimeout(() => done(resolve), ms);
+    }
+  });
 }
 
 export async function pollDeviceToken(
   device: DeviceCodeResponse,
   opts: PollDeviceOptions = {},
 ): Promise<GithubTokenLot> {
-  const sleepFn = opts.sleepFn ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let interval = Math.max(device.interval, 1);
   const maxPolls = opts.maxPolls ?? Math.ceil(device.expires_in / interval);
   for (let n = 0; n < maxPolls; n++) {
+    if (opts.signal?.aborted) throw abortError(opts.signal);
     const resp = await http(`${GITHUB_ORIGIN}/login/oauth/access_token`, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/json", "user-agent": COPILOT_UA },
       json: { client_id: COPILOT_CLIENT_ID, device_code: device.device_code, grant_type: GITHUB_DEVICE_GRANT },
+      signal: opts.signal,
       timeoutMs: 30_000,
     });
     if (!resp.ok) throw new ProviderRequestError("copilot", `auth poll HTTP ${resp.status}`, resp.status);
     const j = (await resp.json().catch(() => ({}))) as Partial<GithubTokenLot> & { error?: string; error_description?: string };
     if (j.access_token) return j as GithubTokenLot;
     if (j.error === "authorization_pending") {
-      await sleepFn(interval * 1000);
+      await sleepWithSignal(interval * 1000, opts.sleepFn, opts.signal);
       continue;
     }
     if (j.error === "slow_down") {
       interval += 5; // RFC 8628 §3.5
-      await sleepFn(interval * 1000);
+      await sleepWithSignal(interval * 1000, opts.sleepFn, opts.signal);
       continue;
     }
     if (j.error === "expired_token") throw new AuthExpiredError("copilot", "device code expired before authorization");

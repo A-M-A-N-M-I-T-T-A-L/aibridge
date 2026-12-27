@@ -68,13 +68,22 @@ export function coerceToSchema(value: unknown, schema: unknown): { value: unknow
     out = [value]; changed = true;
   }
 
-  if (Array.isArray(out) && Array.isArray(s.items)) {
-    const mapped = out.map((v) => {
-      const r = coerceToSchema(v, s.items);
-      changed ||= r.changed;
-      return r.value;
-    });
-    out = mapped;
+  if (Array.isArray(out) && s.items) {
+    if (Array.isArray(s.items)) {
+      out = out.map((v, i) => {
+        const itemSchema = (s.items as unknown[])[i];
+        if (!itemSchema) return v;
+        const r = coerceToSchema(v, itemSchema);
+        changed ||= r.changed;
+        return r.value;
+      });
+    } else {
+      out = out.map((v) => {
+        const r = coerceToSchema(v, s.items);
+        changed ||= r.changed;
+        return r.value;
+      });
+    }
   }
   if (out && typeof out === "object" && !Array.isArray(out) && s.properties && typeof s.properties === "object") {
     const props = s.properties as Record<string, unknown>;
@@ -91,10 +100,12 @@ export function coerceToSchema(value: unknown, schema: unknown): { value: unknow
 }
 
 function validatorFor(tool: ToolDefinition) {
-  const key = tool.name;
+  const schema = (tool.parameters ?? { type: "object" }) as object;
+  const key = `${tool.name}:${JSON.stringify(schema)}`;
   if (!compiled.has(key)) {
     try {
-      compiled.set(key, ajv.compile((tool.parameters ?? { type: "object" }) as object));
+      if (compiled.size > 512) compiled.clear();
+      compiled.set(key, ajv.compile(schema));
     } catch {
       compiled.set(key, null); // invalid schema — skip validation rather than block the call
     }

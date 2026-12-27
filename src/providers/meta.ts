@@ -295,18 +295,34 @@ export function metaSnapshotInPage(): MetaSnapshot {
  * Default headless-Chromium driver
  * ------------------------------------------------------------------ */
 
+const MISSING_META_BROWSER_MESSAGE =
+  "No Chromium-based browser (Chrome, Brave, Edge, or Chromium) was found. " +
+  "Install Google Chrome, Brave, or Microsoft Edge, or set AIBRIDGE_BROWSER_EXECUTABLE to your browser binary path.";
+
 async function launchMetaBrowser(
   opts: MetaBrowserSessionOptions,
   defaultTimeoutMs: number,
 ): Promise<{ browser: Browser; page: Page }> {
   const { chromium } = await import("playwright");
   const executablePath = findChromiumExecutable();
+  if (!executablePath) {
+    throw new ProviderRequestError("meta", MISSING_META_BROWSER_MESSAGE);
+  }
   const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
-  const browser = await chromium.launch({
-    headless: true,
-    ...(executablePath ? { executablePath } : {}),
-    args: ["--disable-blink-features=AutomationControlled", "--no-sandbox"],
-  });
+  let browser: Browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      executablePath,
+      args: ["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    if (/Executable doesn't exist|playwright install|cannot find|no such file/i.test(detail)) {
+      throw new ProviderRequestError("meta", MISSING_META_BROWSER_MESSAGE);
+    }
+    throw err;
+  }
   try {
     const context = await browser.newContext({
       userAgent: opts.userAgent ?? META_UA,
@@ -715,7 +731,7 @@ export const metaProvider: ProviderDefinition = {
         timeoutMs: 25_000,
       });
     } catch (err) {
-      if (err instanceof AuthExpiredError) throw err;
+      if (err instanceof AuthExpiredError || err instanceof ProviderRequestError) throw err;
       const detail = err instanceof Error ? err.message : String(err);
       throw new ProviderRequestError("meta", `browser session check failed: ${detail}`);
     }

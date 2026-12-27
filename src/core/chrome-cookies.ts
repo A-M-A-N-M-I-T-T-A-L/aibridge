@@ -87,9 +87,23 @@ export function braveExecutablePaths(): string[] {
   return [...new Set(out)];
 }
 
+/** Edge executables (Chromium-based, so CDP works identically). */
+export function edgeExecutablePaths(): string[] {
+  const bases = [
+    process.env["ProgramFiles(x86)"],
+    process.env["ProgramFiles"],
+    process.env["LOCALAPPDATA"],
+  ].filter((b): b is string => Boolean(b));
+  const out: string[] = [];
+  for (const b of bases) {
+    out.push(`${b}\\Microsoft\\Edge\\Application\\msedge.exe`);
+  }
+  return [...new Set(out)];
+}
+
 /** Every supported Chromium-family browser path, Chrome first. */
 export function browserExecutablePaths(): string[] {
-  return [...chromeExecutablePaths(), ...braveExecutablePaths()];
+  return [...chromeExecutablePaths(), ...braveExecutablePaths(), ...edgeExecutablePaths()];
 }
 
 export function relaunchCommand(port = 9222): string {

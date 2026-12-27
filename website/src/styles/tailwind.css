@@ -1,22 +1,15 @@
-/* Hallmark · shape: Stat-Led · genre: atmospheric · theme: Terminal (by request) · redesign: full
- * Hallmark · reworded the FAQ questions, the session-step captions and the row separators · 49a, 58 and 63 named them; every old and new line is in the handoff
- * Hallmark · dropped the old flight strip's invented latencies (148ms–189ms) · 46a names the unmeasured figure; the numbers here come from the real CLI output
- * hero: Counter · nav: edge-aligned command bar · footer: colophon over a link row · imagery: none, the one picture is a glyph field printed in the product's own text · signature: the wordmark resolving row by row out of noise
- * axes: dark/mono/chromatic-green · posture: committed · contrast: pass · fold: pass · draw: 2d0f43 · v2.0.0
- * Hallmark · sweep: 0 FAIL · 0 REFLEX · 0 WARN (9 dismissed with reason) · 8 NOTE · final render tier against the built site
- * Hallmark · pre-emit critique: P4 H4 E5 S4 R5 V4 · weakest: P, the sequence read like a dev-tool page until the session and the glyph field carried it; the hero leads with the glyph field and the close is the command */
-/* Hallmark · dismissed F18 · the only data-slot attributes are shadcn's badges and table captions; this page carries no picture slots */
-/* Hallmark · dismissed 28a · the first images are 16px provider chips, not the LCP; the hero head is the LCP */
-/* Hallmark · dismissed 77 · the docs page is a long document whose six parts are one ordered list, not landing sections */
-/* Hallmark · dropped "OPENAI-COMPATIBLE · CAPTURED LOCALLY · NODE ≥ 20" · 54 names the eyebrow; the headline and the command bar say it instead */
-/* Hallmark · dropped the traffic-light dots, the glass topbar, the two ambient glows and the gradient word · 47a names the drawn browser bar and 2a the gradient text; the terminal has none of them */
+/* Hallmark · shape: Field + Workbench · genre: modern-minimal · theme: Cobalt (dealt 1/3, seed local-openai-compatible-api-gateway-4b03·8518012b·2026-12-27·r0) · redesign: full
+ * Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: none, dropped dark terminal costume and glowing yellow badge; rebuilt on cool near-white Cobalt paper with Familjen Grotesk, tactile keycaps, graphite wire-mapping panes, and a live ASCII traffic canvas
+ * Hallmark · job: try · nav: edge-aligned bar with keycap install trigger · footer: mast colophon over balanced link columns · hero: Field (/), Banner (/providers, /docs) · posture: restrained · axes: light/grotesk-sans/cool · v2.0.0
+ * Hallmark · dropped "++++++++++" tier marks · 82 names counting marks; replaced with tabular Familjen Grotesk numerals and a proportional Cobalt rule
+ * Hallmark · dropped fake latencies (148ms, 2.4s, 211ms) from gateway log strip · 46a names unmeasured figures; replaced with authentic log line shapes
+ * Hallmark · reworded middle-dot separators, em dashes, and tracked-caps labels · 19, 63, and 67 name them
+ */
 
 /* ==========================================================================
-   aibridge — Tailwind v4 entry for the Terminal theme
-   Layer order is pinned here (theme → base → components → utilities) and both
-   site stylesheets are layered inside it, so utilities in the islands always
-   win the cascade. tokens.css holds the theme's single-hue ramp; base.css the
-   rules the Floor already decided; global.css the site classes.
+   aibridge: Tailwind v4 entry for the Cobalt theme
+   Layer order is pinned (theme -> base -> components -> utilities) so island
+   utilities win cleanly without importing Tailwind preflight.
    ========================================================================== */
 
 @layer theme, base, components, utilities;
@@ -24,32 +17,29 @@
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
 @import 'tw-animate-css';
-@import '../fonts/martian-mono.css';
 @import './tokens.css';
-
-@custom-variant dark (&:is(.dark *));
 
 :root {
   --background: var(--color-paper);
   --foreground: var(--color-ink);
-  --card: var(--color-paper-2);
+  --card: var(--color-paper-pure);
   --card-foreground: var(--color-ink);
-  --popover: var(--color-paper-2);
+  --popover: var(--color-paper-pure);
   --popover-foreground: var(--color-ink);
   --primary: var(--color-accent);
   --primary-foreground: var(--color-accent-ink);
-  --secondary: var(--color-paper-3);
+  --secondary: var(--color-paper-2);
   --secondary-foreground: var(--color-ink);
-  --muted: var(--color-paper-3);
+  --muted: var(--color-paper-2);
   --muted-foreground: var(--color-muted);
-  --accent: var(--color-paper-3);
+  --accent: var(--color-accent-wash);
   --accent-foreground: var(--color-ink);
-  --destructive: var(--color-accent);
+  --destructive: var(--color-error);
   --destructive-foreground: var(--color-accent-ink);
   --border: var(--color-rule);
   --input: var(--color-rule-2);
   --ring: var(--color-focus);
-  --radius: 0px;
+  --radius: var(--radius-input);
   --chart-1: var(--color-accent);
   --chart-2: var(--color-ink-2);
   --chart-3: var(--color-muted);
@@ -86,35 +76,40 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* site tokens, exposed to the utilities the islands use */
+  /* Cobalt site tokens exposed as Tailwind utilities */
   --color-paper: var(--color-paper);
   --color-paper-2: var(--color-paper-2);
   --color-paper-3: var(--color-paper-3);
+  --color-paper-pure: var(--color-paper-pure);
+  --color-graphite: var(--color-graphite);
+  --color-graphite-2: var(--color-graphite-2);
+  --color-graphite-ink: var(--color-graphite-ink);
+  --color-graphite-muted: var(--color-graphite-muted);
   --color-rule: var(--color-rule);
   --color-rule-2: var(--color-rule-2);
   --color-ink: var(--color-ink);
   --color-ink-2: var(--color-ink-2);
   --color-dim: var(--color-muted);
   --color-signal: var(--color-accent);
+  --color-signal-2: var(--color-accent-2);
   --color-signal-ink: var(--color-accent-ink);
+  --color-signal-edge: var(--color-accent-edge);
   --color-wash: var(--color-accent-wash);
   --font-sans: var(--font-body);
-  --font-mono: var(--font-display);
   --font-display: var(--font-display);
+  --font-mono: var(--font-outlier);
 
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-  --radius-2xl: 0px;
+  --radius-sm: 4px;
+  --radius-md: var(--radius-input);
+  --radius-lg: var(--radius-card);
+  --radius-xl: var(--cut-l);
+  --radius-2xl: var(--cut-l);
 
-  --animate-accordion-down: accordion-down 0.24s var(--ease-out);
-  --animate-accordion-up: accordion-up 0.2s var(--ease-out);
+  --animate-accordion-down: accordion-down 0.22s var(--ease-out);
+  --animate-accordion-up: accordion-up 0.16s var(--ease-out);
 
-  /* a disclosure moves its own surface only: opacity and transform, never a
-     layout property (the Floor bans animating height) */
   @keyframes accordion-down {
-    from { opacity: 0; transform: translateY(-6px); }
+    from { opacity: 0; transform: translateY(-4px); }
     to { opacity: 1; transform: none; }
   }
 
@@ -123,9 +118,6 @@
     to { opacity: 0; }
   }
 
-  /* the assistant panel: a panel that slides up from the FAB corner and
-     fades, never a centred zoom (the centred zoom is the shadcn default and
-     fought the corner anchoring, so the open/close motion jammed) */
   @keyframes dialog-in {
     from { opacity: 0; transform: translateY(10px); }
     to { opacity: 1; transform: none; }
@@ -136,18 +128,16 @@
     to { opacity: 0; transform: translateY(8px); }
   }
 
-  --animate-dialog-in: dialog-in 0.24s var(--ease-out) both;
-  --animate-dialog-out: dialog-out 0.16s var(--ease-out) both;
+  --animate-dialog-in: dialog-in 0.22s var(--ease-out) both;
+  --animate-dialog-out: dialog-out 0.15s var(--ease-out) both;
 
-  /* a message bubble enters from the edge it belongs to */
   @keyframes msg-in {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: none; }
   }
 
-  --animate-msg-in: msg-in 0.22s var(--ease-out) both;
+  --animate-msg-in: msg-in 0.2s var(--ease-out) both;
 
-  /* the scrim: opacity only, so the panel reads as arriving over the page */
   @keyframes overlay-in {
     from { opacity: 0; }
     to { opacity: 1; }
@@ -158,14 +148,10 @@
     to { opacity: 0; }
   }
 
-  --animate-overlay-in: overlay-in 0.22s var(--ease-out) both;
-  --animate-overlay-out: overlay-out 0.18s var(--ease-out) both;
+  --animate-overlay-in: overlay-in 0.2s var(--ease-out) both;
+  --animate-overlay-out: overlay-out 0.15s var(--ease-out) both;
 }
 
-/* ---------- scoped island base (replacement for Tailwind preflight) --------
-   Preflight is not imported so the legacy pages keep their UA defaults.
-   The assistant island lives under [data-abr-assistant] and the FAB under
-   [data-abr-fab]; they need shadcn's assumed resets. */
 @layer base {
   [data-abr-assistant],
   [data-abr-assistant] *,
@@ -180,7 +166,6 @@
   }
 }
 
-/* islands honor prefers-reduced-motion like the rest of the site */
 @media (prefers-reduced-motion: reduce) {
   [data-abr-assistant],
   [data-abr-fab] {
@@ -195,5 +180,3 @@
     transition-duration: 0.01ms !important;
   }
 }
-
-

@@ -54,7 +54,8 @@ export function applySetCookies(cred: Credential, headers: Headers | Record<stri
     if (eq < 1) continue;
     const name = pair!.slice(0, eq);
     const value = pair!.slice(eq + 1);
-    if (!value || /expires=Thu, 01 Jan 1970/i.test(attrs.join(";"))) { cookies.delete(name); continue; }
+    const attrText = attrs.join(";");
+    if (!value || /expires=Thu, 01 Jan 1970|\bmax-age=0\b/i.test(attrText)) { cookies.delete(name); continue; }
     const prior = cookies.get(name) ?? { name, value };
     const expiresAttr = attrs.find((a) => /^expires=/i.test(a));
     const cookie: Cookie = {

@@ -34,7 +34,7 @@ This doc leads with the WSS transport.
   `sso-rw` cookie). Long-lived; no refresh endpoint in the web repos.
 - chenyme also implements an SSO→**Grok Build** conversion (`sso_build.go`, client_id
   `b1a00492-073a-47ea-816f-4c329264a828`, device flow at `https://auth.x.ai/oauth2/*`)
-  — that is the OAuth/CLI channel, **out of scope for websession**; documented because
+  — that is the OAuth/CLI channel, **out of scope for aibridge**; documented because
   the consent step now embeds a one-time `consent_token` ES256 JWT and (observed
   2026-10-20) a Castle browser check, i.e. xAI is actively hardening non-browser auth.
 - Legacy anonymous path (no login): mem0ai/grok3-api style cookies `x-anonuserid`,
@@ -48,7 +48,7 @@ From the grok.com jar after a logged-in visit:
   `normalizeSSOToken()` accepts a raw token or a full `sso=...; sso-rw=...` paste.
 - `cf_clearance` (and any other Cloudflare cookies) — Cloudflare clearance **bound to
   IP + User-Agent consistency**; chenyme refreshes it with FlareSolverr. For
-  websession the clearance must be carried from the user's real browser session.
+  aibridge the clearance must be carried from the user's real browser session.
 - `x-userid` is **not** a jar cookie in the Oct-2026 flow — chenyme appends it to the
   WSS `Cookie` header and to the WS URL query (`?uid=`). Resolve it once (see §3) and
   store it as identity alongside the token.
@@ -357,7 +357,7 @@ curl -s 'https://grok.com/rest/rate-limits' \
 (Plain curl will typically 403 on the second one unless coming from the IP that holds a
 fresh `cf_clearance`.)
 
-## 13. Websession adapter strategy
+## 13. aibridge adapter strategy
 
 - `isLoggedIn` = `GET /api/auth/session` status check + uid presence.
 - `capture` = jar pull (`sso`, cf cookies), UA, uid.
@@ -367,7 +367,7 @@ fresh `cf_clearance`.)
 - Free-tier quota feedback: if a chat stream errors with usage-limit, raise the quota
   error; optionally probe `/rest/rate-limits` for `remainingQueries`.
 - Multi-turn: treat each gateway session as one turn unless the caller wants history —
-  websession's pattern (like zai) is one fresh session per logical conversation and the
+  aibridge's pattern (like zai) is one fresh session per logical conversation and the
   full history folded into a single prompt conv is possible via
   `session_id` + `parent_response_id`; v1: fresh session per request (stateless), like
   the deepseek adapter.

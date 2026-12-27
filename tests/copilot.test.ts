@@ -184,6 +184,14 @@ describe("copilot device flow primitives", () => {
     const device: DeviceCodeResponse = { device_code: "d", user_code: "u", verification_uri: "https://github.com", interval: 0, expires_in: 6 };
     await expect(pollDeviceToken(device, { maxPolls: 3, sleepFn: () => Promise.resolve() })).rejects.toThrow(/window elapsed|elapsed/);
   });
+
+  it("aborts polling promptly when signal is aborted", async () => {
+    pendingPolls = 999;
+    const ac = new AbortController();
+    const device: DeviceCodeResponse = { device_code: "d", user_code: "u", verification_uri: "https://github.com", interval: 10, expires_in: 600 };
+    setTimeout(() => ac.abort(new Error("copilot-poll-aborted")), 20);
+    await expect(pollDeviceToken(device, { signal: ac.signal })).rejects.toThrow(/copilot-poll-aborted/);
+  });
 });
 
 describe("copilot token exchange", () => {

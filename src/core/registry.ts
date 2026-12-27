@@ -54,6 +54,7 @@ export interface ModelTarget {
  */
 export function resolveTarget(model: string): ModelTarget | null {
   const s = model.trim();
+  if (!s) return null;
   const slash = s.indexOf("/");
   if (slash > 0) {
     const pid = s.slice(0, slash);
@@ -66,20 +67,19 @@ export function resolveTarget(model: string): ModelTarget | null {
   const direct = providers[s];
   if (direct) return { provider: direct, model: direct.defaultModel };
 
-  const hits: ModelTarget[] = [];
+  const lower = s.toLowerCase();
+  const exactHits: ModelTarget[] = [];
+  const ciHits: ModelTarget[] = [];
   for (const p of Object.values(providers)) {
     for (const m of p.models) {
-      if (m.toLowerCase() === s.toLowerCase()) hits.push({ provider: p, model: m });
+      if (m === s) exactHits.push({ provider: p, model: m });
+      if (m.toLowerCase() === lower) ciHits.push({ provider: p, model: m });
     }
   }
-  // exact match wins; otherwise unique prefix match
-  const exact = hits.find((h) => h.model === s);
-  if (exact) return exact;
-  if (hits.length === 1) return hits[0];
-  if (hits.length > 1) {
-    const pref = hits.find((h) => h.model.toLowerCase().startsWith(s.toLowerCase()));
-    return pref ?? null;
-  }
+  // exact match wins; ambiguous matches return null instead of picking the first
+  if (exactHits.length === 1) return exactHits[0]!;
+  if (exactHits.length > 1) return null;
+  if (ciHits.length === 1) return ciHits[0]!;
   return null;
 }
 

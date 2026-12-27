@@ -303,4 +303,13 @@ describe("gemini provider (msw e2e)", () => {
     server.use(http.get(`${GEMINI_ORIGIN}/app`, () => HttpResponse.text("<html>guest page</html>")));
     await expect(geminiProvider.validate(fakeAuth)).rejects.toThrow(/SNlM0e/);
   });
+
+  it("bootstrap maps HTTP 401 and 403 to AuthExpiredError", async () => {
+    server.use(http.get(`${GEMINI_ORIGIN}/app`, () => new HttpResponse("unauth", { status: 401 })));
+    await expect(geminiProvider.validate(fakeAuth)).rejects.toMatchObject({ name: "AuthExpiredError" });
+
+    resetGeminiBootCache();
+    server.use(http.get(`${GEMINI_ORIGIN}/app`, () => new HttpResponse("forbidden", { status: 403 })));
+    await expect(geminiProvider.validate(fakeAuth)).rejects.toMatchObject({ name: "AuthExpiredError" });
+  });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 import type { AuthData, BrowserPage, ChatChunk, ChatMessage } from "../src/core/types.js";
 import { AuthExpiredError } from "../src/core/errors.js";
 import {
@@ -562,5 +562,23 @@ describe("meta provider validate/chat via injected transport", () => {
     expect(metaBrowserTransport).toBeTypeOf("object");
     expect(typeof metaBrowserTransport.isLoggedIn).toBe("function");
     expect(typeof metaBrowserTransport.chat).toBe("function");
+  });
+
+  it("throws a friendly ProviderRequestError when no Chromium binary is found", async () => {
+    vi.resetModules();
+    vi.doMock("../src/core/browser-http.js", () => ({
+      findChromiumExecutable: () => undefined,
+    }));
+    try {
+      const freshMeta = await import("../src/providers/meta.js");
+      await expect(freshMeta.metaProvider.validate(fakeAuth)).rejects.toMatchObject({
+        name: "ProviderRequestError",
+        message: expect.stringContaining("AIBRIDGE_BROWSER_EXECUTABLE"),
+      });
+      await expect(freshMeta.metaProvider.validate(fakeAuth)).rejects.not.toThrow(/playwright install/i);
+    } finally {
+      vi.doUnmock("../src/core/browser-http.js");
+      vi.resetModules();
+    }
   });
 });

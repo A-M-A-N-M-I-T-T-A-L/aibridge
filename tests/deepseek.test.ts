@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import path from "node:path";
 import { DeepSeekStreamParser, foldHistory } from "../src/providers/deepseek.js";
+import { findLocalPowWasm, resolvePowWasmCandidates } from "../src/providers/deepseek/pow.js";
 
 /**
  * Raw block reproduced from research/providers/deepseek.md §3 — exact frame
@@ -86,5 +88,21 @@ describe("deepseek history folding", () => {
       { role: "user", content: "u2" },
     ]);
     expect(out).toBe("[SYSTEM]: sys\n\nu\n\n[ASSISTANT]: a\n\nu2");
+  });
+});
+
+describe("deepseek PoW wasm resolution", () => {
+  it("resolves bundled assets/deepseek-pow.wasm relative to module location even outside repo cwd", () => {
+    const origCwd = process.cwd();
+    const candidates = resolvePowWasmCandidates();
+    expect(candidates.some((p) => p.endsWith(path.join("assets", "deepseek-pow.wasm")))).toBe(true);
+    try {
+      process.chdir(path.parse(origCwd).root);
+      const found = findLocalPowWasm();
+      expect(found).toBeDefined();
+      expect(found?.endsWith("deepseek-pow.wasm")).toBe(true);
+    } finally {
+      process.chdir(origCwd);
+    }
   });
 });

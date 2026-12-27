@@ -7,8 +7,11 @@ out/
 coverage/
 
 # session store (contains login tokens/cookies — never commit)
+.aibridge/
 .websession/
 *.state.json
+*.tmp
+.work/
 
 # env
 .env

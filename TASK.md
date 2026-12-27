@@ -1,9 +1,9 @@
 # TASK.md — ARCHITECTURE.md implementation tracker
 
-> Source of truth: `ARCHITECTURE.md` (the `webbridge` design, 1192 lines).
+> Source of truth: `ARCHITECTURE.md` (1194 lines).
 > Living tracker — update as work progresses. Legend: `[ ]` todo · `[~]` in progress · `[x]` done.
 
-Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
+Today: 2026-12-27. Package name: `aibridge` (`https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge`, default branch `master`).
 
 ---
 
@@ -11,8 +11,9 @@ Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
 - [x] Keep the npm single-package build; implement "logical packages" as bounded `src/<module>/`
   directories with their own `index.ts`. Physically splitting into a pnpm monorepo would break the
   147 existing tests, the tsup/dts build and the working adapters for no functional gain. Documented in README.
-- [x] Published name stays `aibridge` (already renamed once). `webbridge` is the product working name;
-      wire extensions use the doc's `x_webbridge` key. No second rename.
+- [x] Product, package, CLI, daemon, and wire extensions standardized on **`aibridge`**
+      (`x_aibridge`, `x-aibridge-token`, `AIBRIDGE_HOME`, `AIBRIDGE_KEY`,
+      `AIBRIDGE_BROWSER_EXECUTABLE`, port `8787`).
 - [x] `legacyToAdapter()` wraps all existing `ProviderDefinition` adapters into `ProviderAdapter`.
 - [x] Primary integration point is `createDaemon()`; TUI + web dashboard are thin clients of the control API.
 - [x] Live testing uses anonymous longcat only (no authenticated live calls without user permission).
@@ -49,7 +50,7 @@ Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
 
 ## Phase 5 — Media (§8)
 - [x] Attachment service (data/http images, files, oversize text→virtual file, SHA-256 cache, vision policy)
-- [x] Content-addressed blob store, unguessable `/files/:id`, LRU, `x_webbridge.files[]`
+- [x] Content-addressed blob store, unguessable `/files/:id`, LRU, `x_aibridge.files[]`
 - [x] Tests: `tests/media.test.ts`
 
 ## Phase 6 — Auth & router (§11–12)
@@ -106,8 +107,8 @@ Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
 - [x] Website README untouched (existing doc drift noted, not blocking)
 - [x] Removed `.tmp-probe.cjs` scratch file
 - [x] Final `tsc --noEmit` + `npm test` (211 / 28) + `npm run build` + website `npm run build`
-- [x] Committed on `main`: "Implement webbridge architecture: core pipeline, tool
-      emulation, sessions, media, control plane and dashboard" (see `git log -1`)
+- [x] Committed: "Implement aibridge architecture: core pipeline, tool
+      emulation, sessions, media, control plane and dashboard" (see `git log`)
 
 ## Phase 13 — Full QA pass, live providers, consistency (2026-12-25)
 - [x] Raw-CDP browser capture (`src/core/browser-capture.ts`): `--from-chrome` drives a
@@ -174,7 +175,7 @@ Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
       assistant upstream prompt, `mistral.svg` logo; `npm run check` + build green
 - [x] Screenshots refreshed in `docs/images/` (TUI dashboard, web dashboard, website)
 - [x] Final `tsc --noEmit` + `npm test` (286/33) + `npm run build` + website check/build;
-      stray worktrees removed; committed on `main`
+      stray worktrees removed; committed on `master`
 
 ## Phase 15 — Meta AI live browser-driven adapter (2026-12-27)
 - [x] Live capture `login meta --from-chrome 9222`: 5 `.meta.ai` cookies (`ecto_1_sess`
@@ -202,7 +203,30 @@ Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
 - [x] Website: meta moved to live in ProviderTable / ProviderField / providers.astro /
       index.astro / assistant prompt; tiers 10 live / 5 beta / 0 roadmap; stats 101/15/10/10
 - [x] Final `tsc --noEmit` + `npm test` (305/34) + `npm run build` + website check/build;
-      scratch files removed; committed on `main`
+      scratch files removed; committed on `master`
+
+## Phase 16 — OSS polish, bug fixes, Qwen/Z.ai re-check & Cobalt redesign (2026-12-27)
+- [x] Playwright-free login UX (`findChromiumExecutable` across Chrome/Brave/Edge/Chromium/Vivaldi
+      + `AIBRIDGE_BROWSER_EXECUTABLE`, persistent per-provider profiles, friendly errors),
+      `cli` fixes (`resolveTarget`, `--thinking`/`--no-reasoning`, CDP auto-detect, `doctor`,
+      port `8787`), atomic `session-store`, `import.meta.url` DeepSeek WASM resolution, gateway
+      abort propagation + Pages CORS, `src/control/index.ts` wired into `exports["./control"]`
+- [x] Repo-wide `aibridge` branding cleanup (`x_aibridge`, `x-aibridge-token`, `ab-local-`,
+      `[aibridge]`, `AIBRIDGE_HOME`/`AIBRIDGE_KEY`/`AIBRIDGE_PASSPHRASE`, `master`, GitHub URLs)
+      plus control-plane, vault, dashboard, tool-repair, router, and TUI bug fixes
+- [x] Provider + `adapter-bridge` bug fixes (`auth.token` round-trip, `tencent`/`mistral`/`meta`
+      capabilities, `thinking: false`, `longcat` retry re-fetch, `chatgpt` error/PUA/WS fixes,
+      `meta` missing-browser error, `perplexity` validate CF fallback, `kimi` signal/finally/status,
+      `deepseek`/`gemini`/`grok`/`claude`/`mistral`/`copilot`/`registry` fixes)
+- [x] Qwen & Z.ai live re-verification on Brave 159: kept `beta: true` with opt-in ethical
+      browser UI transports (`qwen-chat-fe/0.3.74` ~15m TTL, `prod-fe-1.2.115` ~1h TTL)
+- [x] Website redesigned with Hallmark **Cobalt** theme (`astro check` 0 errors/warnings/hints,
+      `astro build` green, static `sloplint` 0 FAIL / 0 REFLEX)
+- [x] Added `CONTRIBUTING.md`, `SECURITY.md`, `.github/workflows/ci.yml`; removed stray root
+      `website-home.png` and `website-providers.png`
+- [x] Final verification: `npx tsc --noEmit` exit 0, `npm test` **356 passed / 36 files**,
+      `npm run build` exit 0, `npm pack --dry-run` (`aibridge@0.1.0`, 44 files, 447.7 kB /
+      1.8 MB unpacked); all 10 live providers re-verified `pong` + `chatgpt` validate OK
 
 ---
 
@@ -217,7 +241,11 @@ Today: 2026-12-27. Repo dir `websession_as_api`, package name stays `aibridge`.
   provider + control + dashboard + website fixes, 221 tests / 29 files green, REPORT.md written.
 - 2026-12-26 — Phase 14: claude/tencent/mistral/perplexity adapters, browser-http
   fallback, mimo/grok/kimi live fixes, vibes/lmarena removed, 286 tests / 33 files green,
-  docs + website + screenshots refreshed, committed on `main`.
+  docs + website + screenshots refreshed, committed on `master`.
 - 2026-12-27 — Phase 15: Meta AI promoted to live browser-driven adapter (headless
   Chromium, Thinking/Instant modes, temp-conversation cleanup + mode restore), 19 tests
   added, 305 tests / 34 files green, docs + website updated to 10 live / 5 beta / 0 roadmap.
+- 2026-12-27 — Phase 16: OSS polish, Playwright-free login UX, branding cleanup, provider/control/TUI
+  bug fixes, Qwen/Z.ai live re-check (kept beta), Cobalt website redesign, CI/OSS docs;
+  356 tests / 36 files green, `npm pack --dry-run` 44 files / 447.7 kB, all 10 live providers
+  re-verified `pong`.

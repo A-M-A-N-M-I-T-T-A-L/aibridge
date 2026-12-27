@@ -19,8 +19,14 @@ import { DASHBOARD_HTML } from "./dashboard.js";
 
 function isLoopbackHost(host: string | undefined): boolean {
   if (!host) return true;
-  const h = host.split(":")[0]!.toLowerCase();
-  return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+  const trimmed = host.trim().toLowerCase();
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    return end > 0 && trimmed.slice(0, end + 1) === "[::1]";
+  }
+  if (trimmed === "::1") return true;
+  const h = trimmed.split(":")[0]!;
+  return h === "localhost" || h === "127.0.0.1";
 }
 
 /** Control API: per-session token + loopback host check (defends DNS rebinding). */
@@ -30,7 +36,7 @@ function guard(ctx: DaemonContext) {
       reply.code(403).send({ error: "control API is loopback-only" });
       return;
     }
-    const token = (req.headers["x-webbridge-token"] as string | undefined) ?? (req.query as { token?: string })?.token;
+    const token = (req.headers["x-aibridge-token"] as string | undefined) ?? (req.query as { token?: string })?.token;
     if (token !== ctx.sessionToken) {
       reply.code(401).send({ error: "invalid control token" });
     }
@@ -96,8 +102,10 @@ export function registerControlApi(
   }));
   fastify.post("/api/accounts", { onRequest: check }, async (req, reply) => {
     try {
-      const body = req.body as { providerId: string; accountId?: string; cookies?: Record<string, string>; headers?: Record<string, string>; origin?: string };
-      if (!body?.providerId) return reply.code(400).send({ error: "providerId required" });
+      const body = req.body as { providerId?: string; accountId?: string; cookies?: Record<string, string>; headers?: Record<string, string>; origin?: string } | undefined;
+      if (!body || typeof body.providerId !== "string" || !body.providerId.trim()) {
+        return reply.code(400).send({ error: "providerId required" });
+      }
       const provider = getProvider(body.providerId);
       if (!provider) return reply.code(404).send({ error: "unknown provider" });
       const accountId = body.accountId ?? `${body.providerId}:${Date.now().toString(36)}`;
@@ -142,10 +150,14 @@ export function registerControlApi(
     const provider = getProvider(state?.providerId ?? id);
     if (!provider) return reply.code(404).send({ error: "unknown provider" });
     if (provider.anonymous && provider.captureNoBrowser) {
-      const auth = await provider.captureNoBrowser();
-      await saveSession(auth);
-      await ctx.auth.register(authToCredential(auth, `${provider.id}:default`));
-      return { ok: true, mode: "anonymous" };
+      try {
+        const auth = await provider.captureNoBrowser();
+        await saveSession(auth);
+        await ctx.auth.register(authToCredential(auth, `${provider.id}:default`));
+        return { ok: true, mode: "anonymous" };
+      } catch (err) {
+        return errorBody(reply, err);
+      }
     }
     if (!process.stdout.isTTY) {
       return reply.code(501).send({ error: "interactive login needs a TTY — use `aibridge login <provider>` or --from-chrome" });
@@ -217,11 +229,11 @@ export function registerControlApi(
   });
 
   // ── config / keys / logs / metrics / runs ───────────────────────────────
-  fastify.get("/api/config", { onRequest: check }, async () => ({ config: ctx.config, path: configFile() }));
+  fastify.get("/api/config", { onRequest: check }, async () => ({ config: ctx.config, path: ctx.configPath ?? configFile() }));
   fastify.put("/api/config", { onRequest: check }, async (req, reply) => {
     try {
       const parsed = parseConfig(normalizeConfigInput(req.body));
-      await saveConfig(parsed);
+      await saveConfig(parsed, ctx.configPath);
       ctx.config = parsed;
       return { ok: true, config: parsed };
     } catch (err) { return errorBody(reply, err); }
@@ -229,7 +241,7 @@ export function registerControlApi(
   fastify.post("/api/keys", { onRequest: check }, async () => {
     const key = generateApiKey();
     ctx.config.server.apiKeys.push(key);
-    await saveConfig(ctx.config);
+    await saveConfig(ctx.config, ctx.configPath);
     return { key };
   });
   fastify.get("/api/logs", { onRequest: check }, async (req) => {
@@ -238,8 +250,9 @@ export function registerControlApi(
     const min = level ? order.indexOf(level) : 0;
     return { logs: ctx.logs.filter((l) => order.indexOf(l.level) >= min).slice(-Math.min(1000, Number(limit) || 200)) };
   });
-  fastify.get("/api/metrics", { onRequest: check }, async (req) => {
+  fastify.get("/api/metrics", { onRequest: check }, async (req, reply) => {
     if ((req.query as { format?: string }).format === "prom") {
+      reply.type("text/plain; version=0.0.4; charset=utf-8");
       return metrics.prometheus();
     }
     return metrics.snapshot();
@@ -276,7 +289,7 @@ export function registerControlApi(
 
   // ── WebSocket event stream ───────────────────────────────────────────────
   const wss = new WebSocketServer({ noServer: true });
-  fastify.server.on("upgrade", (req, socket, head) => {
+  const onUpgrade = (req: import("node:http").IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => {
     let url: URL;
     try { url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`); } catch { socket.destroy(); return; }
     if (url.pathname !== "/events") return;
@@ -286,7 +299,8 @@ export function registerControlApi(
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
-  });
+  };
+  fastify.server.on("upgrade", onUpgrade);
   wss.on("connection", (ws: WebSocket, req) => {
     let url: URL;
     try { url = new URL(req.url ?? "/", "http://localhost"); } catch { ws.close(); return; }
@@ -299,7 +313,10 @@ export function registerControlApi(
   });
 
   return {
-    close: () => wss.close(),
+    close: () => {
+      fastify.server.off("upgrade", onUpgrade);
+      wss.close();
+    },
     get clients() { return wss.clients.size; },
   };
 }

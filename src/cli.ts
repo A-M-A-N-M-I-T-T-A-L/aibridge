@@ -2,26 +2,30 @@
 /**
  * aibridge CLI
  *   aibridge                    interactive TUI (that's the default)
- *   aibridge login <provider>   capture a session via browser login (--chrome = reuse real Chrome profile)
+ *   aibridge login <provider>   capture a session via your installed browser or running CDP browser
  *   aibridge list               show available providers
  *   aibridge status             show saved sessions (+ probe each)
  *   aibridge models [provider]  list models for the gateway
- *   aibridge serve              run an OpenAI-compatible local gateway
- *   aibridge call <model>       one-shot chat against a provider
+ *   aibridge serve              run the daemon: OpenAI API + control plane + dashboard
+ *   aibridge start              alias of serve (with --no-ui for headless)
+ *   aibridge open               print / open the web dashboard URL
+ *   aibridge call <model>       one-shot chat against a provider or provider/model
  *   aibridge logout [provider]  forget a session
- *   aibridge doctor             diagnose config / sessions
+ *   aibridge doctor             diagnose config, browsers, assets, and sessions
  */
 import { Command } from "commander";
 import * as p from "@clack/prompts";
-import { providers, providerIds, getProvider, listModels } from "./core/registry.js";
+import { providers, providerIds, getProvider, listModels, resolveTarget } from "./core/registry.js";
 import { loadSession, removeSession, listSessions, sessionOverview, saveSession } from "./core/session-store.js";
 import { interactiveLogin } from "./core/login.js";
 import { parseCookieString } from "./core/cookies.js";
 import { sessionHome } from "./core/config.js";
 import { captureFromRunningBrowser } from "./core/browser-capture.js";
-import { createGateway } from "./gateway/server.js";
+import { describeInstalledBrowsers } from "./core/browser-http.js";
+import { findCdpPort } from "./core/chrome-cookies.js";
+import { findLocalPowWasm } from "./providers/deepseek/pow.js";
 import { createDaemon } from "./daemon/index.js";
-import { AuthExpiredError, NotLoggedInError, UnknownProviderError, AibridgeError } from "./core/errors.js";
+import { AuthExpiredError, UnknownProviderError, AibridgeError } from "./core/errors.js";
 import { setCopilotPromptSink } from "./providers/copilot.js";
 import { VERSION } from "./version.js";
 
@@ -45,7 +49,7 @@ if (!alreadyRaised) {
   // defer the import so tooling that imports cli.ts as a module never re-spawns
   const { spawnSync } = await import("node:child_process");
   const res = spawnSync(process.execPath, process.argv.slice(1), { stdio: "inherit", env });
-  process.exit(res.status ?? res.error ? 1 : 0);
+  process.exit(res.error ? 1 : (res.status ?? 0));
 }
 
 const program = new Command();
@@ -58,57 +62,119 @@ program
     await runTui();
   });
 
-async function openLogin(providerId: string, opts: { headless?: boolean; cookie?: string; timeout?: string; keepOpen?: boolean; chrome?: boolean; /** port number, or `true` when `--from-chrome` was passed with no value */ fromChrome?: string | true }) {
+async function validateSavedSession(
+  providerId: string,
+  provider: NonNullable<ReturnType<typeof getProvider>>,
+  auth: Parameters<typeof saveSession>[0],
+  summaryPrefix: string,
+): Promise<void> {
+  const s = p.spinner();
+  s.start(`${summaryPrefix} Validating…`);
+  try {
+    await provider.validate(auth);
+    s.stop(`✓ ${providerId}: session validated and ready.`);
+  } catch (err) {
+    s.stop(`⚠ Saved session for ${providerId}, but validation failed: ${(err as Error).message}`);
+  }
+}
+
+async function openLogin(
+  providerId: string,
+  opts: {
+    headless?: boolean;
+    cookie?: string;
+    timeout?: string;
+    keepOpen?: boolean;
+    chrome?: boolean;
+    /** port number, or `true` when `--from-chrome` was passed with no value */
+    fromChrome?: string | true;
+  },
+) {
   const provider = getProvider(providerId);
   if (!provider) throw new UnknownProviderError(providerId);
 
   const s = p.spinner();
-  s.start(`Launching browser for ${provider.name}…`);
+  let spinning = false;
+  const startSpin = (msg: string) => {
+    s.start(msg);
+    spinning = true;
+  };
+  const stopSpin = (msg: string) => {
+    if (spinning) {
+      s.stop(msg);
+      spinning = false;
+    } else {
+      p.log.info(msg);
+    }
+  };
+
   try {
+    // 1. Explicit CDP capture from a running Chrome/Brave/Edge/Chromium
     if (opts.fromChrome !== undefined) {
-      // Drive a throwaway tab in the running browser over CDP and call the
-      // provider's own capture(page) — captures localStorage tokens as well as
-      // httpOnly cookies. Works with Chrome, Brave and Chromium; cookies are
-      // decrypted in-process so app-bound (v20) Google cookies work too.
-      // `--from-chrome` with no value arrives as boolean `true` → default port.
       const port =
-        opts.fromChrome === true || opts.fromChrome === undefined ? undefined : Number(opts.fromChrome);
-      s.message(`Reading session from your running browser (${provider.loginUrl})…`);
+        opts.fromChrome === true ? undefined : Number(opts.fromChrome);
+      if (port !== undefined && (!Number.isInteger(port) || port <= 0 || port > 65535)) {
+        throw new AibridgeError(`Invalid CDP port: ${opts.fromChrome}`);
+      }
+      startSpin(`Connecting to your running browser (${provider.loginUrl})…`);
       let captured;
       try {
         captured = await captureFromRunningBrowser(provider, port);
       } catch (err) {
-        // CdpUnavailableError already carries the relaunch instructions;
-        // provider capture errors (e.g. "not signed in") do not need them.
-        const hint = (err as Error).message;
-        s.stop(`Could not capture from the running browser`);
-        p.log.error(hint);
+        stopSpin("Could not capture from the running browser");
+        p.log.error((err as Error).message);
         process.exitCode = 1;
         return;
       }
-      const auth = captured.auth;
-      await saveSession(auth);
-      s.stop(
-        `Captured ${captured.cookieCount} cookies${auth.token ? " + token" : ""} from the browser. Validating…`,
-      );
-      try {
-        await provider.validate(auth);
-        s.stop(`✓ ${providerId}: live browser session works (${captured.cookieCount} cookies).`);
-      } catch (err) {
-        s.stop(`⚠ captured a session for ${providerId} but the probe failed: ${(err as Error).message}`);
-      }
-      p.outro(`Saved ~/.aibridge (${providerId}). Try: aibridge call ${providerId}`);
+      await saveSession(captured.auth);
+      stopSpin(`Captured ${captured.cookieCount} cookies${captured.auth.token ? " + token" : ""} from the browser.`);
+      await validateSavedSession(providerId, provider, captured.auth, "Checking session…");
+      p.outro(`Saved session in ${sessionHome()} (${providerId}). Try: aibridge call ${providerId}`);
       return;
     }
+
+    // 2. Explicit raw Cookie header import
     if (opts.cookie) {
       const cookies = parseCookieString(opts.cookie);
-      const auth = { provider: providerId, origin: new URL(provider.loginUrl).origin, cookies, capturedAt: new Date().toISOString() };
+      if (!Object.keys(cookies).length) {
+        throw new AibridgeError("No valid cookies found in --cookie string.");
+      }
+      const auth = {
+        provider: providerId,
+        origin: new URL(provider.loginUrl).origin,
+        cookies,
+        capturedAt: new Date().toISOString(),
+      };
       await saveSession(auth);
-      s.stop(`Saved cookie session for ${providerId}. Validating…`);
-      await provider.validate(auth);
-      p.outro(`✓ ${providerId} session works.`);
+      p.log.info(`Saved ${Object.keys(cookies).length} cookies for ${providerId}.`);
+      await validateSavedSession(providerId, provider, auth, "Checking cookie session…");
+      p.outro(`Saved session in ${sessionHome()} (${providerId}). Try: aibridge call ${providerId}`);
       return;
     }
+
+    // 3. Smart auto-detect: if a debug-enabled browser is already open, try capturing first
+    if (!opts.chrome) {
+      const cdpPort = await findCdpPort();
+      if (cdpPort !== undefined) {
+        startSpin(`Found a running browser on CDP port ${cdpPort} — checking ${provider.name}…`);
+        try {
+          const captured = await captureFromRunningBrowser(provider, cdpPort, {
+            loginTimeoutMs: 5_000,
+            loginPollMs: 400,
+          });
+          await saveSession(captured.auth);
+          stopSpin(`Captured ${captured.cookieCount} cookies${captured.auth.token ? " + token" : ""} from browser on port ${cdpPort}.`);
+          await validateSavedSession(providerId, provider, captured.auth, "Checking session…");
+          p.outro(`Saved session in ${sessionHome()} (${providerId}). Try: aibridge call ${providerId}`);
+          return;
+        } catch {
+          stopSpin(`Not signed in to ${provider.name} on CDP port ${cdpPort} — opening a browser window instead.`);
+        }
+      }
+    }
+
+    // 4. Interactive login using an installed Chromium browser (no Playwright download required)
+    startSpin(`Launching browser for ${provider.name}…`);
     const auth = await interactiveLogin(provider, {
       headless: opts.headless,
       onStep: (m) => s.message(m),
@@ -117,16 +183,12 @@ async function openLogin(providerId: string, opts: { headless?: boolean; cookie?
       timeoutMs: opts.timeout ? parseInt(opts.timeout, 10) * 1000 : undefined,
     });
     await saveSession(auth);
-    s.message("Session captured. Validating…");
-    try {
-      await provider.validate(auth);
-      s.stop(`✓ Logged in to ${provider.name}`);
-    } catch (err) {
-      s.stop(`⚠ Captured a session for ${providerId} but the first probe failed: ${(err as Error).message}`);
-    }
-    p.outro(`Saved ~/.aibridge (${providerId}). Try: aibridge call ${providerId}`);
+    stopSpin(`Captured session for ${provider.name}.`);
+    await validateSavedSession(providerId, provider, auth, "Checking session…");
+    p.outro(`Saved session in ${sessionHome()} (${providerId}). Try: aibridge call ${providerId}`);
   } catch (err) {
-    s.stop(`Login failed: ${(err as Error).message}`);
+    if (spinning) stopSpin(`Login failed: ${(err as Error).message}`);
+    else p.log.error((err as Error).message);
     process.exitCode = 1;
   }
 }
@@ -136,30 +198,40 @@ program
   .argument("[provider]", "provider id (see: aibridge list)")
   .option("-a, --all", "login to every implemented provider in sequence")
   .option("--headless", "login headless (only if session exists in browser profile)")
-  .option("--chrome", "reuse your real Chrome profile (existing Google SSO = one click; close Chrome first)")
+  .option("--chrome", "reuse a snapshot of your Chrome profile (existing SSO may already be ready; close Chrome first)")
   .option("--cookie <string>", "skip the browser; pass a raw Cookie header string")
-  .option("--from-chrome [port]", "capture from a running Chrome/Brave/Chromium over CDP (needs --remote-debugging-port)")
+  .option("--from-chrome [port]", "capture from a running Chrome/Brave/Edge/Chromium over CDP (needs --remote-debugging-port)")
   .option("--timeout <seconds>", "max wait for login detection (default 900s)")
   .option("--keep-open", "don't close the browser after capture (debug)")
   .action(async (providerId: string | undefined, opts) => {
-    const toc = () => {
-      const rows = Object.values(providers).map((pr) => ({ value: pr.id, label: `${pr.id} — ${pr.name}${pr.beta ? "  (beta)" : ""}` }));
-      return rows;
-    };
+    const toc = () =>
+      Object.values(providers).map((pr) => ({
+        value: pr.id,
+        label: `${pr.id} — ${pr.name}${pr.beta ? "  (beta)" : ""}`,
+      }));
+
     const anonymousLogin = async (id: string) => {
       const provider = getProvider(id);
       if (!provider?.captureNoBrowser) throw new Error(`provider ${id} has no anonymous capture`);
       const s = p.spinner();
+      let spinning = true;
       s.start(`capturing anonymous session for ${id}…`);
-      // flows with terminal instructions (copilot device code) print through here:
-      // each step renders as a finished spinner line, then the wait continues
+      // Flows with terminal instructions (Copilot device code) print through here:
+      // each step renders as a finished spinner line, then the wait continues.
       setCopilotPromptSink((line) => {
-        s.stop(line);
+        if (spinning) s.stop(line);
+        else p.log.info(line);
         s.start("waiting for authorization… (code above; expires in ~15 min)");
+        spinning = true;
       });
       let auth;
       try {
         auth = await provider.captureNoBrowser();
+      } catch (err) {
+        if (spinning) s.stop(`capture failed for ${id}: ${(err as Error).message}`);
+        else p.log.error((err as Error).message);
+        process.exitCode = 1;
+        return;
       } finally {
         setCopilotPromptSink(null);
       }
@@ -168,10 +240,11 @@ program
         await provider.validate(auth);
         s.stop(`✓ ${id}: session captured (no login required)`);
       } catch (err) {
-        s.stop(`✓ ${id}: session captured, but probe failed: ${(err as Error).message}`);
+        s.stop(`⚠ ${id}: session captured, but probe failed: ${(err as Error).message}`);
       }
       p.outro(`Try: aibridge call ${id}`);
     };
+
     try {
       if (providerId) {
         const provider = getProvider(providerId);
@@ -187,7 +260,7 @@ program
         }
         return;
       }
-      const target = providerId ?? (await p.select({ message: "Which provider?", options: toc() })) as string;
+      const target = providerId ?? ((await p.select({ message: "Which provider?", options: toc() })) as string);
       await openLogin(target, opts);
     } catch (err) {
       if ((err as never as symbol)?.toString().includes("cancel")) return;
@@ -201,21 +274,15 @@ program
   .description("list providers and their status")
   .action(async () => {
     const saved = new Set(await listSessions());
-    const rows: string[][] = [
-      ["id", "name", "status", "models"],
-    ];
     for (const pr of Object.values(providers)) {
-      rows.push([pr.id, pr.name, saved.has(pr.id) ? "session saved" : pr.beta ? "beta — not logged in" : "not logged in", String(pr.models.length)]);
+      const status = saved.has(pr.id)
+        ? "✓ session saved"
+        : pr.beta
+          ? "(beta — not logged in)"
+          : "— not logged in";
+      p.log.info(`${pr.id.padEnd(16)} ${pr.name.padEnd(34)} ${status}`);
+      p.log.step(`    models: ${pr.models.join(", ")}`);
     }
-    const groups = Object.values(providers).reduce<Record<string, (string | number)[][]>>((acc, pr) => {
-      acc[pr.id] = [["", pr.name, saved.has(pr.id) ? "✓ session saved" : pr.beta ? "(beta — not logged in)" : "— not logged in", pr.models.join(", ")]];
-      return acc;
-    }, {});
-    for (const [id, [row]] of Object.entries(groups)) {
-      p.log.info(`${id.padEnd(16)} ${String(row[1]).padEnd(34)} ${String(row[2])}`);
-      p.log.step(`    models: ${row[3]}`);
-    }
-    void rows;
   });
 
 program
@@ -237,9 +304,11 @@ program
         if (auth) {
           await provider.validate(auth);
           s.stop(`✓ ${rec.provider} — session valid (captured ${rec.capturedAt})`);
+        } else {
+          s.stop(`? ${rec.provider} — session file disappeared`);
         }
       } catch (err) {
-        if (err instanceof AuthExpiredError) s.stop(`✗ ${rec.provider} — EXPIRED (${(err as Error).message})`);
+        if (err instanceof AuthExpiredError) s.stop(`✗ ${rec.provider} — EXPIRED (${err.message})`);
         else s.stop(`? ${rec.provider} — probe error: ${(err as Error).message}`);
       }
     }
@@ -260,7 +329,7 @@ program
   .description("run the daemon: OpenAI API + control plane + web dashboard")
   .option("-p, --port <n>", "port", "8787")
   .option("-H, --host <addr>", "host", "127.0.0.1")
-  .option("--auto-reauth", "reopen the browser automatically when a session expires")
+  .option("--auto-reauth", "accepted for compatibility (daemon re-auth requires running 'aibridge login <provider>')")
   .option("--log-requests", "log one metadata line per request (no message content)")
   .option("--generate-key", "generate an API key on first run and require it on /v1")
   .action(async (opts) => startDaemon(opts));
@@ -268,7 +337,7 @@ program
 program
   .command("start")
   .description("start the daemon (alias of serve, with --no-ui for headless)")
-  .option("-p, --port <n>", "port", "4141")
+  .option("-p, --port <n>", "port", "8787")
   .option("-H, --host <addr>", "host", "127.0.0.1")
   .option("--no-ui", "headless mode (API only, no dashboard)")
   .option("--generate-key", "generate an API key on first run")
@@ -291,7 +360,17 @@ program
     } catch { /* printing the URL is enough */ }
   });
 
-async function startDaemon(opts: { port: string; host?: string; logRequests?: boolean; generateKey?: boolean; noUi?: boolean }) {
+async function startDaemon(opts: {
+  port: string;
+  host?: string;
+  logRequests?: boolean;
+  generateKey?: boolean;
+  noUi?: boolean;
+  autoReauth?: boolean;
+}) {
+  if (opts.autoReauth) {
+    p.log.warn("Note: --auto-reauth is not yet active in daemon mode; re-run `aibridge login <provider>` when a session expires.");
+  }
   const daemon = await createDaemon({
     port: parseInt(opts.port, 10),
     host: opts.host ?? "127.0.0.1",
@@ -302,12 +381,12 @@ async function startDaemon(opts: { port: string; host?: string; logRequests?: bo
     onLog: (line) => p.log.info(line),
   });
   const s = p.spinner();
-  s.start("starting webbridge daemon…");
+  s.start("starting aibridge daemon…");
   await daemon.start();
-  s.stop(`webbridge at ${daemon.url}  (OPENAI_BASE_URL=${daemon.url}/v1)`);
+  s.stop(`aibridge at ${daemon.url}  (OPENAI_BASE_URL=${daemon.url}/v1)`);
   p.log.info(
     opts.noUi
-      ? `headless mode: dashboard disabled (API + control REST/WS only)`
+      ? "headless mode: dashboard disabled (API + control REST/WS only)"
       : `dashboard: ${daemon.url}/ui   control token: ${daemon.context.sessionToken.slice(0, 12)}…`,
   );
   p.log.info(`examples:
@@ -325,44 +404,89 @@ async function startDaemon(opts: { port: string; host?: string; logRequests?: bo
 
 program
   .command("call")
-  .description("one-shot chat: aibridge call <provider|model> -p '…'")
-  .argument("<model>", "provider id or model (see aibridge models)")
+  .description("one-shot chat: aibridge call <provider|provider/model> -p '…'")
+  .argument("<model>", "provider id or provider/model (see aibridge models)")
   .requiredOption("-p, --prompt <text>", "user prompt")
   .option("-s, --system <text>", "system message")
-  .option("--no-stream", "print final text only")
+  .option("--thinking", "enable reasoning/thinking mode when supported")
+  .option("--no-reasoning", "hide reasoning tokens (default prints dim to stderr)")
+  .option("--no-stream", "buffer and print final text only")
   .action(async (model: string, opts) => {
-    const target = getProvider(model);
-    const provider = target ?? providers[model.split("/")[0] as never];
-    const pid = provider?.id ?? model.split("/")[0];
-    const modelId = provider?.defaultModel ?? model.split("/")[1] ?? "";
-    const auth = await loadSession(pid);
+    const target = resolveTarget(model);
+    if (!target) {
+      p.log.error(`unknown model or provider '${model}' — run: aibridge models`);
+      process.exitCode = 1;
+      return;
+    }
+    const { provider, model: modelId } = target;
+    let auth = await loadSession(provider.id);
+    if (!auth && provider.anonymous && provider.captureNoBrowser) {
+      auth = await provider.captureNoBrowser();
+      await saveSession(auth);
+    }
     if (!auth) {
-      p.log.error(`no session for '${pid}' — run: aibridge login ${pid}`);
+      p.log.error(`no session for '${provider.id}' — run: aibridge login ${provider.id}`);
       process.exitCode = 1;
       return;
     }
     const messages = [
-      ...(opts.system ? [{ role: "system", content: opts.system }] : []),
-      { role: "user", content: opts.prompt },
+      ...(opts.system ? [{ role: "system" as const, content: String(opts.system) }] : []),
+      { role: "user" as const, content: String(opts.prompt) },
     ];
+    const abort = new AbortController();
+    const onSigint = () => abort.abort();
+    process.once("SIGINT", onSigint);
+    const dim = process.stderr.isTTY ? (t: string) => `\x1b[2m${t}\x1b[0m` : (t: string) => t;
+    const showReasoning = opts.reasoning !== false;
+    let wroteReasoning = false;
+    let wroteContent = false;
+    let bufferedContent = "";
+    let bufferedReasoning = "";
+
     try {
-      for await (const chunk of provider.chat(
-        auth,
-        messages as never,
-        { model: modelId, signal: new AbortController().signal } as never,
-      )) {
-        if (opts.stream !== false) process.stdout.write(chunk.content ?? "");
-        else if (chunk.content) process.stdout.write(chunk.content);
+      for await (const chunk of provider.chat(auth, messages, {
+        model: modelId,
+        ...(opts.thinking === true ? { thinking: true } : {}),
+        signal: abort.signal,
+      })) {
+        if (chunk.reasoning && showReasoning) {
+          if (opts.stream !== false) {
+            process.stderr.write(dim(chunk.reasoning));
+            wroteReasoning = true;
+          } else {
+            bufferedReasoning += chunk.reasoning;
+          }
+        }
+        if (chunk.content) {
+          if (opts.stream !== false) {
+            if (wroteReasoning && !wroteContent) process.stderr.write("\n");
+            process.stdout.write(chunk.content);
+            wroteContent = true;
+          } else {
+            bufferedContent += chunk.content;
+          }
+        }
+      }
+      if (opts.stream === false) {
+        if (bufferedReasoning && showReasoning) process.stderr.write(`${dim(bufferedReasoning)}\n`);
+        process.stdout.write(bufferedContent);
+      } else if (wroteReasoning && !wroteContent) {
+        process.stderr.write("\n");
       }
       process.stdout.write("\n");
     } catch (err) {
-      if (err instanceof AuthExpiredError) {
+      if (abort.signal.aborted) {
+        process.exitCode = 130;
+        return;
+      }
+      if (err instanceof AuthExpiredError || err instanceof AibridgeError) {
         p.log.error(err.message);
         process.exitCode = 1;
-      } else if (err instanceof AibridgeError) {
-        p.log.error(err.message);
-        process.exitCode = 1;
-      } else throw err;
+        return;
+      }
+      throw err;
+    } finally {
+      process.off("SIGINT", onSigint);
     }
   });
 
@@ -375,21 +499,35 @@ program
       await removeSession(t);
       p.log.info(`removed session: ${t}`);
     }
-    void providerIds;
   });
 
 program
   .command("doctor")
   .action(async () => {
+    const browsers = describeInstalledBrowsers();
+    const cdpPort = await findCdpPort();
+    const wasmPath = findLocalPowWasm();
+    const homeSource = process.env.AIBRIDGE_HOME
+      ? ` (AIBRIDGE_HOME=${process.env.AIBRIDGE_HOME})`
+      : process.env.WEBSESSION_HOME
+        ? ` (WEBSESSION_HOME=${process.env.WEBSESSION_HOME})`
+        : " (default ~/.aibridge)";
+    const browserLine = browsers.length
+      ? browsers.map((b) => `${b.name} (${b.path})`).join("; ")
+      : "none found — install Chrome/Brave/Edge, set AIBRIDGE_BROWSER_EXECUTABLE, or use --cookie";
+    const cdpLine = cdpPort !== undefined ? `detected on port ${cdpPort}` : "none detected on ports 9222-9224";
+    const wasmLine = wasmPath ? `found (${wasmPath})` : "not found locally (will download on demand or set DEEPSEEK_WASM_PATH)";
+
     p.log.info(`aibridge doctor
   - node: ${process.version}
-  - home: ${sessionHome()}${process.env.AIBRIDGE_HOME ? ` (AIBRIDGE_HOME=${process.env.AIBRIDGE_HOME})` : process.env.WEBSESSION_HOME ? ` (WEBSESSION_HOME=${process.env.WEBSESSION_HOME})` : " (default ~/.aibridge)"}
-  - providers: ${providerIds().join(", ")}`);
+  - home: ${sessionHome()}${homeSource}
+  - browsers: ${browserLine}
+  - cdp: ${cdpLine}
+  - deepseek wasm: ${wasmLine}
+  - providers (${providerIds().length}): ${providerIds().join(", ")}`);
     const overview = await sessionOverview();
     if (!overview.length) p.log.warn("no sessions saved yet");
     for (const rec of overview) p.log.info(`  ${rec.provider}: captured ${rec.capturedAt}`);
-    p.log.info("implementations marked beta are still landing");
-    void NotLoggedInError;
   });
 
 program

@@ -34,7 +34,7 @@ export interface OpenAiChunk {
     total_tokens: number;
     estimated?: boolean;
   };
-  x_webbridge?: {
+  x_aibridge?: {
     usage_estimated?: boolean;
     files?: Array<{ id: string; name: string; mime: string; size: number; url?: string }>;
   };
@@ -84,7 +84,7 @@ export function usageChunk(id: string, model: string, usage: UsageInfo): OpenAiC
     total_tokens: usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0),
     ...(usage.estimated ? { estimated: true } : {}),
   };
-  c.x_webbridge = { usage_estimated: Boolean(usage.estimated) };
+  c.x_aibridge = { usage_estimated: Boolean(usage.estimated) };
   return c;
 }
 
@@ -146,8 +146,8 @@ export function chunksFromDelta(
 
   if (delta.files?.length || delta.citations?.length) {
     const c = base(opts.id, opts.model);
-    c.x_webbridge = {};
-    if (delta.files?.length) c.x_webbridge.files = delta.files;
+    c.x_aibridge = {};
+    if (delta.files?.length) c.x_aibridge.files = delta.files;
     out.push(c);
   }
   return out;
@@ -287,7 +287,7 @@ export interface OpenAiCompletion {
     total_tokens: number;
     estimated?: boolean;
   };
-  x_webbridge?: {
+  x_aibridge?: {
     usage_estimated?: boolean;
     files?: Array<{ id: string; name: string; mime: string; size: number; url?: string }>;
   };
@@ -328,7 +328,7 @@ export function completePayload(
       ...(acc.usage?.estimated ? { estimated: true } : {}),
     },
     ...(acc.files.length || acc.usage?.estimated
-      ? { x_webbridge: { ...(acc.files.length ? { files: acc.files } : {}), ...(acc.usage?.estimated ? { usage_estimated: true } : {}) } }
+      ? { x_aibridge: { ...(acc.files.length ? { files: acc.files } : {}), ...(acc.usage?.estimated ? { usage_estimated: true } : {}) } }
       : {}),
   };
 }

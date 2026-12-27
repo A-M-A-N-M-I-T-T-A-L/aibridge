@@ -38,7 +38,15 @@ async function readIndex(): Promise<BlobIndex> {
 
 async function writeIndex(index: BlobIndex): Promise<void> {
   await fs.mkdir(blobDir(), { recursive: true });
-  await fs.writeFile(indexPath(), JSON.stringify(index, null, 2), { encoding: "utf8", mode: 0o600 });
+  const target = indexPath();
+  const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, JSON.stringify(index, null, 2), { encoding: "utf8", mode: 0o600 });
+    await fs.rename(tmp, target);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 export function sha256(bytes: Uint8Array): string {
@@ -130,7 +138,7 @@ export async function downloadRemote(
   return storeBlob(bytes, name, mime, { maxBytes: opts.maxBytes });
 }
 
-/** Convert a blob to the metadata shape used in `x_webbridge.files[]`. */
+/** Convert a blob to the metadata shape used in `x_aibridge.files[]`. */
 export function toFileMeta(blob: StoredBlob): UploadedRef & { url?: string } {
   return { id: blob.id, name: blob.name, mime: blob.mime, size: blob.size, sha256: blob.sha256, url: blob.url };
 }

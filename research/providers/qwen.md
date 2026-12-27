@@ -87,7 +87,7 @@ Headers (union from Go `qwenHeaders`, angyedz `buildHeaders`, qwengate `createQw
 
 `chat_type` values seen in code (`getChatType`, angyedz): `t2t` (default), `search`, `t2i`, `image_edit`, `t2v`, `deep_research`, plus `image_edit`; payload-level `sub_chat_type` mirrors it.
 
-**Multi-turn context**: upstream is the source of truth — you do NOT need a full messages list. Each request carries **one user `message`** bound to `chat_id` (+ `parent_id` for the turn chain); the thread keeps prior turns server-side. Implementations diverge on safety: angyedz folds the *entire client history* into the first message of a fresh thread as a JSONL envelope ("# Conversation history (JSONL)" / "# Current message" markers) and, when reusing an existing `chat_id`, still sends a folded envelope because "Qwen does not reliably reconstruct context from chat_id" (their test comment). Go/qwengate work stateless — each request is a fresh throwaway chat (Go deletes it after: `DELETE https://chat.qwen.ai/api/v2/chats?ids=<chat_id>`). Three options for a websession-style package: (a) qwen-side thread reuse with single current message, (b) throwaway chat per request with folded history, (c) encryptarun's method: full OpenAI `messages` each turn + hidden `<!-- qwen_metadata: {"response_id":"...","request_id":"..."} -->` in assistant content to reattach to the same upstream chat.
+**Multi-turn context**: upstream is the source of truth — you do NOT need a full messages list. Each request carries **one user `message`** bound to `chat_id` (+ `parent_id` for the turn chain); the thread keeps prior turns server-side. Implementations diverge on safety: angyedz folds the *entire client history* into the first message of a fresh thread as a JSONL envelope ("# Conversation history (JSONL)" / "# Current message" markers) and, when reusing an existing `chat_id`, still sends a folded envelope because "Qwen does not reliably reconstruct context from chat_id" (their test comment). Go/qwengate work stateless — each request is a fresh throwaway chat (Go deletes it after: `DELETE https://chat.qwen.ai/api/v2/chats?ids=<chat_id>`). Three options for an aibridge-style package: (a) qwen-side thread reuse with single current message, (b) throwaway chat per request with folded history, (c) encryptarun's method: full OpenAI `messages` each turn + hidden `<!-- qwen_metadata: {"response_id":"...","request_id":"..."} -->` in assistant content to reattach to the same upstream chat.
 
 **Gotcha (qwengate code comment, exact)**: "Only send tools via feature_config.local_mcp (Qwen native format). Do NOT inject top-level tools/tool_choice — that triggers OpenAI compatibility mode which silently downgrades thinking_format to summary."
 
@@ -188,3 +188,23 @@ curl -sS -N "https://chat.qwen.ai/api/v2/chat/completions?chat_id=<CHAT_ID>" \
 - `Godde3s/qwen-free-api` (MIT) — single Go binary; stateless throwaway-chats, Guest mode + Baxia header capture (`cmd/qwen-bx`, `cmd/qwen-login`), OpenAI+Anthropic.
 - `angyedz/QwenFreeApi` — Node/Express; persistent chat threads, Playwright + manual token, ssxmod cookie generation, JSONL history folding.
 - Also: `y13sint/FreeQwenApi` (Node browser-automation based), `Staks-sor/qwen_free_api` (Python CLI), `spf3509/FreeAI-Gateway` (multi-provider incl. Qwen). Differences vs target repo: they all talk to `chat.qwen.ai` directly with cookie `token` JWT (encryptarun hides it behind Bearer proxy).
+
+---
+
+## 9. Live verification (2026-12-27, Brave 159 / CDP)
+
+- **Session / JWT TTL**: Captured 17 cookies + `localStorage.token` via `aibridge login qwen --from-chrome 9222` (`spaVersion` confirmed live: `qwen-chat-fe/0.3.74`). Live access JWTs are **short-lived (~15 min)** (not 60 days as in older captures); the page automatically calls `GET https://auth.qwen.ai/api/v2/auths/refresh` using the `refresh_token` cookie.
+- **Plain HTTP**:
+  - `GET /api/v1/auths/` (with `Authorization: Bearer`, `source: web`, `version: 0.3.74`): **200 OK**.
+  - `GET /api/models`: **200 OK** — returned **2 account-scoped models**: `qwen3.7-plus` and `qwen3.8-max` (both advertise `vision`, `document`, `video`, `audio`, `thinking`, `search` capabilities). `qwenModels` in `src/providers/qwen.ts` retains the broader catalog list until registry changes are approved.
+  - `GET /api/v2/chats/?page=1&exclude_project=true` without `Authorization: Bearer` returns HTTP 200 `{"success":false,"data":{"code":"Unauthorized","details":"401 Unauthorized"}}`.
+  - `POST /api/v2/chat/completions`: **HTTP 200 `{"ret":["FAIL_SYS_USER_VALIDATE",...]}`** (Aliyun WAF challenge).
+- **Headless Chromium (`brave.exe --headless`)**: Initial load succeeded with injected cookies (scoped to `url: "https://chat.qwen.ai"` to avoid host-only vs `.qwen.ai` cookie duplicates) and `localStorage.token`/`active_token`. Observed DOM selectors:
+  - Composer: `textarea.message-input-textarea` (`placeholder="Ask Qwen"`)
+  - Temporary chat toggle: `button[aria-label="Temporary Chat"]`
+  - Model header: `.header-left` (showed `Qwen3.7-Plus`)
+  - Captcha overlay: `[id*='baxia'], [class*='baxia'], .nc-container, iframe[src*='captcha'], iframe[src*='punish']`
+  - Sending triggered Aliyun Baxia's interactive slider: `"Access Verification — For better experience, please slide to complete the verification process before accessing the web page."`
+- **Real running Brave (CDP throwaway tab)**: **Also blocked** by Aliyun Baxia's interactive slider (`title: "Verification"`, `"Drag to complete the puzzle"`).
+- **Verdict**: Keep `beta: true`. `aibridge` does **not** bypass or solve captchas. An optional `qwenBrowserTransport` (`setQwenBrowserTransport`) is exported for environments where the web UI loads without a challenge, and fails cleanly with `ProviderRequestError(..., 403)` when verification appears.
+

@@ -5,7 +5,6 @@
  */
 import Fastify, { type FastifyInstance } from "fastify";
 import type { ChatChunk, ChatMessage, ChatOptions } from "../core/types.js";
-import { getProvider } from "../core/registry.js";
 import { loadSession, removeSession, saveSession } from "../core/session-store.js";
 import {
   AuthExpiredError,
@@ -59,7 +58,7 @@ function openaiError(reply: ErrorReply, status: number, message: string, code: s
  */
 function corsHeaders(origin: string | undefined): Record<string, string> {
   if (!origin) return {};
-  let allowed = origin === "https://aibridge.github.io";
+  let allowed = origin === "https://a-m-a-n-m-i-t-t-a-l.github.io";
   if (!allowed) {
     try {
       const u = new URL(origin);
@@ -116,7 +115,7 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
     name: "aibridge gateway",
     version: VERSION,
     endpoints: ["GET /v1/models", "POST /v1/chat/completions"],
-    docs: "https://github.com/aibridge/aibridge",
+    docs: "https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge",
   }));
 
   fastify.get("/health", async () => ({ ok: true }));
@@ -164,11 +163,17 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
       return reply;
     }
 
+    const abortController = new AbortController();
+    const onClose = (): void => {
+      if (!reply.raw.writableEnded) abortController.abort();
+    };
+    reply.raw.once("close", onClose);
+
     const attempt = async (auth: NonNullable<Awaited<ReturnType<typeof loadSession>>>) => {
       const chunks: ChatChunk[] = [];
       for await (const c of target.provider.chat(auth, body.messages as ChatMessage[], {
         model: target.model,
-        signal: new AbortController().signal,
+        signal: abortController.signal,
       } satisfies ChatOptions)) {
         chunks.push(c);
       }
@@ -179,6 +184,7 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
     const streaming = body.stream === true;
     let auth = await loadSession(target.provider.id);
     if (!auth) {
+      reply.raw.off("close", onClose);
       logReq(`${summary} -> 401 login_required provider=${target.provider.id}`, Date.now() - started);
       openaiError(
         reply,
@@ -192,6 +198,10 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
     try {
       if (!streaming) {
         const chunks = await attempt(auth);
+        if (abortController.signal.aborted) {
+          logReq(`${summary} -> client_aborted provider=${target.provider.id}`, Date.now() - started);
+          return reply;
+        }
         const { text, reasoning } = accumulate(chunks);
         logReq(`${summary} -> 200 ok provider=${target.provider.id} out=${text.length}c`, Date.now() - started);
         const id = `chatcmpl-${crypto.randomUUID()}`;
@@ -207,7 +217,11 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
         ...corsHeaders(request.headers.origin),
       });
       const id = `chatcmpl-${crypto.randomUUID()}`;
-      const write = (obj: unknown) => reply.raw.write(`data: ${JSON.stringify(obj)}\n\n`);
+      const write = (obj: unknown) => {
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.write(`data: ${JSON.stringify(obj)}\n\n`);
+        }
+      };
       let streamed = 0;
       let streamErr: string | undefined;
 
@@ -215,7 +229,9 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
       try {
         for await (const c of target.provider.chat(auth, body.messages as ChatMessage[], {
           model: target.model,
+          signal: abortController.signal,
         })) {
+          if (abortController.signal.aborted || reply.raw.destroyed) break;
           streamed += c.content?.length ?? 0;
           write(
             chunkPayload(id, body.model, {
@@ -224,22 +240,32 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
             }),
           );
         }
-        write(chunkPayload(id, body.model, {}, true));
-        reply.raw.write("data: [DONE]\n\n");
+        if (!abortController.signal.aborted && !reply.raw.destroyed) {
+          write(chunkPayload(id, body.model, {}, true));
+          reply.raw.write("data: [DONE]\n\n");
+        }
       } catch (streamFailure) {
-        streamErr = (streamFailure as Error).message;
-        throw streamFailure;
+        if (!abortController.signal.aborted) {
+          streamErr = (streamFailure as Error).message;
+          throw streamFailure;
+        }
       } finally {
-        reply.raw.end();
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
         logReq(
           streamErr
             ? `${summary} -> stream_error provider=${target.provider.id} out=${streamed}c: ${streamErr.slice(0, 160)}`
-            : `${summary} -> 200 stream ok provider=${target.provider.id} out=${streamed}c`,
+            : abortController.signal.aborted
+              ? `${summary} -> client_aborted provider=${target.provider.id} out=${streamed}c`
+              : `${summary} -> 200 stream ok provider=${target.provider.id} out=${streamed}c`,
           Date.now() - started,
         );
       }
       return reply;
     } catch (err) {
+      if (abortController.signal.aborted) {
+        logReq(`${summary} -> client_aborted provider=${target.provider.id}`, Date.now() - started);
+        return reply;
+      }
       if (err instanceof AuthExpiredError || err instanceof NotLoggedInError) {
         await removeSession(target.provider.id);
         if (opts.autoReauth && process.stdout.isTTY) {
@@ -282,6 +308,8 @@ export function createGateway(opts: GatewayOptions = {}): GatewayHandle {
       }
       logReq(`${summary} -> 500 internal: ${(err as Error).message.slice(0, 160)}`, Date.now() - started);
       throw err;
+    } finally {
+      reply.raw.off("close", onClose);
     }
   });
 

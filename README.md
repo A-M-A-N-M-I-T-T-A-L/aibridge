@@ -9,6 +9,9 @@ tiers of **LongCat, DeepSeek, Gemini, Xiaomi MiMo, Kimi, Grok, Claude, Tencent
 AI Studio, Mistral and Meta AI** (live-verified). Qwen, Z.ai GLM, ChatGPT,
 Perplexity and experimental Copilot are implemented in beta.
 
+Docs & live overview: <https://a-m-a-n-m-i-t-t-a-l.github.io/aibridge> ·
+Source: <https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge>
+
 ```bash
 # run with NO arguments — the interactive TUI is the main interface
 npx aibridge
@@ -86,11 +89,12 @@ config to require a bearer key on `/v1` (`POST /api/keys` generates one).
 
 ## Architecture
 
-`ARCHITECTURE.md` describes the full design (working name `webbridge`). This
-repo implements it as bounded modules under `src/` (rather than a pnpm monorepo,
-so the existing adapters and tests keep working). The wire-extension key
-(`x_webbridge`) and legacy env vars (`WEBBRIDGE_HOME`, `WEBBRIDGE_KEY`) keep
-their original names for compatibility:
+`ARCHITECTURE.md` describes the full control-plane design. This repo
+implements it as bounded modules under `src/` (rather than a pnpm monorepo, so
+the existing adapters and tests keep working). Wire extensions use the
+`x_aibridge` key, control routes expect `x-aibridge-token`, and environment
+configuration uses `AIBRIDGE_HOME`, `AIBRIDGE_KEY`, and
+`AIBRIDGE_BROWSER_EXECUTABLE`:
 
 - **Provider-agnostic core** (`src/core/`): normalize → attachments → tools →
   sessions → router → adapter → stream translator → record.
@@ -102,7 +106,7 @@ their original names for compatibility:
   chats with cumulative prefix hashes; continue / fork / replay-tail, edit,
   revert, and bridge-level compaction.
 - **Media** (`src/media/`): image/file inputs with a SHA-256 upload cache, and
-  generated files served locally with `x_webbridge.files[]` metadata.
+  generated files served locally with `x_aibridge.files[]` metadata.
 - **Reliability** (`src/auth/`, `src/router/`): encrypted credential vault,
   auth state machine with silent refresh, and a limiter with AIMD tuning,
   circuit breakers, affinity, jitter and failover / model aliases.
@@ -111,8 +115,9 @@ their original names for compatibility:
 - **Orchestrator** (`src/orchestrator/`, opt-in): `swarm/auto` planner → DAG →
   parallel workers → synthesizer, and `swarm/hedge` L2 speculation.
 
-Configuration lives at `~/.aibridge/config.yaml` (or `WEBBRIDGE_HOME`), is
-Zod-validated, fully defaulted, and hot-reloaded. See `ARCHITECTURE.md` §15.
+Configuration lives at `~/.aibridge/config.yaml` (override with
+`AIBRIDGE_HOME`), is Zod-validated, fully defaulted, and hot-reloaded. See
+`ARCHITECTURE.md` §15.
 
 ## Why
 
@@ -134,8 +139,8 @@ Zod-validated, fully defaulted, and hot-reloaded. See `ARCHITECTURE.md` §15.
 | **tencent** (aistudio.tencent.ai) | hy4-flash-g, hy4-g, hunyuan-mt-7b-chat-g | browser login (`--from-chrome`), httpOnly `hunyuan_token` (live-verified) |
 | **mistral** (chat.mistral.ai) | mistral-large-latest, mistral-medium-latest, magistral-* | browser login (`--from-chrome`); browser-context fallback for Cloudflare (live-verified) |
 | **meta** (meta.ai) | llama-4, llama-4-maverick, llama-4-scout (aliases) | browser login (`--from-chrome`); headless web-app driver keeps DGW WebSocket chat in-browser (live-verified) |
-| **qwen** (chat.qwen.ai) — *beta* | qwen3.8-max, qwen3.7-plus, qwen3-* | browser (localStorage JWT); validate live-verified, chat blocked upstream by Aliyun WAF captcha |
-| **zai** (chat.z.ai) — *beta* | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id); validate live-verified, chat needs a browser-minted captcha token |
+| **qwen** (chat.qwen.ai) — *beta* | qwen3.8-max, qwen3.7-plus, qwen3-* | browser (localStorage JWT, ~15 min TTL); validate live-verified (2026-12-27), chat blocked upstream by Aliyun Baxia slider captcha |
+| **zai** (chat.z.ai) — *beta* | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id, ~1 h TTL); validate live-verified (2026-12-27), chat hits interactive Aliyun captcha |
 | **chatgpt** (chatgpt.com) — *beta* | auto, gpt-5-6-thinking, gpt-5-6-t-mini | browser login (`--from-chrome`), session + `cf_clearance`; chat needs Sentinel Turnstile |
 | **perplexity** (perplexity.ai) — *beta* | pplx_pro, pplx_alpha, turbo, claude50sonnet | browser login (`--from-chrome`), next-auth cookie jar; adapter + 26 tests, live capture pending |
 | **copilot** (GitHub Copilot) — *beta, experimental* | gpt-5, o4-mini, claude-sonnet-4-5 | none — GitHub device code shown in your terminal; completion needs a Copilot seat |
@@ -162,9 +167,12 @@ string. `GET /v1/models` lists everything with provider prefixes.
 
 ## How it works
 
-1. **Capture** — `aibridge login <provider>` opens the real website in a
-   browser; you log in normally; the provider adapter polls `isLoggedIn()`
-   and extracts cookies/tokens (`capture()`) from the browser context.
+1. **Capture** — `aibridge login <provider>` auto-detects your installed
+   Chrome, Brave, Edge, Chromium, or Vivaldi (or a running CDP-enabled browser)
+   — no `npx playwright install` download is needed. You log in normally; the
+   provider adapter polls `isLoggedIn()` and extracts cookies/tokens
+   (`capture()`). Override the browser binary with
+   `AIBRIDGE_BROWSER_EXECUTABLE`.
    `--from-chrome [port]` skips the launch and attaches to your already-running
    Chrome/Brave/Chromium over CDP (the only path that works with Google's
    app-bound cookies). `--chrome` reuses a real Chrome profile — close Chrome
@@ -179,8 +187,7 @@ string. `GET /v1/models` lists everything with provider prefixes.
    protocol: PoW headers for DeepSeek, two-layer request signing for Z.ai,
    httpOnly-cookie sessions for MiMo's AI Studio, display-scaffold bodies for
    LongCat — all reverse-engineered and documented in [`research/`](research/Research.md).
-4. **Re-auth** — a dead session raises a typed error; `serve --auto-reauth`
-   re-opens the login browser and retries your request once.
+4. **Re-auth** — a dead session raises a typed error; re-run `aibridge login <provider>` (or press `R` in the TUI / Re-auth in `/ui`). `serve --auto-reauth` prints a warning in daemon mode until interactive re-auth hooks are wired.
 
 ## Programmatic use
 
@@ -210,9 +217,9 @@ aibridge list                 # providers + status
 aibridge status               # saved sessions + validity probes
 aibridge models [provider]    # model catalog
 aibridge serve [--port 8787] [--host 127.0.0.1] [--auto-reauth] [--log-requests] [--generate-key]
-aibridge start [--port 4141] [--no-ui] [--generate-key]   # daemon alias, headless flag
+aibridge start [--port 8787] [--no-ui] [--generate-key]   # daemon alias, headless flag
 aibridge open [--port 8787]   # print / open the web dashboard URL
-aibridge call <target> -p "prompt"
+aibridge call <target> -p "prompt" [--thinking] [--no-reasoning] [--no-stream]
 aibridge logout [provider]
 aibridge doctor               # environment checks
 aibridge tui                  # interactive TUI (same as running aibridge with no args)
@@ -229,7 +236,7 @@ official one; this project exists for personal interoperability.
 ## Development
 
 ```bash
-npm test            # 305 offline tests / 34 files (msw replays captured wire formats)
+npm test            # 356 offline tests / 36 files (msw replays captured wire formats)
 npx tsc --noEmit    # typecheck
 npm run build       # tsup → dist/ (ESM + types)
 ```

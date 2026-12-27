@@ -1,11 +1,10 @@
 ---
-import '../fonts/martian-mono.css';
 import '../styles/tailwind.css';
+import '../styles/base.css';
 import '../styles/global.css';
 import { b } from '../lib/base.js';
+import { REPO_URL } from '../lib/providers';
 import Assistant from '../components/assistant/Assistant';
-
-const REPO = 'https://github.com/aibridge/aibridge'; // publish prep; repo URL still placeholder
 
 interface Props {
   title?: string;
@@ -14,8 +13,8 @@ interface Props {
 }
 
 const {
-  title = 'aibridge, log in once and serve your chat accounts as an OpenAI API',
-  description = 'aibridge captures the session of the AI chat sites you already use (Qwen, Z.ai, DeepSeek) and serves them from a local, OpenAI-compatible gateway on 127.0.0.1:8787.',
+  title = 'aibridge, log in once and serve every chat as an OpenAI API',
+  description = 'aibridge captures the session of the AI chat sites you already use (DeepSeek, Gemini, Claude, LongCat, Qwen, Z.ai and more) and serves them from a local OpenAI-compatible gateway on 127.0.0.1:8787.',
   active = '' as Props['active'],
 } = Astro.props;
 
@@ -24,23 +23,8 @@ const providers = b('/providers');
 ---
 
 <!doctype html>
-<!-- DIRECTION CONTRACT, "Terminal"
-     THESIS: the page is a shell session, not a marketing page; the one picture
-     is printed in the product’s own glyphs.
-     OWN-WORLD: one near-black ground with a green cast, pale phosphor ink, one
-     bright phosphor signal, every glyph Martian Mono, square corners, hairline
-     rules, no shadow and no glow.
-     STORY: log in once, watch the capture, serve it as a local OpenAI API.
-     FIRST VIEWPORT: the head and the install well beside the glyph field.
-     FORM: the signal marks the live wire, focus, the current tab and a prompt
-     glyph; everything else is ink, a muted step, or a hairline.
-     FINISH: the glyph field resolves out of noise, the session types itself,
-     the caret beats five times and holds, all gated behind html.js and still
-     for prefers-reduced-motion. -->
-<html lang="en" class="dark">
+<html lang="en">
   <head>
-    <!-- the document's own clip: no utility, island or component can reopen a
-         horizontal scroll, and sticky keeps working (clip, never hidden) -->
     <style is:global>
       html,
       body {
@@ -48,18 +32,19 @@ const providers = b('/providers');
       }
     </style>
     <meta charset="utf-8" />
-    <!-- .js gates every entrance animation; content is never hidden without JS -->
     <script is:inline>document.documentElement.classList.add('js');</script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#0e1411" />
+    <meta name="theme-color" content="#f8fafd" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="icon"
-      href={b('/logos/aibridge.svg')}
-      type="image/svg+xml"
+      href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400&display=swap"
+      rel="stylesheet"
     />
+    <link rel="icon" href={b('/logos/aibridge.svg')} type="image/svg+xml" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
@@ -71,17 +56,15 @@ const providers = b('/providers');
     <header class="topbar">
       <div class="wrap topbar-row">
         <a class="wordmark" href={b('/')} aria-label="aibridge, home">
-          <img class="wm-tile" src={b('/logos/aibridge.svg')} alt="" width="20" height="20" />
-          aibridge<span class="caret" aria-hidden="true"></span>
+          <img class="wm-tile" src={b('/logos/aibridge.svg')} alt="" width="26" height="26" />
+          <span>aibridge</span>
         </a>
         <nav class="topnav" aria-label="Site">
           <a href={providers} class:list={[active === 'providers' && 'is-active']}>Providers</a>
           <a href={`${docs}#quickstart`} class="nav-quick">Quickstart</a>
           <a href={docs} class:list={[active === 'docs' && 'is-active']}>Docs</a>
-          <a href={REPO}>GitHub</a>
-          <a class="nav-cmd" href={`${docs}#quickstart`}>
-            <span class="sign" aria-hidden="true">$</span>npm i -g aibridge
-          </a>
+          <a href={REPO_URL}>GitHub</a>
+          <a class="nav-key" href={`${docs}#quickstart`}>Install CLI</a>
         </nav>
       </div>
     </header>
@@ -93,24 +76,27 @@ const providers = b('/providers');
     <footer class="site-foot">
       <div class="wrap foot-grid">
         <div>
-          <p class="foot-mark">aibridge</p>
-          <p>MIT license. Node ≥ 20. Sessions stay on your machine.</p>
+          <p class="foot-mark">
+            <img class="wm-tile" src={b('/logos/aibridge.svg')} alt="" width="24" height="24" />
+            <span>aibridge</span>
+          </p>
+          <p>MIT license. Node 20 or newer. Sessions stay on your machine.</p>
           <p>Not affiliated with, or endorsed by, any provider listed here.</p>
         </div>
         <div>
           <p class="foot-label">Project</p>
           <ul>
-            <li><a href={REPO}>github.com/aibridge/aibridge</a></li>
+            <li><a href={REPO_URL}>GitHub repository</a></li>
             <li><a href={docs}>Documentation</a></li>
             <li><a href={providers}>Provider matrix</a></li>
           </ul>
         </div>
-        <div class="foot-note">
+        <div>
           <p class="foot-label">Research first</p>
           <p>
-            Every provider ships from written field notes, capture behavior and
-            WAF quirks before it ships as code. The live set is whatever
-            <code>aibridge models</code> prints today.
+            Every adapter ships from written field notes, capture behavior, and
+            WAF quirks before it ships as code. Run <code>aibridge models</code>
+            to inspect what is live on your own machine.
           </p>
         </div>
       </div>
@@ -118,8 +104,6 @@ const providers = b('/providers');
 
     <Assistant client:load />
 
-    <!-- scroll reveal: groups stagger their children via --rd; everything lands
-         instantly for reduced-motion or missing IntersectionObserver -->
     <script is:inline>
       (function () {
         var els = Array.prototype.slice.call(document.querySelectorAll('[data-reveal], [data-rise]'));
@@ -131,7 +115,7 @@ const providers = b('/providers');
         if (reduce || !('IntersectionObserver' in window)) { showAll(); return; }
         document.querySelectorAll('[data-reveal-group]').forEach(function (group) {
           Array.prototype.slice.call(group.querySelectorAll('[data-reveal]')).forEach(function (el, i) {
-            el.style.setProperty('--rd', Math.min(i * 70, 350) + 'ms');
+            el.style.setProperty('--rd', Math.min(i * 50, 250) + 'ms');
           });
         });
         var io = new IntersectionObserver(function (entries) {
@@ -141,13 +125,11 @@ const providers = b('/providers');
               io.unobserve(entry.target);
             }
           });
-        }, { rootMargin: '0px 0px -12% 0px', threshold: 0.08 });
+        }, { rootMargin: '0px 0px -8% 0px', threshold: 0.05 });
         els.forEach(function (el) { io.observe(el); });
       })();
     </script>
 
-    <!-- a loop that can pause: anything moving past five seconds holds still
-         until it is seen, stops on hover and focus, and carries the control -->
     <script is:inline>
       (function () {
         if (!('IntersectionObserver' in window)) {
@@ -161,7 +143,10 @@ const providers = b('/providers');
           var sync = function () {
             var run = state.seen && !state.hover && !state.focus && !state.held && !reduce;
             el.classList.toggle('is-running', run);
-            if (btn) btn.setAttribute('aria-pressed', String(!run));
+            if (btn) {
+              btn.setAttribute('aria-pressed', String(state.held));
+              btn.textContent = state.held ? 'Play' : 'Pause';
+            }
           };
           if (btn) {
             btn.addEventListener('click', function () { state.held = !state.held; sync(); });

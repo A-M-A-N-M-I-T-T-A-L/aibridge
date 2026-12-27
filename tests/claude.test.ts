@@ -261,4 +261,32 @@ describe("claude provider", () => {
     expect(auth.cookies["anthropic-device-id"]).toBe("dev-1");
     expect(auth.meta?.["orgId"]).toBe(ORG);
   });
+
+  it("keeps one stable anthropic-device-id across create, completion, and delete", async () => {
+    const seenDeviceIds: string[] = [];
+    server.use(
+      http.post(`${CLAUDE_ORIGIN}/api/organizations/${ORG}/chat_conversations`, async ({ request }) => {
+        seenDeviceIds.push(request.headers.get("anthropic-device-id") ?? "");
+        const body = (await request.json()) as { uuid?: string };
+        return HttpResponse.json({ uuid: body.uuid });
+      }),
+      http.post(`${CLAUDE_ORIGIN}/api/organizations/${ORG}/chat_conversations/:conv/completion`, ({ request }) => {
+        seenDeviceIds.push(request.headers.get("anthropic-device-id") ?? "");
+        return new HttpResponse(SSE_BODY, { headers: { "content-type": "text/event-stream" } });
+      }),
+      http.delete(`${CLAUDE_ORIGIN}/api/organizations/${ORG}/chat_conversations/:conv`, ({ request }) => {
+        seenDeviceIds.push(request.headers.get("anthropic-device-id") ?? "");
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    const { ["anthropic-device-id"]: _drop, ...cookies } = fakeAuth.cookies;
+    const noDeviceAuth: AuthData = { ...fakeAuth, cookies, meta: { orgId: ORG } };
+    for await (const _ of claudeProvider.chat(noDeviceAuth, [{ role: "user", content: "hi" }], {})) {
+      /* drain */
+    }
+    expect(seenDeviceIds).toHaveLength(3);
+    expect(seenDeviceIds[0]).toBeTruthy();
+    expect(seenDeviceIds[1]).toBe(seenDeviceIds[0]);
+    expect(seenDeviceIds[2]).toBe(seenDeviceIds[0]);
+  });
 });

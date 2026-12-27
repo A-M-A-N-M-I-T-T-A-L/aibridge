@@ -40,8 +40,18 @@ async function readStore(): Promise<StoreFile> {
 
 async function writeStore(store: StoreFile): Promise<void> {
   const file = sessionsFile();
-  await fs.mkdir(file.slice(0, file.lastIndexOf(path.sep || "/")), { recursive: true });
-  await fs.writeFile(file, JSON.stringify(store, null, 2), "utf8");
+  const dir = path.dirname(file);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  const payload = JSON.stringify(store, null, 2);
+  try {
+    await fs.writeFile(tmp, payload, { encoding: "utf8", mode: 0o600 });
+    await fs.rename(tmp, file);
+    await fs.chmod(file, 0o600).catch(() => {});
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 /** Get the saved session for a provider (or null). */

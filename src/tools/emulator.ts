@@ -135,7 +135,7 @@ export class ToolEmulatorImpl implements ToolEmulator {
       if (required) {
         throw new BridgeError("TOOL_PROTOCOL_VIOLATION", message, { detail: invalid });
       }
-      yield { content: `\n\n[webbridge] ${message}` };
+      yield { content: `\n\n[aibridge] ${message}` };
     }
     if (hasCalls) yield { finishReason: "tool_calls" };
     else if (finishReason !== "stop") yield { finishReason };

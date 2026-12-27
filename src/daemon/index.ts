@@ -1,5 +1,5 @@
 /**
- * webbridge daemon: one process exposing the OpenAI-compatible API, the
+ * aibridge daemon: one process exposing the OpenAI-compatible API, the
  * control plane (REST + WS) and the bundled dashboard (§14).
  */
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
@@ -47,7 +47,7 @@ export interface DaemonHandle {
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
   if (!origin) return {};
-  let allowed = origin === "https://aibridge.github.io";
+  let allowed = origin === "https://a-m-a-n-m-i-t-t-a-l.github.io";
   if (!allowed) {
     try {
       const u = new URL(origin);
@@ -57,8 +57,8 @@ function corsHeaders(origin: string | undefined): Record<string, string> {
   if (!allowed) return {};
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type, authorization, x-webbridge-token",
+    "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "access-control-allow-headers": "content-type, authorization, x-aibridge-token",
     vary: "Origin",
   };
 }
@@ -108,7 +108,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     config, eventBus, auth, router, sessions, runs, logs,
     sessionToken: crypto.randomUUID(),
     startedAt: Date.now(),
-    configPath: configFile(),
+    configPath: opts.configPath ?? configFile(),
     services: {
       attachments, tools, sessions, router, orchestrator,
       eventBus: (e) => eventBus.publish(e),
@@ -127,7 +127,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
   });
 
   fastify.get("/", async () => ({
-    name: "webbridge daemon", version: VERSION, url,
+    name: "aibridge daemon", version: VERSION, url,
     endpoints: ["GET /v1/models", "POST /v1/chat/completions", "GET /ui", "GET /events", "GET /api/*"],
   }));
   fastify.get("/health", async () => ({ ok: true, uptimeMs: Date.now() - ctx.startedAt }));
@@ -137,7 +137,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     return {
       object: "list",
       data: availableModels().map((m) => ({
-        id: m.id, object: "model", created: now, owned_by: "webbridge:" + m.provider,
+        id: m.id, object: "model", created: now, owned_by: "aibridge:" + m.provider,
         meta: { provider: m.provider, beta: Boolean(m.beta), capabilities: undefined },
       })),
     };
@@ -163,7 +163,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
     const abort = new AbortController();
     req.signal = abort.signal;
     const streaming = req.stream;
-    const reasoningOutput = config.reasoning.output;
+    const reasoningOutput = ctx.config.reasoning.output;
     const includeUsage = Boolean(req.extras?.includeUsage);
 
     log.info("request started", { model: req.model, stream: streaming, messages: req.messages.length });
@@ -189,7 +189,7 @@ export async function createDaemon(opts: DaemonOptions = {}): Promise<DaemonHand
       ...corsHeaders(request.headers.origin),
     });
     // Client disconnect aborts the upstream adapter and frees the account slot (§9).
-    reply.raw.once("close", () => abort.abort());
+    reply.raw.once("close", () => { if (!reply.raw.writableEnded) abort.abort(); });
     try {
       for await (const line of translateToSse(result, {
         id: requestId, model: req.model, reasoningOutput, includeUsage,

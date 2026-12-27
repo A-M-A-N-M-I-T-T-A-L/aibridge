@@ -50,32 +50,35 @@ async function readState(file: string): Promise<SessionState> {
 }
 
 async function writeState(state: SessionState, file: string): Promise<void> {
-  writeChain = writeChain.then(async () => {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
-    await fs.rename(tmp, file);
+  const next = writeChain.then(async () => {
+    await writeStateUnlocked(state, file);
   });
-  await writeChain;
+  writeChain = next.catch(() => {});
+  await next;
 }
 
 /** Serialize a mutation against concurrent requests in the same process. */
 export async function mutateState<T>(fn: (state: SessionState) => T | Promise<T>, file = sessionStateFile()): Promise<T> {
-  let result!: T;
-  writeChain = writeChain.then(async () => {
+  const next = writeChain.then(async () => {
     const state = await readState(file);
-    result = await fn(state);
+    const result = await fn(state);
     await writeStateUnlocked(state, file);
+    return result;
   });
-  await writeChain;
-  return result;
+  writeChain = next.catch(() => {});
+  return next;
 }
 
 async function writeStateUnlocked(state: SessionState, file: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
-  await fs.rename(tmp, file);
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    await fs.writeFile(tmp, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 export async function getSessionState(file = sessionStateFile()): Promise<SessionState> {

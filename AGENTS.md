@@ -5,35 +5,35 @@
 > Wire-format details live in `research/providers/*.md` — they are the source of
 > truth for every adapter; never guess a wire format.
 >
-> `ARCHITECTURE.md` is the design for the `webbridge` control plane; `TASK.md`
+> `ARCHITECTURE.md` is the design for the `aibridge` control plane; `TASK.md`
 > tracks its implementation phase-by-phase. Update `TASK.md` when work lands.
 
 ---
 
 ## What this project is
 
-`aibridge` (repo dir `websession_as_api`) is an npm package + Ink TUI + CLI + local
+`aibridge` is an npm package + Ink TUI + CLI + local
 gateway that turns **AI chat websites** (LongCat, DeepSeek, Gemini, Xiaomi MiMo,
-Kimi, Grok, Claude, Tencent AI Studio, Mistral, Qwen, Z.ai GLM, ChatGPT,
+Kimi, Grok, Claude, Tencent AI Studio, Mistral, Meta AI, Qwen, Z.ai GLM, ChatGPT,
 Perplexity, experimental GitHub Copilot, …) into **OpenAI-compatible
 local APIs**. It captures the user's browser login session, stores it in
 `~/.aibridge/sessions.json` (env `AIBRIDGE_HOME`), drives the provider's own web
-endpoints, and re-authenticates when sessions expire. The project was renamed from
-`websession` → `aibridge` on 2026-10-28; a one-time migration from
-`~/.websession` runs on first start.
+endpoints, and re-authenticates when sessions expire. A one-time migration from
+legacy `~/.websession` runs on first start.
 
 The **Ink TUI is the primary UI** — `npm run cli` opens a dashboard (provider list,
 login, chat, gateway) where chat is the main surface. The CLI commands below are the
 scriptable layer.
 
-npm package name `websession` was reserved for this project; publishing still pending
-(see TODO 5).
+Repo: `https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge` (default branch `master`),
+GitHub Pages: `https://a-m-a-n-m-i-t-t-a-l.github.io/aibridge`. npm publishing is
+still pending (see TODO 5).
 
 ## Commands
 
 ```bash
-npm install            # deps (playwright is a runtime dep; browsers install on demand)
-npm test               # vitest run — 305 tests / 34 files, all offline (msw + fake-terminal TUI + fake-CDP capture)
+npm install            # deps (auto-detects installed Chrome/Brave/Edge/Chromium/Vivaldi; no Playwright browser download needed)
+npm test               # vitest run — 356 tests / 36 files, all offline (msw + fake-terminal TUI + fake-CDP capture)
 npx tsc --noEmit       # typecheck (must stay clean)
 npm run build          # tsup → dist/ (ESM + dts) + postbuild smoke import
 npm run cli            # TUI (primary UI): node dist/cli.js
@@ -70,7 +70,7 @@ src/
   gateway/          fastify server: POST /v1/chat/completions (stream + not), GET /v1/models
   tools/            tool-call emulation: profiles, prompt renderer, streaming parser, repair + Ajv
   sessions/         prefix hashing + stateful session manager (CONTINUE/FORK/NEW/REPLAY-TAIL, compaction)
-  media/            attachments + content-addressed blob store (x_webbridge.files[])
+  media/            attachments + content-addressed blob store (x_aibridge.files[])
   auth/             AES-256-GCM vault + auth state machine (refresh, keepalive, cookie rotation)
   router/           token bucket + semaphore, AIMD, circuit breaker, affinity, failover, aliases
   orchestrator/     opt-in swarm/auto (planner → DAG → workers → synthesizer) and swarm/hedge (L2)
@@ -86,9 +86,10 @@ tests/              vitest + msw/node; every adapter has wire-format tests
                     tests/tui.test.ts renders the real Ink app against a fake terminal
                     (offline — AIBRIDGE_HOME points at an empty temp dir)
 research/providers/ reverse-engineered wire specs — SOURCE OF TRUTH per provider
-website/            Astro marketing site — "Terminal" theme (near-black ground, green
-                    signal, Martian Mono), shadcn/Radix React islands under
-                    src/components/{ui,site,assistant}; base path /aibridge/
+website/            Astro marketing site — "Cobalt" theme (cool light ground, electric
+                    cobalt signal, Familjen Grotesk / IBM Plex Sans / JetBrains Mono),
+                    shadcn/Radix React islands under src/components/{ui,site,assistant};
+                    base path /aibridge/
 ```
 
 ### Provider contract (src/core/types.ts)
@@ -141,8 +142,8 @@ Google login) and `lmarena` (needs a browser-minted reCAPTCHA v3 per request).
 | tencent | ✅ **live** (2026-12-26) | httpOnly `hunyuan_token`; `api.hy.tencent.ai` `generate/id` → `chat/{id}` SSE → conversation delete | 8 (msw) | research/providers/tencent.md |
 | mistral | ✅ **live** (2026-12-26; browser-context fallback for Cloudflare) | `chat.mistral.ai` cookie jar + `x-csrftoken`; `POST /api/chat` `<len>:<json>` JSON-Patch stream | 18 (msw) | research/providers/mistral.md |
 | meta | ✅ **live** (2026-12-27; browser-driven headless Chromium) | `.meta.ai` jar (`ecto_1_sess` + `datr`); drives www.meta.ai composer, mode menu (Thinking/Instant), stream DOM + sidebar delete; temp conversation cleanup + mode restore | 19 (fake DOM + fake transport) | research/providers/meta.md |
-| qwen | ⚠️ **beta** — validate live-verified; **chat blocked upstream** by Aliyun WAF `FAIL_SYS_USER_VALIDATE` captcha (also hits the real web UI on this machine) | localStorage JWT → cookie; SPA `version` header `0.3.74` | 6 (msw) | research/providers/qwen.md |
-| zai | ⚠️ **beta** — validate live-verified; **chat blocked upstream** by `FRONTEND_CAPTCHA_REQUIRED` (browser-minted captcha token) | token + 2-layer HMAC `x-signature` + signed query + `x-device-id` | 8 (msw) | research/providers/zai.md |
+| qwen | ⚠️ **beta** — validate live-verified (2026-12-27); **chat blocked upstream** by Aliyun Baxia slider captcha (blocks plain HTTP, headless Brave, and real Brave CDP tab) | localStorage JWT (~15 min TTL) + refresh cookie; SPA `qwen-chat-fe/0.3.74`; opt-in `qwenBrowserTransport` | 15 (msw+fake DOM) | research/providers/qwen.md |
+| zai | ⚠️ **beta** — validate live-verified (2026-12-27); **chat blocked upstream** by `FRONTEND_CAPTCHA_REQUIRED` / interactive Aliyun jigsaw puzzle | token (~1 h TTL) + 2-layer HMAC `x-signature` + signed query + `x-device-id`; FE `prod-fe-1.2.115`; opt-in `zaiBrowserTransport` | 17 (msw+fake DOM) | research/providers/zai.md |
 | chatgpt | ⚠️ **beta** — validate live-verified 2026-12-25; chat blocked by Sentinel Turnstile XOR-VM token (see research §5.3) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
 | copilot | ⚠️ **beta, experimental** — GitHub Copilot device flow (start tested live: prints code + waits; completion needs a GitHub Copilot seat) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
 | perplexity | ⚠️ **beta** — adapter implemented from spec with 26 tests incl. Cloudflare browser-context fallback; live capture pending (test Brave session signed out) | `__Secure-next-auth.session-token` + `next-auth.csrf-token` (+ full jar) | 26 (msw) | research/providers/perplexity.md |
@@ -199,7 +200,8 @@ notes live in research/providers/discovery.md.
   catalog). `geminiUserStatus` prefers [0], falls back to numeric [14].
 - **deepseek PoW**: wasm solver only succeeds at high difficulty (~144000); low
   difficulty → `code=0`. Fixture wasm `assets/deepseek-pow.wasm` (byte-verified).
-- **z.ai**: positional stream rewrites can't be retracted → `holdbackRunes = 24`.
+- **qwen**: live-rechecked 2026-12-27 — `qwen-chat-fe/0.3.74`, access JWT TTL ~15 min (`GET https://auth.qwen.ai/api/v2/auths/refresh`), `/api/models` returns `qwen3.7-plus` and `qwen3.8-max`; Aliyun Baxia slider blocks plain HTTP, headless Brave, and a real Brave CDP tab. Opt-in `qwenBrowserTransport` (`browserFallback: true`) has no stealth flags and fails fast with 403 on captcha.
+- **z.ai**: positional stream rewrites can't be retracted → `holdbackRunes = 24`. Live-rechecked 2026-12-27 — FE build id `prod-fe-1.2.115`, access JWT TTL ~1 h (`POST /api/v1/auths/refresh`), `/api/models` matches `glm-5.4`/`glm-5.3-flash`/`glm-5.3`. Plain HTTP returns `FRONTEND_CAPTCHA_REQUIRED`; headless Brave hits an interactive jigsaw puzzle; opt-in `zaiBrowserTransport` (`browserFallback: true`) never forges/spoofs captcha.
 - **longcat**: IP rate limit arrives as HTTP **200** with body `{"code":429}` —
   body-check success responses; no validate probe against the chat endpoint.
 - **kimi**: NEVER reuse code from `LLM-Red-Team/*` (malicious obfuscated code, purged;
@@ -309,18 +311,22 @@ notes live in research/providers/discovery.md.
    returns `{}`). Sign in, then `node dist/cli.js login perplexity --from-chrome 9222`
    and `call perplexity -p "Reply with exactly one word: pong"`; promote it to
    live if it passes.
-2. **Upstream-blocked betas** — qwen (Aliyun WAF `FAIL_SYS_USER_VALIDATE`), zai
-   (`FRONTEND_CAPTCHA_REQUIRED`), chatgpt (Sentinel Turnstile). Capture/validate
-   work live; completions need a browser-minted anti-bot token. Re-test when the
-   providers change or a browser-token bridge is worth building.
+2. **Upstream-blocked betas** — qwen (Aliyun Baxia slider captcha), zai
+   (`FRONTEND_CAPTCHA_REQUIRED` / interactive Aliyun jigsaw puzzle), chatgpt
+   (Sentinel Turnstile). Re-verified 2026-12-27 for qwen/zai: capture/validate
+   work live, completions remain blocked upstream even in real Brave (no
+   captcha spoofing per policy). Re-test when providers change.
 3. **TUI polish** — user runs `npm run cli`, reports issues, fix `src/tui/chat.tsx`.
 4. **Cookie rotation persistence** (src/core/cookies.ts + http.ts): persist
    `Set-Cookie` rotations from responses into sessions.json so long-lived providers
    (gemini's rotating PSIDTS pair, claude/perplexity rotating `__Secure-*`
    cookies) survive without re-capture. `--from-chrome` recovers in one command.
-5. **Publish prep** — `npm publish --dry-run` passes; BEFORE first publish confirm the
-   real public repo URL (package.json `repository` still a placeholder) and finalize
-   the README/aibridge naming.
+5. **Publish prep** — `npm pack --dry-run` passes (`aibridge@0.1.0`, 44 files,
+   447.7 kB tarball / 1.8 MB unpacked; includes `assets/deepseek-pow.wasm`,
+   `dist/`, `README.md`, `LICENSE`). Repo URL is set to
+   `https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge` (default branch `master`);
+   verify `files` includes `assets` and confirm package name availability before
+   first publish.
 6. **Research-only provider**: **copilotweb** — build from
    `research/providers/copilot-web.md` (consumer copilot.com: WS chat + Sec-MS-GEC
    + hashcash/arithmetic PoW; accepts Google login via MSA). Registry id
@@ -335,14 +341,19 @@ notes live in research/providers/discovery.md.
 
 ## Git state
 
-- Branch `main`. Identity: Aman Mittal (user's git config).
+- Branch `master` (default). Identity: Aman Mittal (user's git config).
 - Latest landed commit before the 2026-12-27 Meta batch: `7245551`
   ("Add claude, tencent, mistral and perplexity providers; remove
-  vibes/lmarena; refresh docs and screenshots"). This batch promotes `meta`
-  from stub to a live browser-driven adapter (headless-Chromium web-app driver,
-  temp-conversation cleanup + mode restore, 19 tests), adds the Meta manual
-  testing guide in `TESTING.md`, and updates docs/website counts to
-  10 live / 5 beta / 0 roadmap and 305 tests / 34 files.
+  vibes/lmarena; refresh docs and screenshots"). Following batches promoted `meta`
+  from stub to live (305/34), then completed the 2026-12-27 OSS/QA pass:
+  Playwright-free browser login + CLI/session/gateway/DeepSeek-WASM fixes,
+  repo-wide `aibridge` branding cleanup (`x_aibridge`, `x-aibridge-token`, port
+  `8787`), provider + `adapter-bridge` bug fixes, Qwen/Z.ai live re-verification
+  (kept beta with opt-in browser transports), Cobalt website redesign, OSS docs
+  (`CONTRIBUTING.md`, `SECURITY.md`, `.github/workflows/ci.yml`), and full
+  verification: **356 tests / 36 files**, 10 live / 5 beta / 0 roadmap
+  (all 10 live providers re-verified `pong` 2026-12-27), `npm pack --dry-run`
+  44 files / 447.7 kB.
 - History: aibridge rename + grok/chatgpt/copilot/gemini batch (`a385ade`), QA
   pass (`5af3aba`), claude/tencent/mistral/perplexity batch (`7245551`); earlier
   core+specs, mimo+PoW, longcat+kimi+docs.

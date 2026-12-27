@@ -3,18 +3,14 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface Props {
-  /** Visible label + aria-label fragment. */
   label?: string;
-  /** Exact clipboard payload. When omitted, copies the nearest visible <pre>. */
   text?: string;
+  onDark?: boolean;
   className?: string;
 }
 
-/**
- * Copy-to-clipboard island. Swaps to an amber check state for 1.4s;
- * styling comes from the site `.copy-btn` class (copied state included).
- */
-export default function CopyButton({ label = "copy", text, className }: Props) {
+/** Tactile Cobalt copy keycap button. Copies `text` or the nearest visible <pre>. */
+export default function CopyButton({ label = "Copy", text, onDark = false, className }: Props) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
 
@@ -27,7 +23,7 @@ export default function CopyButton({ label = "copy", text, className }: Props) {
 
   function onClick(e: MouseEvent<HTMLButtonElement>) {
     if (copied) return;
-    const host = e.currentTarget.closest<HTMLElement>(".install, .code");
+    const host = e.currentTarget.closest<HTMLElement>(".install, [data-code-tabs], .code");
     const pre =
       host?.querySelector<HTMLElement>(".code-panel:not([hidden]) pre") ??
       host?.querySelector<HTMLElement>("pre");
@@ -41,7 +37,7 @@ export default function CopyButton({ label = "copy", text, className }: Props) {
         timer.current = window.setTimeout(() => setCopied(false), 1400);
       })
       .catch(() => {
-        /* clipboard denied, stay silent, the button simply does nothing */
+        /* clipboard denied */
       });
   }
 
@@ -50,14 +46,14 @@ export default function CopyButton({ label = "copy", text, className }: Props) {
       type="button"
       onClick={onClick}
       aria-label={`Copy ${label} to clipboard`}
-      className={cn("copy-btn", copied && "is-copied", className)}
+      className={cn("copy-btn", onDark && "is-on-dark", copied && "is-copied", className)}
     >
       {copied ? (
-        <CheckIcon aria-hidden="true" className="size-3" />
+        <CheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
       ) : (
-        <CopyIcon aria-hidden="true" className="size-3 opacity-70" />
+        <CopyIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
       )}
-      <span aria-hidden="true">{copied ? "copied" : label}</span>
+      <span aria-hidden="true">{copied ? "Copied" : label}</span>
       <span className="sr-only" role="status">
         {copied ? "copied to clipboard" : ""}
       </span>

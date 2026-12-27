@@ -176,6 +176,29 @@ describe("longcat (msw)", () => {
     expect(chunks.filter((c) => c.content && c.content !== "").map((c) => c.content)).toEqual(["apple"]);
   });
 
+  it("retries with a fresh HTTP request when the first SSE response is empty", async () => {
+    const auth = await longcatProvider.captureNoBrowser();
+    let calls = 0;
+    server.use(
+      http.post(
+        LONGCAT_CHAT_URL,
+        () => {
+          calls += 1;
+          if (calls === 1) {
+            return new HttpResponse("", { headers: { "content-type": "text/event-stream" } });
+          }
+          return new HttpResponse(APPLE_SSE, { headers: { "content-type": "text/event-stream" } });
+        },
+      ),
+    );
+    const chunks = [];
+    for await (const c of longcatProvider.chat(auth, [{ role: "user", content: "say apple" }], {})) {
+      chunks.push(c);
+    }
+    expect(calls).toBe(2);
+    expect(chunks.map((c) => c.content ?? "").join("")).toBe("apple");
+  });
+
   it("raises a typed rate-limit error on body-code 429 inside HTTP 200", async () => {
     const auth = await longcatProvider.captureNoBrowser();
     // the limited URL returns the same JSON shape; exercise through the provider

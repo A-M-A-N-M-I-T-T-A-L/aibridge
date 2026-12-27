@@ -200,6 +200,7 @@ export class RateLimitedRouter implements Router {
       if (c.bucket.take()) return this.buildTarget(request, c);
       const wait = Math.min(c.bucket.msUntil(), maxWait - (Date.now() - started));
       if (wait > 0) await sleep(wait, signal).catch(() => {});
+      if (signal?.aborted) throw new BridgeError("CANCELLED", "request aborted while waiting for a slot");
       if (c.bucket.take()) return this.buildTarget(request, c);
     }
     throw new BridgeError("RATE_LIMITED", "All accounts are rate limited. Try again shortly.", {

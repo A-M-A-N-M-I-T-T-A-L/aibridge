@@ -347,7 +347,7 @@ export async function exchangeSessionToken(auth: AuthData, signal?: AbortSignal)
   if (!sessionTokenNames.some((n) => auth.cookies[n])) {
     throw new AuthExpiredError(
       "chatgpt",
-      "no access token and no __Secure-next-auth.session-token cookie — log in with `aibridge login chatgpt --chrome`",
+      "no access token and no __Secure-next-auth.session-token cookie — log in with `aibridge login chatgpt --from-chrome [port]` or `--cookie \"<Cookie header>\"`",
     );
   }
   const resp = await http(`${CHATGPT_ORIGIN}/api/auth/session`, { auth, signal, timeoutMs: 30_000 });
@@ -708,11 +708,22 @@ export class ChatgptStreamParser {
     if (kind === "content" && text.length > this.sentContent) {
       const tail = text.slice(this.sentContent);
       const pua = PUA_RE.exec(tail);
-      const boundary = this.sentContent + (pua?.index ?? tail.length);
-      if (boundary > this.sentContent) {
-        const seg = text.slice(this.sentContent, boundary);
-        this.emit({ content: pua && boundary - this.sentContent >= MAX_CITE_HOLD ? stripPua(seg) : seg });
-        this.sentContent = boundary;
+      if (!pua) {
+        this.emit({ content: tail });
+        this.sentContent = text.length;
+      } else if (pua.index > 0) {
+        this.emit({ content: tail.slice(0, pua.index) });
+        this.sentContent += pua.index;
+        const rest = tail.slice(pua.index);
+        if (rest.length >= MAX_CITE_HOLD) {
+          const cleaned = stripPua(rest);
+          if (cleaned) this.emit({ content: cleaned });
+          this.sentContent = text.length;
+        }
+      } else if (tail.length >= MAX_CITE_HOLD) {
+        const cleaned = stripPua(tail);
+        if (cleaned) this.emit({ content: cleaned });
+        this.sentContent = text.length;
       }
     } else if (kind === "reasoning" && text.length > this.sentReasoning) {
       const seg = text.slice(this.sentReasoning);
@@ -769,12 +780,23 @@ async function pumpHandoffSocket(
   topic: string,
   auth: AuthData,
   feed: (ssePayload: string) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   const { WebSocket } = await import("ws");
+  if (signal?.aborted) return;
   const ws = new WebSocket(wsUrl, {
     headers: { "user-agent": auth.headers?.["user-agent"] ?? CHATGPT_UA, origin: CHATGPT_ORIGIN },
     handshakeTimeout: 20_000,
   });
+  const onAbort = (): void => {
+    try {
+      ws.close();
+    } catch {
+      /* noop */
+    }
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   const done = new Promise<void>((resolve) => {
     ws.addEventListener("open", () => {
       ws.send(
@@ -821,6 +843,7 @@ async function pumpHandoffSocket(
   try {
     await done;
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     clearInterval(heartbeat);
     try {
       ws.close();
@@ -841,7 +864,7 @@ async function errorFromResponse(provider: string, resp: Response): Promise<Erro
   if (looksLikeChallenge(bodyText)) {
     return new ProviderRequestError(
       provider,
-      "Cloudflare challenge — the browser jar (cf_clearance) is stale; re-run `aibridge login chatgpt --chrome` from the same network",
+      "Cloudflare challenge — the browser jar (cf_clearance) is stale; re-run `aibridge login chatgpt --from-chrome [port]` (or `--cookie`) from the same network",
       resp.status,
       bodyText.slice(0, 400),
     );
@@ -868,7 +891,7 @@ export const chatgptProvider: ProviderDefinition = {
   models: chatgptModels,
   defaultModel: "auto",
   notes:
-    "Login offers Continue with Google — use `aibridge login chatgpt --chrome` (close Chrome first). The browser jar carries cf_clearance, minted only by a real browser; re-login when the jar ages out (15–30 min TTL noted upstream).",
+    "Login offers Continue with Google — use `aibridge login chatgpt --from-chrome [port]` or `--cookie \"<Cookie header>\"`. The browser jar carries cf_clearance, minted only by a real browser; re-login when the jar ages out (15–30 min TTL noted upstream).",
   beta: true,
 
   async isLoggedIn(page) {
@@ -1055,6 +1078,7 @@ export const chatgptProvider: ProviderDefinition = {
     let startedHandoff = false;
     let handoffPromise: Promise<void> | null = null;
     let httpTask: Promise<void> | null = null;
+    let httpErr: unknown = null;
 
     const parser = new ChatgptStreamParser((c) => {
       queued.push(c);
@@ -1069,7 +1093,7 @@ export const chatgptProvider: ProviderDefinition = {
       handoffPromise = (async () => {
         try {
           const url = await fetchHandoffUrl(auth, opts.signal);
-          await pumpHandoffSocket(url, topic, auth, (payload) => parser.push(payload));
+          await pumpHandoffSocket(url, topic, auth, (payload) => parser.push(payload), opts.signal);
         } catch {
           /* the HTTP stream keeps flowing */
         } finally {
@@ -1097,10 +1121,14 @@ export const chatgptProvider: ProviderDefinition = {
           break;
         }
         if (!httpTask && !startedHandoff) {
-          httpTask = readHttp().catch(() => {}).finally(() => {
-            sourcesOpen--;
-            wake();
-          });
+          httpTask = readHttp()
+            .catch((err: unknown) => {
+              httpErr = err;
+            })
+            .finally(() => {
+              sourcesOpen--;
+              wake();
+            });
         }
         ensureHandoff();
         await new Promise<void>((resolve) => {
@@ -1125,6 +1153,7 @@ export const chatgptProvider: ProviderDefinition = {
       }
     }
     await Promise.allSettled([httpTask ?? Promise.resolve(), handoffPromise ?? Promise.resolve()]);
+    if (!parser.finished && httpErr !== null) throw httpErr;
   },
 };
 

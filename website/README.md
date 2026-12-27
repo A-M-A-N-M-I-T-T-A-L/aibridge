@@ -1,9 +1,8 @@
 # aibridge website
 
-Marketing + docs site for the [`aibridge`](https://github.com/aibridge/aibridge) npm package
-(repo URL is a publish-prep placeholder).
-Astro 5 static build; Tailwind v4 (`@tailwindcss/vite`) powers the React islands;
-the legacy pages stay vanilla CSS by design.
+Marketing and docs site for [`aibridge`](https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge).
+Astro 5 static build with Tailwind v4 (`@tailwindcss/vite`) and React islands,
+styled with the Hallmark Cobalt theme (`design.md`).
 
 ```sh
 npm install
@@ -13,18 +12,14 @@ npm run preview
 npm run check     # astro check
 ```
 
-- Design tokens live in `src/styles/global.css` (`--paper`, `--panel`, `--hairline`,
-  `--ink`, `--dim`, `--amber`, `--violet`).
-- Font: Bricolage Grotesque (display) + Spline Sans Mono (body) + IBM Plex Mono (code/labels).
-- `src/lib/base.js` prefixes internal hrefs with the GitHub Pages base.
-- Tailwind v4 + shadcn components (vendored under `src/components/ui/*.tsx`) are themed
-  to the same tokens in `src/styles/tailwind.css`; Tailwind's preflight is NOT imported
-  so the legacy markup keeps its exact styling. Islands reset themselves in a scoped
-  base layer.
+- Design tokens and base rules live in `src/styles/tokens.css`, `src/styles/base.css`,
+  `src/styles/tailwind.css`, and `src/styles/global.css`.
+- Typography: Familjen Grotesk (display), IBM Plex Sans (body), JetBrains Mono (code/wire).
+- `src/lib/base.js` prefixes internal hrefs with the GitHub Pages base (`/aibridge`).
+- `src/lib/providers.ts` is the single source of truth for provider rows, tiers, and notes
+  shared across `/`, `/providers`, and `/docs`.
 - The AI assistant lives in `src/components/assistant/` (`Assistant.tsx` island,
   `upstream.ts` local-gateway probe + SSE parsing, `renderer.tsx` tiny inline renderer).
-  It prefers the local gateway at 127.0.0.1:8787 and falls back to a public keyless
+  It prefers the local gateway at `127.0.0.1:8787` and falls back to a public keyless
   OpenAI-compatible endpoint; no analytics, no keys.
-- Provider data is duplicated by hand in `src/components/ProviderTable.astro`
-  (single source for the landing page, the docs page and `/providers`).
-- Provider logos are self-contained tiles in `public/logos/*.svg`.
+- Provider logos are self-contained assets in `public/logos/`.

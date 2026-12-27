@@ -1,4 +1,4 @@
-# Testing `aibridge` (design working name `webbridge`)
+# Testing `aibridge`
 
 A visual, copy-pasteable guide to testing all three surfaces of this project:
 
@@ -6,8 +6,8 @@ A visual, copy-pasteable guide to testing all three surfaces of this project:
 2. **Web dashboard** — the control plane served by the daemon at `/ui`.
 3. **Marketing/docs website** — the Astro site, including its in-page assistant.
 
-> All commands below run from the repo root (`D:\projects\websession_as_api`)
-> in PowerShell unless stated otherwise. Node ≥ 20.10 is required.
+> All commands below run from the repository root in PowerShell unless stated
+> otherwise. Node ≥ 20.10 is required.
 
 ---
 
@@ -26,7 +26,7 @@ The **fastest full check** before touching anything else:
 npx tsc --noEmit; npm test; npm run build
 ```
 
-Expected: `tsc` prints nothing, `npm test` reports **305 passed / 34 files**,
+Expected: `tsc` prints nothing, `npm test` reports **356 passed / 36 files**,
 `npm run build` ends with `index ok: …`.
 
 **Tip — keep test state isolated.** Everything (sessions, config, vault, blobs,
@@ -185,10 +185,11 @@ and the composer's mode button should still show its previous mode (normally
 
 **Step 3 — explicit Instant vs Thinking overrides**
 
-`aibridge call` has no `--thinking` flag; exercise both explicit modes through
-`ChatOptions.thinking` (`false` = Instant, `true` = Thinking, omitted = site
-default). Save this script under your temp dir and run it from the repo root
-with the same `AIBRIDGE_HOME`:
+`aibridge call` now also accepts `--thinking` and `--no-reasoning` (reasoning
+prints dimmed to stderr by default); to compare both explicit modes through the
+SDK (`ChatOptions.thinking`: `false` = Instant, `true` = Thinking, omitted =
+site default), save this script under your temp dir and run it from the repo
+root with the same `AIBRIDGE_HOME`:
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:TEMP\opencode" | Out-Null
@@ -315,7 +316,7 @@ data: {"id":"chatcmpl-…","object":"chat.completion.chunk",…,"delta":{"role":
 data: {…,"delta":{"content":"Hel"}}
 data: {…,"delta":{"content":"lo"}}
 data: {…,"delta":{},"finish_reason":"stop"}
-data: {…,"usage":{"prompt_tokens":…},"x_webbridge":{"usage_estimated":…}}
+data: {…,"usage":{"prompt_tokens":…},"x_aibridge":{"usage_estimated":…}}
 data: [DONE]
 ```
 
@@ -360,7 +361,7 @@ Open **http://127.0.0.1:8787/ui**.
 | **orchestrator runs** | after `swarm/auto`, a DAG with plan → workers → synthesize appears |
 | **files** | generated files show with a local `/files/:id` link |
 | **playground** | send a prompt, watch tokens arrive live |
-| **settings** | config JSON renders; "Generate API key" returns a `wb-local-…` key |
+| **settings** | config JSON renders; "Generate API key" returns an `ab-local-…` key |
 | **logs** | redacted structured records with request IDs |
 | **connect your tools** | base URL + API key + curl / opencode snippets are copyable |
 
@@ -384,11 +385,11 @@ of staying blank:
 
 ### 2.3 Control API directly
 
-Every control route needs the `x-webbridge-token` header:
+Every control route needs the `x-aibridge-token` header:
 
 ```powershell
 $token = '<token printed at startup>'
-$h = @{ 'x-webbridge-token' = $token }
+$h = @{ 'x-aibridge-token' = $token }
 Invoke-RestMethod http://127.0.0.1:8787/api/providers -Headers $h
 Invoke-RestMethod http://127.0.0.1:8787/api/sessions  -Headers $h
 Invoke-RestMethod http://127.0.0.1:8787/api/metrics   -Headers $h
@@ -463,7 +464,7 @@ The quickstart/models copy buttons hydrate on `client:load`.
 | # | Check | Pass criterion |
 |---|---|---|
 | 1 | `npx tsc --noEmit` | no output |
-| 2 | `npm test` | 305 passed / 34 files |
+| 2 | `npm test` | 356 passed / 36 files |
 | 3 | `npm run build` | `index ok: …` |
 | 4 | TUI opens | provider list renders; keys work |
 | 5 | `login longcat` | session captured without a browser |
@@ -498,8 +499,9 @@ The quickstart/models copy buttons hydrate on `client:load`.
   values with single quotes (`$` interpolates in double quotes). Write complex
   `node -e` scripts to a `.cjs`/`.mjs` file instead of fighting the shell.
 - **Meta AI is browser-driven.** Chat uses the server-validated DGW WebSocket,
-  so each call launches headless Chromium (`findChromiumExecutable`, or
-  `AIBRIDGE_BROWSER_EXECUTABLE`, last resort Playwright's Chromium). Calls
+  so each call launches headless Chromium (`findChromiumExecutable()`, which
+  auto-detects installed Chrome/Brave/Edge/Chromium/Vivaldi, or honors
+  `AIBRIDGE_BROWSER_EXECUTABLE` — no Playwright download required). Calls
   take ~8–35 s; cleanup waits for the delete GraphQL response before closing
   (history can lag a few seconds), and the account mode is restored from the
   home composer. See §1.3c.
@@ -522,7 +524,7 @@ node dist/cli.js login longcat
 node dist/cli.js models
 node dist/cli.js call longcat -p "hi"
 node dist/cli.js serve --port 8787 --log-requests
-node dist/cli.js start --no-ui --port 4141
+node dist/cli.js start --no-ui --port 8787
 node dist/cli.js open
 
 # dashboard

@@ -11,7 +11,7 @@ import type { ProviderDefinition, ChatChunk } from "../src/core/types.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aibridge-control-"));
 process.env.AIBRIDGE_HOME = tmp;
-process.env.WEBBRIDGE_KEY = "22".repeat(32);
+process.env.AIBRIDGE_KEY = "22".repeat(32);
 
 const fake: ProviderDefinition = {
   id: "gwx", name: "Fake", loginUrl: "https://example.invalid",
@@ -53,30 +53,62 @@ beforeAll(async () => {
 
 describe("daemon control plane", () => {
   it("serves health, models and the dashboard", async () => {
+    const root = await daemon.fastify.inject({ method: "GET", url: "/" });
+    expect(root.statusCode).toBe(200);
+    expect(root.json().name).toBe("aibridge daemon");
+
     const health = await daemon.fastify.inject({ method: "GET", url: "/health" });
     expect(health.statusCode).toBe(200);
     expect(health.json().ok).toBe(true);
 
     const models = await daemon.fastify.inject({ method: "GET", url: "/v1/models" });
     expect(models.statusCode).toBe(200);
-    expect(models.json().data.some((m: { id: string }) => m.id.startsWith("longcat/"))).toBe(true);
+    const longcat = models.json().data.find((m: { id: string }) => m.id.startsWith("longcat/"));
+    expect(longcat).toBeDefined();
+    expect(longcat.owned_by).toBe("aibridge:longcat");
 
     const ui = await daemon.fastify.inject({ method: "GET", url: "/ui" });
     expect(ui.statusCode).toBe(200);
-    expect(ui.body).toContain("<title>webbridge");
+    expect(ui.body).toContain("<title>aibridge");
+    expect(ui.body).toContain("x-aibridge-token");
+    expect(ui.body).not.toMatch(/webbridge/i);
+    expect(ui.body).toContain("raw.split(/;\\s*/)");
     expect(ui.body).toContain(token);
+  });
+
+  it("allows GitHub Pages CORS origin and x-aibridge-token", async () => {
+    const res = await daemon.fastify.inject({
+      method: "OPTIONS",
+      url: "/v1/models",
+      headers: { origin: "https://a-m-a-n-m-i-t-t-a-l.github.io" },
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.headers["access-control-allow-origin"]).toBe("https://a-m-a-n-m-i-t-t-a-l.github.io");
+    expect(String(res.headers["access-control-allow-headers"])).toContain("x-aibridge-token");
   });
 
   it("guards the control API with the session token", async () => {
     const denied = await daemon.fastify.inject({ method: "GET", url: "/api/providers" });
     expect(denied.statusCode).toBe(401);
-    const ok = await daemon.fastify.inject({ method: "GET", url: "/api/providers", headers: { "x-webbridge-token": token } });
+    const legacyDenied = await daemon.fastify.inject({ method: "GET", url: "/api/providers", headers: { "x-webbridge-token": token } });
+    expect(legacyDenied.statusCode).toBe(401);
+    const ok = await daemon.fastify.inject({ method: "GET", url: "/api/providers", headers: { "x-aibridge-token": token } });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().providers.some((p: { id: string }) => p.id === "longcat")).toBe(true);
+    const ipv6 = await daemon.fastify.inject({
+      method: "GET",
+      url: "/api/providers",
+      headers: { host: "[::1]:8787", "x-aibridge-token": token },
+    });
+    expect(ipv6.statusCode).toBe(200);
   });
 
   it("rejects unknown providers and derives origins for account capture", async () => {
-    const h = { "x-webbridge-token": token };
+    const h = { "x-aibridge-token": token };
+    const invalid = await daemon.fastify.inject({ method: "POST", url: "/api/accounts", headers: h, payload: {
+      providerId: 123,
+    } });
+    expect(invalid.statusCode).toBe(400);
     const unknown = await daemon.fastify.inject({ method: "POST", url: "/api/accounts", headers: h, payload: {
       providerId: "nope",
     } });
@@ -107,13 +139,13 @@ describe("daemon control plane", () => {
       state.sessions["s_demo"] = {
         id: "s_demo", provider: "gwx", accountId: "gwx:main", conversationId: "c1",
         prefixHash: "abc", tokenEstimate: 12, lastUsed: Date.now(), status: "ACTIVE",
-        label: "[webbridge] demo", turns: [
+        label: "[aibridge] demo", turns: [
           { idx: 0, role: "user", content: "hi", contentHash: "h1", cumulativeHash: "c1" },
           { idx: 1, role: "assistant", content: "hello", contentHash: "h2", cumulativeHash: "c2" },
         ],
       };
     });
-    const h = { "x-webbridge-token": token };
+    const h = { "x-aibridge-token": token };
 
     // The dashboard opens this URL in a new tab with ?token= (no header).
     const viaGet = await daemon.fastify.inject({ method: "GET", url: `/api/sessions/s_demo/export?token=${token}` });
@@ -149,7 +181,7 @@ describe("daemon control plane", () => {
   });
 
   it("manages accounts, sessions, config, logs and metrics", async () => {
-    const h = { "x-webbridge-token": token };
+    const h = { "x-aibridge-token": token };
     const added = await daemon.fastify.inject({ method: "POST", url: "/api/accounts", headers: h, payload: {
       providerId: "gwx", accountId: "gwx:main", cookies: { sid: "abc" },
     } });
@@ -163,15 +195,42 @@ describe("daemon control plane", () => {
     expect(sessions.statusCode).toBe(200);
 
     const cfg = await daemon.fastify.inject({ method: "GET", url: "/api/config", headers: h });
-    expect(cfg.json().config.server.port).toBe(4141);
+    expect(cfg.json().config.server.port).toBe(8787);
 
     const logs = await daemon.fastify.inject({ method: "GET", url: "/api/logs", headers: h });
     expect(logs.statusCode).toBe(200);
     const metrics = await daemon.fastify.inject({ method: "GET", url: "/api/metrics", headers: h });
     expect(metrics.json().counters).toBeDefined();
+    const prom = await daemon.fastify.inject({ method: "GET", url: "/api/metrics?format=prom", headers: h });
+    expect(prom.headers["content-type"]).toContain("text/plain");
 
     const removed = await daemon.fastify.inject({ method: "DELETE", url: "/api/accounts/gwx%3Amain", headers: h });
     expect(removed.statusCode).toBe(200);
+  });
+
+  it("persists config updates to custom configPath and applies live reasoning output", async () => {
+    const customPath = path.join(tmp, "custom-config.yaml");
+    const custom = await createDaemon({ port: 0, host: "127.0.0.1", logLevel: "error", configPath: customPath });
+    try {
+      const ch = { "x-aibridge-token": custom.context.sessionToken };
+      const put = await custom.fastify.inject({
+        method: "PUT",
+        url: "/api/config",
+        headers: ch,
+        payload: { reasoning: { output: "hidden" } },
+      });
+      expect(put.statusCode).toBe(200);
+      expect(fs.existsSync(customPath)).toBe(true);
+      const chat = await custom.fastify.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        payload: { model: "gwx/gwx-m", messages: [{ role: "user", content: "hi" }], stream: false },
+      });
+      expect(chat.statusCode).toBe(200);
+      expect(chat.json().choices[0].message.reasoning_content).toBeUndefined();
+    } finally {
+      await custom.close();
+    }
   });
 
   it("enforces API keys only when configured", async () => {
@@ -181,9 +240,9 @@ describe("daemon control plane", () => {
     } });
     expect(before.statusCode).toBe(200);
 
-    const keyResp = await daemon.fastify.inject({ method: "POST", url: "/api/keys", headers: { "x-webbridge-token": token } });
+    const keyResp = await daemon.fastify.inject({ method: "POST", url: "/api/keys", headers: { "x-aibridge-token": token } });
     const key = keyResp.json().key as string;
-    expect(key).toMatch(/^wb-local-/);
+    expect(key).toMatch(/^ab-local-/);
 
     const denied = await daemon.fastify.inject({ method: "POST", url: "/v1/chat/completions", payload: {
       model: "gwx/gwx-m", messages: [{ role: "user", content: "hi" }],
@@ -214,6 +273,6 @@ afterAll(async () => {
   await daemon?.close();
   delete providers["gwx"];
   delete providers["gwxlogin"];
-  delete process.env.WEBBRIDGE_KEY;
+  delete process.env.AIBRIDGE_KEY;
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
 });

@@ -56,6 +56,9 @@ const CAPABILITY_OVERRIDES: Record<string, Partial<ProviderCapabilities>> = {
   copilot: { images: true, webSearchToggle: true, contextTokens: 8_000 },
   claude: { images: true, files: true, reasoning: "inline", contextTokens: 200_000 },
   perplexity: { webSearchToggle: true, contextTokens: 128_000 },
+  tencent: { reasoning: "separate-channel", deepThinkToggle: true, contextTokens: 128_000 },
+  mistral: { reasoning: "separate-channel", contextTokens: 128_000 },
+  meta: { reasoning: "separate-channel", deepThinkToggle: true, contextTokens: 128_000 },
 };
 
 export function capabilitiesFor(providerId: string): ProviderCapabilities {
@@ -74,6 +77,8 @@ function loginSpecFor(provider: ProviderDefinition): LoginSpec {
 
 /** Legacy AuthData → architecture Credential. */
 export function authToCredential(auth: AuthData, accountId?: string): Credential {
+  const meta: Record<string, unknown> = { ...auth.meta, origin: auth.origin };
+  if (auth.token) meta.token = auth.token;
   return {
     providerId: auth.provider,
     accountId: accountId ?? `${auth.provider}:default`,
@@ -81,7 +86,7 @@ export function authToCredential(auth: AuthData, accountId?: string): Credential
     cookies: Object.entries(auth.cookies).map(([name, value]) => ({ name, value })),
     headers: auth.headers,
     capturedAt: Date.parse(auth.capturedAt) || Date.now(),
-    meta: { ...auth.meta, origin: auth.origin },
+    meta,
   };
 }
 
@@ -178,13 +183,13 @@ export function legacyToAdapter(provider: ProviderDefinition): ProviderAdapter {
     async *sendMessage(cred, handle, msg: OutboundMessage, signal) {
       const auth = credentialToAuth(cred);
       const messages = internalToLegacy(msg.messages, msg.text);
+      const thinking = msg.flags?.think !== undefined ? msg.flags.think : handle.opts?.thinking;
+      const webSearch = msg.flags?.search !== undefined ? msg.flags.search : handle.opts?.webSearch;
       const opts: ChatOptions = {
         model: handle.model,
         signal,
-        ...(msg.flags?.think ? { thinking: true } : {}),
-        ...(msg.flags?.search ? { webSearch: true } : {}),
-        ...(handle.opts?.thinking ? { thinking: true } : {}),
-        ...(handle.opts?.webSearch ? { webSearch: true } : {}),
+        ...(thinking !== undefined ? { thinking } : {}),
+        ...(webSearch !== undefined ? { webSearch } : {}),
       };
       try {
         yield* chunksToEvents(provider.chat(auth, messages, opts) as AsyncIterable<ChatChunk>, signal);

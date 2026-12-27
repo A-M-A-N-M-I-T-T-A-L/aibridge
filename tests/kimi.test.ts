@@ -237,6 +237,75 @@ describe("kimi legacy REST path (msw)", () => {
       name: "AuthExpiredError",
     });
   });
+
+  it("deletes temporary conversation in finally even when completion stream fails", async () => {
+    clearKimiTokenCache();
+    deletes = 0;
+    server.use(
+      http.post(
+        `${KIMI_LEGACY_ORIGIN}/api/chat/:conv/completion/stream`,
+        () => HttpResponse.json({ error_type: "rate_limit", message: "slow down" }, { status: 429 }),
+        { once: true },
+      ),
+    );
+    await expect(
+      collect(
+        kimiProvider.chat(
+          legacyAuth(),
+          [
+            { role: "user", content: "hi" },
+            { role: "assistant", content: "hey" },
+            { role: "user", content: "more" },
+          ],
+          {},
+        ),
+      ),
+    ).rejects.toMatchObject({ name: "ProviderRequestError", status: 429 });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(deletes).toBe(1);
+  });
+
+  it("maps HTTP 403 on legacy token refresh to AuthExpiredError", async () => {
+    clearKimiTokenCache();
+    server.use(
+      http.get(
+        `${KIMI_LEGACY_ORIGIN}/api/auth/token/refresh`,
+        () => HttpResponse.json({ message: "forbidden" }, { status: 403 }),
+        { once: true },
+      ),
+    );
+    await expect(kimiProvider.validate(legacyAuth())).rejects.toMatchObject({ name: "AuthExpiredError" });
+  });
+
+  it("does not abort concurrent callers when the first acquireToken caller aborts", async () => {
+    clearKimiTokenCache();
+    let refreshCalls = 0;
+    server.use(
+      http.get(
+        `${KIMI_LEGACY_ORIGIN}/api/auth/token/refresh`,
+        async () => {
+          refreshCalls += 1;
+          await new Promise((r) => setTimeout(r, 40));
+          return HttpResponse.json({ access_token: ACCESS, refresh_token: REFRESH });
+        },
+        { once: true },
+      ),
+    );
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const msgs: ChatMessage[] = [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "hey" },
+      { role: "user", content: "more" },
+    ];
+    const p1 = collect(kimiProvider.chat(legacyAuth(), msgs, { signal: ac1.signal }));
+    const p2 = collect(kimiProvider.chat(legacyAuth(), msgs, { signal: ac2.signal }));
+    setTimeout(() => ac1.abort(new Error("caller1-cancelled")), 5);
+    await expect(p1).rejects.toThrow(/caller1-cancelled/);
+    const res2 = await p2;
+    expect(refreshCalls).toBe(1);
+    expect(res2.map((c) => c.content ?? "").join("")).toContain("你好");
+  });
 });
 
 describe("kimi Connect RPC path (msw)", () => {
@@ -419,5 +488,25 @@ describe("kimi multi-account pool (reference tokenSplit behavior)", () => {
     await expect(
       collect(kimiProvider.chat(pooled, [{ role: "user", content: "hi" }], {})),
     ).rejects.toMatchObject({ name: "ProviderRequestError", status: 429 });
+  });
+
+  it("cancels the Connect response reader when exiting early", async () => {
+    const { connectFrames } = await import("../src/providers/kimi.js");
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encodeConnectFrame({ op: "append", block: { text: { content: "one" } } }));
+        controller.enqueue(encodeConnectFrame({ op: "append", block: { text: { content: "two" } } }));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const resp = new Response(stream, { headers: { "content-type": "application/connect+json" } });
+    for await (const frame of connectFrames(resp)) {
+      expect(frame.block?.text?.content).toBe("one");
+      break;
+    }
+    expect(cancelled).toBe(true);
   });
 });

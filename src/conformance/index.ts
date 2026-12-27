@@ -118,7 +118,7 @@ export function scrubFixture(text: string): string {
   return text
     .replace(/(cookie|authorization|set-cookie)\s*[:=]\s*[^\r\n,;}]+/gi, "$1: [REDACTED]")
     .replace(/Bearer\s+[\w.=-]+/gi, "Bearer [REDACTED]")
-    .replace(/(sk|wb)-[A-Za-z0-9_-]{16,}/g, "[REDACTED]");
+    .replace(/(sk|wb|ab)-[A-Za-z0-9_-]{16,}/g, "[REDACTED]");
 }
 
 export interface CapabilityResult {

@@ -1,172 +1,171 @@
 ---
+import { Info, ShieldAlert } from 'lucide-react';
 import Base from '../layouts/Base.astro';
 import ProviderTable from '../components/site/ProviderTable';
 import CopyButton from '../components/site/CopyButton';
 import DocsTable from '../components/site/DocsTable';
 import FaqAccordion, { type FaqItem } from '../components/site/FaqAccordion';
 import { b } from '../lib/base.js';
-
-const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
+import { RESEARCH_URL, TOTAL_MODELS } from '../lib/providers';
 
 const quickstartCmd = `npm i -g aibridge
-aibridge login qwen
+aibridge login deepseek
 aibridge status
 aibridge serve --port 8787
 aibridge call longcat -p "ping"`;
 
-/* prebuilt highlight spans, injected into the wire-shape window as HTML */
-const wireShape = `<span class="t-dim"># streamed chunk — content + reasoning</span>
-data: {"id":"chatcmpl-zai-8f31","object":"chat.completion.chunk",
-       "model":"zai/glm-5.4",
-       "choices":[{"index":0,"delta":{"content":"pong","reasoning_content":"…"},"finish_reason":null}]}
+const wireShape = `<span class="t-dim"># streamed chunk with content and reasoning</span>
+data: {"id":"chatcmpl-ds-8f31","object":"chat.completion.chunk",
+       "model":"deepseek/deepseek-chat",
+       "choices":[{"index":0,"delta":{"content":"pong","reasoning_content":"..."},"finish_reason":null}]}
 
-<span class="t-dim"># final chunk + usage + generated-file metadata</span>
+<span class="t-dim"># final chunk with usage and generated-file metadata</span>
 data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],
        "usage":{"prompt_tokens":12,"completion_tokens":4},
-       "x_webbridge":{"files":[{"id":"bl_…","name":"chart.png"}]}}
+       "x_aibridge":{"files":[{"id":"bl_...","name":"chart.png"}]}}
 data: [DONE]
 
-<span class="t-dim"># typed error with a recovery action the UI turns into a button</span>
-<span class="t-signal">401</span> {"error":{"message":"Session expired. Re-authenticate.",
+<span class="t-dim"># typed error with a recovery action for clients and UI</span>
+<span class="t-err">401</span> {"error":{"message":"Session expired. Re-authenticate.",
                    "type":"aibridge_login_required","code":"login_required"}}`;
 
 const cliRows = [
   {
     name: 'aibridge login <provider>',
-    html: `Opens the provider’s login window, captures the cookie jar and JWT, persists the session under <code>~/.aibridge</code>.`,
+    html: `Auto-detects your installed Chrome, Brave, or Edge (or a running CDP browser on ports 9222 to 9224), captures cookies and tokens, and saves them under <code>~/.aibridge</code>.`,
   },
-  { name: 'aibridge list', html: `Every session you have captured, by provider.` },
+  { name: 'aibridge list', html: `Lists captured sessions grouped by provider.` },
   {
     name: 'aibridge status',
-    html: `One line per session: fresh, expiring, or expired, plus gateway state.`,
+    html: `Checks session health (fresh, expiring, or expired) and gateway status.`,
   },
   {
     name: 'aibridge models',
-    html: `Model ids currently served, shaped <code>provider/model</code>.`,
+    html: `Prints all served model ids shaped <code>provider/model</code>.`,
   },
   {
     name: 'aibridge serve',
-    html: `Starts the OpenAI-compatible gateway on <code>127.0.0.1:8787</code>. Pass <code>--port</code> to move it.`,
+    html: `Starts the OpenAI-compatible gateway and dashboard on <code>127.0.0.1:8787</code>. Pass <code>--port</code> to change it.`,
   },
   {
-    name: 'aibridge call <provider/model> -p "…"',
-    html: `Fires one prompt from the shell without keeping a server up.`,
+    name: 'aibridge call <provider/model> -p "..."',
+    html: `Sends one prompt from the terminal without running a persistent server.`,
   },
   {
     name: 'aibridge logout <provider>',
-    html: `Deletes the captured session and every token with it.`,
+    html: `Deletes the saved session and all associated tokens.`,
   },
   {
     name: 'aibridge doctor',
-    html: `Prints your Node version, session home, registered providers and saved-session timestamps. Run this first when anything looks wrong.`,
+    html: `Reports Node version, <code>AIBRIDGE_HOME</code>, detected browsers, CDP port status, bundled wasm path, and saved sessions.`,
   },
   {
     name: 'aibridge start [--no-ui]',
-    html: `Starts the full daemon: OpenAI API, control REST/WS API, and the bundled web dashboard. <code>--no-ui</code> runs headless.`,
+    html: `Starts the full daemon: OpenAI API, control REST/WS API, and offline web dashboard. Pass <code>--no-ui</code> for headless mode.`,
   },
   {
     name: 'aibridge open',
-    html: `Prints (and tries to open) the dashboard URL, <code>http://127.0.0.1:8787/ui</code>.`,
+    html: `Prints and opens the dashboard URL at <code>http://127.0.0.1:8787/ui</code>.`,
   },
 ];
 
 const archRows = [
-  { name: 'core / pipeline', html: `<code>normalize → attachments → tools → sessions → router → adapter → stream → record</code>. Every stage is injectable; the TUI, CLI and gateway share one path.` },
-  { name: 'tools', html: `Emulated function calling: a text protocol in the prompt, a streaming state machine out, JSON repair + schema validation, and hidden corrective turns.` },
-  { name: 'sessions', html: `Stateless OpenAI requests mapped onto stateful chats with cumulative prefix hashes. Continue, fork, replay-tail, edit, revert and compaction.` },
-  { name: 'media', html: `Images and files in (SHA-256 upload cache, vision fallback); generated files out (content-addressed blob store, <code>/files/:id</code>, <code>x_webbridge.files[]</code>).` },
-  { name: 'auth', html: `Encrypted credential vault, state machine (ACTIVE/REFRESHING/EXPIRED/CHALLENGED), silent refresh, cookie rotation, keepalive and one-click re-auth.` },
-  { name: 'router', html: `Per-account token buckets + concurrency semaphores, AIMD limit learning, circuit breakers, session affinity, jitter, failover and model aliases.` },
-  { name: 'orchestrator', html: `Opt-in <code>swarm/auto</code>: planner → DAG → parallel workers → synthesizer. L1 balancing is always on; L3 is experimental.` },
+  { name: 'core / pipeline', html: `<code>normalize -> attachments -> tools -> sessions -> router -> adapter -> stream -> record</code>. Every stage is injectable; the TUI, CLI, and gateway share one path.` },
+  { name: 'tools', html: `Emulated function calling: text protocol in, streaming state machine out, JSON repair with schema validation, and hidden corrective turns.` },
+  { name: 'sessions', html: `Stateless OpenAI requests mapped onto stateful chats using cumulative prefix hashes. Continue, fork, replay-tail, edit, revert, and compaction.` },
+  { name: 'media', html: `Images and files in (SHA-256 cache and vision fallback); generated files out (content-addressed blob store, <code>/files/:id</code>, <code>x_aibridge.files[]</code>).` },
+  { name: 'auth', html: `Encrypted credential vault, state machine (ACTIVE/REFRESHING/EXPIRED/CHALLENGED), silent refresh, cookie rotation, keepalive, and one-click reauth.` },
+  { name: 'router', html: `Per-account token buckets, concurrency semaphores, AIMD limit learning, circuit breakers, session affinity, jitter, failover, and model aliases.` },
+  { name: 'orchestrator', html: `Opt-in <code>swarm/auto</code> planner, DAG execution, parallel workers, and synthesizer.` },
 ];
 
 const controlRows = [
   { name: 'GET /api/providers', html: `Adapter list with declared capabilities (vision, files, reasoning, context window).` },
-  { name: 'GET /api/accounts · POST · PATCH · DELETE', html: `Account pool health, auth state, one-key re-auth and enable/disable.` },
-  { name: 'GET /api/sessions · DELETE · export', html: `Inspect stateful sessions, export as JSON or Markdown, delete.` },
-  { name: 'GET /events (WebSocket)', html: `Live <code>request.started</code>, <code>request.chunk</code>, <code>tool.call</code>, <code>rate.limited</code>, <code>auth.expired</code> events with replay for late clients.` },
-  { name: 'GET /ui', html: `The bundled dashboard: Overview, Providers, Accounts, Sessions, Live Traffic, Runs, Files, Playground, Settings, Logs, Connect.` },
-  { name: 'GET/PUT /api/config · POST /api/keys', html: `Zod-validated config, hot reload, API key generation.` },
-  { name: 'GET /api/logs · /api/metrics', html: `Redacted structured logs with request IDs; counters, gauges, latency histograms (Prometheus text available).` },
-  { name: 'POST /capture', html: `Allowlisted, pairing-token-protected endpoint for a future browser extension.` },
+  { name: 'GET /api/accounts, POST, PATCH, DELETE', html: `Account pool health, auth state, reauth trigger, and enable or disable.` },
+  { name: 'GET /api/sessions, DELETE, export', html: `Inspect stateful sessions, export JSON or Markdown, or delete.` },
+  { name: 'GET /events (WebSocket)', html: `Live <code>request.started</code>, <code>request.chunk</code>, <code>tool.call</code>, <code>rate.limited</code>, and <code>auth.expired</code> events with replay.` },
+  { name: 'GET /ui', html: `Bundled offline dashboard: Overview, Providers, Accounts, Sessions, Live Traffic, Runs, Files, Playground, Settings, Logs, and Connect.` },
+  { name: 'GET/PUT /api/config, POST /api/keys', html: `Zod-validated config with hot reload and local API key generation.` },
+  { name: 'GET /api/logs, /api/metrics', html: `Redacted structured logs with request ids, counters, gauges, and latency histograms.` },
+  { name: 'POST /capture', html: `Allowlisted endpoint protected by a pairing token for browser extensions.` },
 ];
 
 const gwRows = [
   {
     name: 'POST /v1/chat/completions',
-    html: `OpenAI chat completions. <code>"stream": true</code> streams SSE <code>data:</code> chunks ending with <code>data: [DONE]</code>; <code>"stream": false</code> returns a single completion object.`,
+    html: `OpenAI chat completions. <code>"stream": true</code> emits SSE <code>data:</code> chunks ending with <code>data: [DONE]</code>; <code>"stream": false</code> returns one completion object.`,
   },
   {
     name: 'GET /v1/models',
-    html: `Your captured providers’ models as an OpenAI <code>object: "list"</code>, ids shaped <code>provider/model</code>.`,
+    html: `Registered models formatted as an OpenAI <code>object: "list"</code> with ids shaped <code>provider/model</code>.`,
   },
   {
-    name: 'GET /health · GET /ui',
-    html: `Liveness probe and the bundled web dashboard. The daemon also exposes <code>/events</code> (WebSocket) and <code>/api/*</code> (control plane).`,
+    name: 'GET /health, GET /ui',
+    html: `Liveness probe and offline dashboard. Control routes live under <code>/api/*</code> and WebSocket events under <code>/events</code>.`,
   },
 ];
 
 const troubleshooting: FaqItem[] = [
   {
     question: '401, session expired',
-    html: `<p>Re-authenticate that provider (<code>aibridge login &lt;provider&gt;</code>), then call again. Left alone, the gateway flags the session invalid and re-opens the login window for you.</p>`,
+    html: `<p>Re-authenticate that provider with <code>aibridge login &lt;provider&gt;</code>, then retry. When left to the gateway, stale sessions are invalidated automatically and the browser flow re-opens.</p>`,
   },
   {
-    question: 'z.ai captcha',
-    html: `<p>chat.z.ai sits behind a WAF and its chat endpoint expects a browser-minted captcha token. A captured session validates, but plain-HTTP completions answer <code>FRONTEND_CAPTCHA_REQUIRED</code> — use the z.ai web UI until the token flow is automated.</p>`,
+    question: 'Z.ai captcha',
+    html: `<p>chat.z.ai sits behind Aliyun Captcha V3: plain HTTP answers <code>FRONTEND_CAPTCHA_REQUIRED</code> and browser runs can trigger an interactive jigsaw puzzle. aibridge never forges captchas; check the <a href="${b('/providers')}">providers matrix</a> for current live status.</p>`,
   },
   {
-    question: 'qwen page updated itself',
-    html: `<p>Qwen’s SPA checks a version header. The client pins the version it captured; if the site ships a new one under you, a relogin re-syncs the header. If Qwen’s WAF then answers with <code>FAIL_SYS_USER_VALIDATE</code>, the web UI asks for the same captcha — the adapter surfaces that error instead of returning an empty reply.</p>`,
+    question: 'Qwen version or WAF challenge',
+    html: `<p>Qwen's SPA checks a version header (<code>0.3.74</code>) and rotates access tokens roughly every 15 minutes. Re-login refreshes the capture. When Aliyun Baxia answers with <code>FAIL_SYS_USER_VALIDATE</code> or a slider challenge, the adapter surfaces a clear error instead of an empty reply.</p>`,
   },
   {
     question: 'DeepSeek dies overnight',
-    html: `<p>Web-issued DeepSeek tokens live roughly a day, so expect a relogin dance more often here. The proof-of-work step is solved in a wasm worker off the critical path, so the first request just runs a beat slower.</p>`,
+    html: `<p>Web-issued DeepSeek tokens last roughly a day. Re-login when prompted; proof-of-work runs in a bundled local wasm worker, so the first request takes a brief pause.</p>`,
   },
   {
-    question: 'a capture that hangs',
-    html: `<p>Keep the login window open and visible until the chat UI has fully rendered, then wait for the capture line. If it still hangs, <code>aibridge doctor</code> tells you which stage failed.</p>`,
+    question: 'Browser capture hangs or misses cookies',
+    html: `<p>Run <code>aibridge doctor</code> to check detected browsers and CDP port status. On Chrome/Brave with Google app-bound cookies, launch with remote debugging enabled and use <code>aibridge login &lt;provider&gt; --from-chrome</code>.</p>`,
   },
 ];
 ---
 
 <Base
   title="Docs, aibridge"
-  description="aibridge documentation: quickstart, CLI reference, gateway endpoints, provider status, troubleshooting and security notes."
+  description="aibridge documentation: quickstart, CLI reference, gateway endpoints, architecture, control plane, configuration, troubleshooting, and security."
   active="docs"
 >
   <section class="page-head">
     <div class="wrap">
       <h1 data-rise>One page, everything the gateway does</h1>
       <p class="lede" data-rise style="--d:60ms">
-        Install, commands, endpoints, provider status, and what to do when a
-        session dies, typed the same way as the landing page.
+        Install, commands, endpoints, configuration, troubleshooting, and security notes for serving local OpenAI-compatible chat APIs.
       </p>
-      <nav class="toc" aria-label="On this page" data-rise style="--d:120ms">
-        <a href="#quickstart">quickstart</a>
-        <a href="#cli">cli</a>
-        <a href="#gateway">gateway</a>
-        <a href="#architecture">architecture</a>
-        <a href="#tools">tools</a>
-        <a href="#control">control plane</a>
-        <a href="#configuration">configuration</a>
-        <a href="#providers">providers</a>
-        <a href="#troubleshooting">troubleshooting</a>
-        <a href="#security">security</a>
+      <nav class="toc" aria-label="On this page" data-rise style="--d:100ms">
+        <a href="#quickstart">Quickstart</a>
+        <a href="#cli">CLI</a>
+        <a href="#gateway">Gateway</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#tools">Tools</a>
+        <a href="#control">Control plane</a>
+        <a href="#configuration">Configuration</a>
+        <a href="#providers">Providers</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+        <a href="#security">Security</a>
+        <a href="#assistant">Assistant</a>
       </nav>
-      <div class="code" data-reveal>
+      <div class="graphite code mt-6" data-reveal>
         <div class="code-head">
-          <span class="code-label"><span class="sign">$</span>aibridge login qwen</span>
-          <CopyButton client:load className="code-copy" label="copy" text={quickstartCmd} />
+          <span class="code-label"><span class="sign">$</span>quickstart</span>
+          <CopyButton client:load onDark className="code-copy" label="Copy" text={quickstartCmd} />
         </div>
-        <pre><code><span class="t-dim"># 1  install, Node 20 or newer</span>
+        <pre><code><span class="t-dim"># 1  install (Node 20 or newer)</span>
 $ npm i -g aibridge
 
-<span class="t-dim"># 2  login, a real browser window opens; sign in as you</span>
-$ aibridge login qwen
+<span class="t-dim"># 2  log in using your installed Chrome, Brave, or Edge</span>
+$ aibridge login deepseek
 $ aibridge serve --port 8787
 
-<span class="t-dim"># 3  first call, straight from the shell</span>
+<span class="t-dim"># 3  send a first call straight from the shell</span>
 $ aibridge call longcat -p <span class="t-signal">"ping"</span></code></pre>
       </div>
     </div>
@@ -175,73 +174,64 @@ $ aibridge call longcat -p <span class="t-signal">"ping"</span></code></pre>
   <div class="wrap doc-grid">
     <div class="doc-main">
       <ol class="doc-sections">
-        <!-- quickstart -->
         <li class="doc-part">
           <section class="section" id="quickstart" aria-labelledby="qs-title">
             <div class="section-head" data-reveal>
               <h2 id="qs-title">From install to first completion</h2>
             </div>
-            <div class="code" data-reveal>
+            <div class="graphite code" data-reveal>
               <div class="code-head">
                 <span class="code-label"><span class="sign">$</span>aibridge models</span>
-                <CopyButton client:load className="code-copy" label="copy" text={'aibridge models'} />
+                <CopyButton client:load onDark className="code-copy" label="Copy" text="aibridge models" />
               </div>
               <pre><code><span class="t-dim"># one id per line, shaped provider/model</span>
-qwen/qwen3.8-max
-qwen/qwen3.7-max
-qwen/qwen3.7-plus
+longcat/longcat-chat
 deepseek/deepseek-chat
-<span class="t-dim"># 97 more, 101 in all</span></code></pre>
+deepseek/deepseek-reasoner
+gemini/gemini-flash
+<span class="t-dim"># {TOTAL_MODELS - 4} more, {TOTAL_MODELS} in all</span></code></pre>
             </div>
             <div class="doc-prose mt-5" data-reveal>
               <p>
-                Sessions persist until you remove them with
-                <code>aibridge logout &lt;provider&gt;</code>. If one dies mid-week, the
-                gateway notices on its own and asks you back through a login window.
+                Sessions persist in <code>~/.aibridge</code> until you remove them with <code>aibridge logout &lt;provider&gt;</code>. When one expires mid-week, the gateway flags it and guides you back through login.
               </p>
             </div>
           </section>
         </li>
 
-        <!-- cli -->
         <li class="doc-part">
           <section class="section" id="cli" aria-labelledby="cli-title">
             <div class="section-head" data-reveal>
-              <h2 id="cli-title">Ten commands, no configuration file</h2>
+              <h2 id="cli-title">Ten commands, zero config file</h2>
             </div>
             <div data-reveal>
               <DocsTable
                 caption="aibridge CLI commands and what each one does."
-                head={['command', 'what it does']}
+                head={['Command', 'What it does']}
                 rows={cliRows}
               />
             </div>
           </section>
         </li>
 
-        <!-- gateway -->
         <li class="doc-part">
           <section class="section" id="gateway" aria-labelledby="gw-title">
             <div class="section-head" data-reveal>
-              <h2 id="gw-title">Two endpoints, one dialect</h2>
+              <h2 id="gw-title">OpenAI endpoints, verbatim shapes</h2>
             </div>
             <div data-reveal>
               <DocsTable
                 caption="HTTP endpoints served by the aibridge gateway."
-                head={['endpoint', 'behavior']}
+                head={['Endpoint', 'Behavior']}
                 rows={gwRows}
               />
             </div>
             <div class="doc-prose mt-6" data-reveal>
               <p>
-                Everything is the plain OpenAI shape: request bodies, SSE framing, finish
-                reasons, error objects. Nothing downstream needs to know aibridge
-                exists. Auth is accepted but not enforced; the port binds
-                <code>127.0.0.1</code>, and <code>authorization: bearer aibridge</code> is
-                the convention.
+                Request bodies, SSE framing, finish reasons, and error objects follow the plain OpenAI dialect. The server binds to <code>127.0.0.1</code> and accepts <code>authorization: bearer aibridge</code> by convention.
               </p>
             </div>
-            <div class="code mt-5" data-reveal>
+            <div class="graphite code mt-5" data-reveal>
               <div class="code-head">
                 <span class="code-label"><span class="sign">$</span>POST /v1/chat/completions</span>
               </div>
@@ -250,47 +240,42 @@ deepseek/deepseek-chat
           </section>
         </li>
 
-        <!-- architecture -->
         <li class="doc-part">
           <section class="section" id="architecture" aria-labelledby="arch-title">
             <div class="section-head" data-reveal>
               <h2 id="arch-title">The pipeline behind one request</h2>
               <p class="lede">
-                Adapters are the only code that knows a website’s endpoints. Everything
-                else — tools, sessions, streaming, routing — is shared by every provider.
+                Adapters are the only code aware of a website’s endpoints. Tools, sessions, streaming, and routing are shared across every provider.
               </p>
             </div>
             <div data-reveal>
               <DocsTable
                 caption="Core services and what each one owns."
-                head={['service', 'responsibility']}
+                head={['Service', 'Responsibility']}
                 rows={archRows}
               />
             </div>
-            <div class="code mt-5" data-reveal>
+            <div class="graphite code mt-5" data-reveal>
               <div class="code-head">
                 <span class="code-label"><span class="sign">$</span>pipeline</span>
               </div>
               <pre><code><span class="t-dim">// every stage is injectable and testable offline</span>
-normalize  → attachments  → tools  → sessions  → router
-          → adapter  → stream translator  → record
+normalize  -&gt; attachments  -&gt; tools  -&gt; sessions  -&gt; router
+           -&gt; adapter  -&gt; stream translator  -&gt; record
 <span class="t-signal">IN </span> OpenAI request          <span class="t-signal">OUT</span> OpenAI chunks / completion</code></pre>
             </div>
           </section>
         </li>
 
-        <!-- tools -->
         <li class="doc-part">
           <section class="section" id="tools" aria-labelledby="tools-title">
             <div class="section-head" data-reveal>
               <h2 id="tools-title">Tool calling on a text-only chat</h2>
               <p class="lede">
-                A web chat only exchanges text, so the bridge teaches the model a small protocol
-                and translates it back into <code>delta.tool_calls</code>. Malformed calls are repaired
-                or retried with a hidden corrective turn — the harness never sees the scar.
+                Web chats exchange plain text, so the bridge injects a compact XML protocol and parses responses back into <code>delta.tool_calls</code> with JSON repair and schema validation.
               </p>
             </div>
-            <div class="code" data-reveal>
+            <div class="graphite code" data-reveal>
               <div class="code-head">
                 <span class="code-label"><span class="sign">$</span>wire protocol</span>
               </div>
@@ -300,107 +285,89 @@ normalize  → attachments  → tools  → sessions  → router
 &lt;/tool_call&gt;
 
 <span class="t-dim"># what the harness receives</span>
-&lbrace;"choices":[&lbrace;"delta":&lbrace;"tool_calls":[&lbrace;"index":0,"id":"call_…",
+&lbrace;"choices":[&lbrace;"delta":&lbrace;"tool_calls":[&lbrace;"index":0,"id":"call_...",
   "type":"function","function":&lbrace;"name":"read_file","arguments":"&lbrace;\\"path\\":\\"/tmp/a\\"&rbrace;"&rbrace;&rbrace;]&rbrace;&rbrace;],
- "finish_reason":"tool_calls"}</code></pre>
+ "finish_reason":"tool_calls"&rbrace;</code></pre>
             </div>
             <div class="doc-prose mt-5" data-reveal>
               <p>
-                The parser holds back at most the length of the opening tag, streams arguments
-                incrementally, tolerates markdown fences, repairs trailing commas and coerces
-                obvious type mismatches against the tool’s JSON Schema. <code>tool_choice</code>
-                supports <code>none</code>, <code>auto</code>, <code>required</code> and named tools;
-                oversized tool sets fall back to one-line descriptions plus a built-in
-                <code>describe_tool</code> meta-tool the bridge resolves itself.
+                The streaming parser holds back only the opening tag length, strips markdown fences, repairs trailing commas, and coerces obvious type mismatches against the tool schema. <code>tool_choice</code> supports <code>none</code>, <code>auto</code>, <code>required</code>, and named tools.
               </p>
             </div>
           </section>
         </li>
 
-        <!-- control plane -->
         <li class="doc-part">
           <section class="section" id="control" aria-labelledby="ctl-title">
             <div class="section-head" data-reveal>
               <h2 id="ctl-title">One control plane, two interfaces</h2>
               <p class="lede">
-                The terminal dashboard and the web dashboard are thin clients of the same REST/WS
-                API. Features land once and appear in both. The web UI lives at
-                <code>http://127.0.0.1:8787/ui</code> after <code>aibridge serve</code>.
+                The Ink TUI and the browser dashboard at <code>http://127.0.0.1:8787/ui</code> are thin clients of the same local REST and WebSocket API.
               </p>
             </div>
             <div data-reveal>
               <DocsTable
                 caption="Control API surface served by the daemon."
-                head={['endpoint', 'behavior']}
+                head={['Endpoint', 'Behavior']}
                 rows={controlRows}
               />
             </div>
             <div class="callout mt-5" data-reveal>
-              <span class="ca-icon" aria-hidden="true">#</span>
+              <span class="ca-mark" aria-hidden="true">
+                <Info className="size-5" />
+              </span>
               <p>
-                <strong>Local by design.</strong> The daemon binds to <code>127.0.0.1</code>.
-                Control routes require a per-session token and reject non-loopback hosts;
-                <code>/v1</code> accepts an optional generated API key. Set
-                <code>server.apiKeys</code> in the config to require it.
+                <strong>Local by design.</strong> Control routes require the per-session <code>x-aibridge-token</code> header and reject non-loopback hosts. <code>/v1</code> accepts an optional generated API key configured under <code>server.apiKeys</code>.
               </p>
             </div>
           </section>
         </li>
 
-        <!-- config -->
         <li class="doc-part">
           <section class="section" id="configuration" aria-labelledby="cfg-title">
             <div class="section-head" data-reveal>
-              <h2 id="cfg-title">Configuration, with defaults for everything</h2>
+              <h2 id="cfg-title">Configuration with sensible defaults</h2>
             </div>
             <div class="doc-prose" data-reveal>
               <p>
-                <code>~/.aibridge/config.yaml</code> (or <code>WEBBRIDGE_HOME</code>) is validated
-                with Zod and hot-reloaded. A missing file is a fully valid default config. Both YAML
-                and JSON are accepted.
+                <code>~/.aibridge/config.yaml</code> (or <code>AIBRIDGE_HOME</code>) is validated with Zod and hot-reloaded. A missing file is a valid default configuration. Both YAML and JSON are accepted.
               </p>
             </div>
-            <div class="code mt-5" data-reveal>
+            <div class="graphite code mt-5" data-reveal>
               <div class="code-head">
                 <span class="code-label"><span class="sign">$</span>~/.aibridge/config.yaml</span>
               </div>
               <pre><code><span class="t-dim"># every field has a default</span>
-server:   &lbrace; host: 127.0.0.1, port: 4141, apiKeys: [] &rbrace;
-session:  &lbrace; ttlMinutes: 120, maxPerAccount: 8, keepRemoteHistory: false &rbrace;
-tools:    &lbrace; defaultProfile: xml-json, maxRepairRetries: 2, streamArguments: true &rbrace;
-reasoning:&lbrace; output: reasoning_content &rbrace;   <span class="t-dim"># reasoning_content | inline | hidden</span>
-limits:   &lbrace; default: &lbrace; rpm: 20, concurrency: 2 &rbrace;, jitterMs: [150, 900] &rbrace;
-routing:  &lbrace; failover: &lbrace; enabled: false, groups: ["coder"] &rbrace; &rbrace;
+server:       &lbrace; host: 127.0.0.1, port: 8787, apiKeys: [] &rbrace;
+session:      &lbrace; ttlMinutes: 120, maxPerAccount: 8, keepRemoteHistory: false &rbrace;
+tools:        &lbrace; defaultProfile: xml-json, maxRepairRetries: 2, streamArguments: true &rbrace;
+reasoning:    &lbrace; output: reasoning_content &rbrace;
+limits:       &lbrace; default: &lbrace; rpm: 20, concurrency: 2 &rbrace;, jitterMs: [150, 900] &rbrace;
+routing:      &lbrace; failover: &lbrace; enabled: false, groups: ["coder"] &rbrace; &rbrace;
 orchestrator: &lbrace; enabled: false, maxNodes: 8 &rbrace;
-auth:     &lbrace; captureMethod: managed-browser, keepalive: true &rbrace;
-privacy:  &lbrace; logPrompts: false, redact: ["authorization", "cookie", "set-cookie"] &rbrace;</code></pre>
+auth:         &lbrace; captureMethod: managed-browser, keepalive: true &rbrace;
+privacy:      &lbrace; logPrompts: false, redact: ["authorization", "cookie", "set-cookie"] &rbrace;</code></pre>
             </div>
           </section>
         </li>
 
-        <!-- providers -->
         <li class="doc-part">
           <section class="section" id="providers" aria-labelledby="pv-title">
             <div class="section-head" data-reveal>
-              <h2 id="pv-title">Live set and the capture jar</h2>
+              <h2 id="pv-title">Live set and beta adapters</h2>
               <p class="lede">
-                The same matrix as the
-                <a href={b('/providers')}>providers page</a>, at doc scale. Status is
-                honest by column: live means a captured session completed a live chat
-                stream; beta means completions are blocked upstream or still awaiting
-                verification.
+                The same matrix as the <a href={b('/providers')}>providers page</a>, sized for quick lookup inside the docs.
               </p>
             </div>
             <div data-reveal>
               <ProviderTable compact />
             </div>
             <p class="p-foot" data-reveal>
-              Field notes per provider ship in the repo: <a href={research}>research/providers/*.md</a>.
+              Field notes per provider ship in <a href={RESEARCH_URL}>research/providers/*.md</a>.
             </p>
           </section>
         </li>
 
-        <!-- troubleshooting -->
         <li class="doc-part">
           <section class="section" id="troubleshooting" aria-labelledby="ts-title">
             <div class="section-head" data-reveal>
@@ -410,47 +377,40 @@ privacy:  &lbrace; logPrompts: false, redact: ["authorization", "cookie", "set-c
           </section>
         </li>
 
-        <!-- security -->
         <li class="doc-part">
           <section class="section" id="security" aria-labelledby="sec-title">
             <div class="section-head" data-reveal>
-              <h2 id="sec-title">Know exactly what you’re holding</h2>
+              <h2 id="sec-title">Know exactly what you hold</h2>
             </div>
             <div data-reveal-group class="stack-l">
               <div class="callout is-warn" data-reveal>
-                <span class="ca-icon" aria-hidden="true">#</span>
+                <span class="ca-mark" aria-hidden="true">
+                  <ShieldAlert className="size-5" />
+                </span>
                 <p>
-                  <strong>Tokens rest on disk.</strong> Captured sessions (cookies and
-                  JWTs) are stored in <code>~/.aibridge</code>, in the open. Treat that
-                  folder like an SSH key: no syncing it into backups you don’t control,
-                  no sharing it, and <code>aibridge logout</code> to wipe a capture
-                  cleanly.
+                  <strong>Tokens rest on disk.</strong> Captured cookies and JWTs live inside <code>~/.aibridge</code> with restricted permissions (<code>0600</code>). Treat that directory like an SSH key: never commit it, sync it blindly, or share it.
                 </p>
               </div>
               <div class="callout" data-reveal>
-                <span class="ca-icon" aria-hidden="true">#</span>
+                <span class="ca-mark" aria-hidden="true">
+                  <Info className="size-5" />
+                </span>
                 <p>
-                  <strong>The gateway is local-only.</strong> It binds to
-                  <code>127.0.0.1</code>, so nothing outside your machine can reach it,
-                  and anything inside your machine can. Don’t tunnel the port, don’t put
-                  it behind a public proxy.
+                  <strong>The gateway is loopback-only.</strong> It binds to <code>127.0.0.1</code> so outside networks cannot reach it. Do not expose the port on a public interface or reverse proxy.
                 </p>
               </div>
               <div class="callout" data-reveal>
-                <span class="ca-icon" aria-hidden="true">#</span>
+                <span class="ca-mark" aria-hidden="true">
+                  <Info className="size-5" />
+                </span>
                 <p>
-                  <strong>Personal use, your responsibility.</strong> aibridge is not
-                  affiliated with any listed provider, and what you transmit through
-                  your captured sessions is bound by each provider’s terms of service.
-                  Use it like the personal browser extension of your own workflow, not
-                  as a traffic farm.
+                  <strong>Personal use, your responsibility.</strong> aibridge is not affiliated with any listed provider. Traffic through your sessions remains governed by each provider’s terms of service.
                 </p>
               </div>
             </div>
           </section>
         </li>
 
-        <!-- the assistant on this page -->
         <li class="doc-part">
           <section class="section" id="assistant" aria-labelledby="as-title">
             <div class="section-head" data-reveal>
@@ -458,20 +418,13 @@ privacy:  &lbrace; logPrompts: false, redact: ["authorization", "cookie", "set-c
             </div>
             <div class="doc-prose" data-reveal>
               <p>
-                The panel in the corner is the same thing this project builds, aimed at
-                itself. It probes your local gateway first: run{" "}
-                <code>aibridge serve</code> and it answers through the sessions you
-                already captured, and its header says so. With no gateway listening it
-                falls back to a public, keyless model so the page stays useful offline;
-                it never sends it anything this page doesn’t already print.
+                Click <strong>Ask docs</strong> in the bottom-right corner to probe your local gateway first. Run <code>aibridge serve</code> and it answers through your own captured sessions; with no gateway listening, it falls back to a public keyless endpoint.
               </p>
             </div>
-            <div class="doc-prose" data-reveal>
-              <div class="install">
-                <span class="sign" aria-hidden="true">$</span>
-                <code>aibridge serve</code>
-                <CopyButton client:load label="copy" text="aibridge serve" />
-              </div>
+            <div class="install mt-5" data-reveal>
+              <span class="sign" aria-hidden="true">$</span>
+              <code>aibridge serve</code>
+              <CopyButton client:load label="Copy" text="aibridge serve" />
             </div>
           </section>
         </li>
@@ -479,17 +432,18 @@ privacy:  &lbrace; logPrompts: false, redact: ["authorization", "cookie", "set-c
     </div>
 
     <aside class="toc-aside" aria-label="On this page">
-      <a href="#quickstart">quickstart</a>
-      <a href="#cli">cli</a>
-      <a href="#gateway">gateway</a>
-      <a href="#architecture">architecture</a>
-      <a href="#tools">tools</a>
-      <a href="#control">control plane</a>
-      <a href="#configuration">configuration</a>
-      <a href="#providers">providers</a>
-      <a href="#troubleshooting">troubleshooting</a>
-      <a href="#security">security</a>
-      <a href="#assistant">assistant</a>
+      <p class="toc-aside-title">On this page</p>
+      <a href="#quickstart">Quickstart</a>
+      <a href="#cli">CLI</a>
+      <a href="#gateway">Gateway</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#tools">Tools</a>
+      <a href="#control">Control plane</a>
+      <a href="#configuration">Configuration</a>
+      <a href="#providers">Providers</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+      <a href="#security">Security</a>
+      <a href="#assistant">Assistant</a>
     </aside>
   </div>
 </Base>

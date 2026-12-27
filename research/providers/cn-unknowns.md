@@ -1,6 +1,6 @@
 # CN "Unknowns" — Tencent AI Studio (Hunyuan), Xiaomi MiMo, LongCat
 
-Research date: 2026-10-26 · for `websession` (browser-login → capture session → call site HTTP endpoints)
+Research date: 2026-10-26 · for `aibridge` (browser-login → capture session → call site HTTP endpoints)
 Methods: direct `fetch` of HTML/JS bundles via Code Mode (bundle regex mining), GitHub API repo search, unauth upstream probes.
 ⚠️ `websearch` integration returned zero results for every query (tool appears broken this session); all claims below come from **direct fetches of the sites/bundles/UTF-8 raw GitHub files** unless marked otherwise.
 
@@ -94,7 +94,7 @@ Chat core (mapped via `apiType` enum → `a.y` dict in module 32813):
 ### B5. Bundle evidence (main.41a56ba0.chunk.js, 751 KB)
 - Endpoints: `/fastchat`, `/open-apis/chat`, `/open-apis/bot/chat`, `/open-apis/chat/liveKit`, `/open-apis/asr`, `/open-apis/tts`, `/open-apis/user`, `/open-apis/user/mimo-claw/channel-login`, `/open-apis/re* (dialog/chat/react/contact/resource/agreement/event)`, `/chat/dialog/metrics/save`, `/mimo-claw/{create,status,quotaUsage,tokenPlanUsage,apiKeyUsage,bindApiKey,unbindApiKey,resetTokenPlanKey,destroy,restart,repair,reset,archive-url}`.
 - Domains: `https://platform.xiaomimimo.com` (exec Platform), `https://ultraspeed.xiaomimimo.com`, `http://mimo.mi.ai.srv` (internal), `https://mimo.mi.com`.
-- Studio = agent platform with built-in "claw" (openclaw-like) runtime bound to API key usage — its own surface is separate from the OpenAI API; simplest websession target might be Studio's `/fastchat` UI 🔒 but the **official free-ai/bootstrap path needs no browser at all**.
+- Studio = agent platform with built-in "claw" (openclaw-like) runtime bound to API key usage — its own surface is separate from the OpenAI API; simplest aibridge target might be Studio's `/fastchat` UI 🔒 but the **official free-ai/bootstrap path needs no browser at all**.
 
 ### B6. Request/response shape (from repo code, ✅)
 `{model: "mimo-auto"|ids, messages[], stream:true}` → SSE OpenAI chunks incl. `reasoning_content`, usage w/ cached_tokens. Headers as B3. No cookies.
@@ -151,7 +151,7 @@ Full `/api/v1/*` surface (sampled chunks): `/api/v1/agent` (main SSE carrier use
 
 ---
 
-## Cross-cutting notes for `websession`
+## Cross-cutting notes for `aibridge`
 - Provider traits: Tencent = OAuth+cookie+X-Token heavy, SSE bespoke payload; MiMo = official OpenAI-compatible + free bootstrap (no browser needed); LongCat = cookie-only or zero-auth, keep-alive SSE custom.
 - Keep report segments `NEEDS LIVE CAPTURE` marked above; they resolve in one browser session each.
 - Suggested skill order in the package: B (MiMo) → C (LongCat oversea) → A-CodeBuddy (free hy3) → A-Studio web (highest effort).

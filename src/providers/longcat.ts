@@ -142,43 +142,43 @@ export const longcatProvider: ProviderDefinition = {
       regenerate: 0,
     };
 
-    const resp = await http(LONGCAT_CHAT_URL, {
-      auth,
-      headers: { ...LONGCAT_HEADERS, ...(auth?.headers ?? {}) },
-      json: body,
-      signal: opts.signal,
-    });
-    if (resp.status === 401 || resp.status === 403) {
-      throw new ProviderRequestError("longcat", `HTTP ${resp.status}: blocked`, resp.status);
-    }
-
-    // Oversea failure mode: HTTP 200 + JSON body {"code":429|501,...} instead
-    // of SSE. Content-type check first; search events can't be trusted blind.
-    const ctype = resp.headers.get("content-type") ?? "";
-    if (!resp.ok || ctype.includes("application/json")) {
-      const t = await resp.text().catch(() => "");
-      let code = resp.status;
-      let message = t.slice(0, 300);
-      try {
-        const j = JSON.parse(t) as { code?: number; message?: string };
-        if (typeof j.code === "number") code = j.code;
-        message = j.message ?? message;
-      } catch { /* keep raw text */ }
-      if (code === 429) {
-        throw new ProviderRequestError(
-          "longcat",
-          `IP-level rate limit: "${message}". Back off >60 s; serialize subsequent calls. (HTTP 200 body-code 429)`,
-          429,
-          t,
-        );
-      }
-      throw new ProviderRequestError("longcat", `HTTP ${resp.status} body-code ${code}: ${message}`, resp.status, t);
-    }
-
     // Empty-junk retry (upstream can return 200 + no content): the reference
     // implementation retries empty outputs. One silent retry, only if nothing
     // was emitted, is safe for the consumer.
     for (let attempt = 0; attempt < 2; attempt++) {
+      const resp = await http(LONGCAT_CHAT_URL, {
+        auth,
+        headers: { ...LONGCAT_HEADERS, ...(auth?.headers ?? {}) },
+        json: body,
+        signal: opts.signal,
+      });
+      if (resp.status === 401 || resp.status === 403) {
+        throw new ProviderRequestError("longcat", `HTTP ${resp.status}: blocked`, resp.status);
+      }
+
+      // Oversea failure mode: HTTP 200 + JSON body {"code":429|501,...} instead
+      // of SSE. Content-type check first; search events can't be trusted blind.
+      const ctype = resp.headers.get("content-type") ?? "";
+      if (!resp.ok || ctype.includes("application/json")) {
+        const t = await resp.text().catch(() => "");
+        let code = resp.status;
+        let message = t.slice(0, 300);
+        try {
+          const j = JSON.parse(t) as { code?: number; message?: string };
+          if (typeof j.code === "number") code = j.code;
+          message = j.message ?? message;
+        } catch { /* keep raw text */ }
+        if (code === 429) {
+          throw new ProviderRequestError(
+            "longcat",
+            `IP-level rate limit: "${message}". Back off >60 s; serialize subsequent calls. (HTTP 200 body-code 429)`,
+            429,
+            t,
+          );
+        }
+        throw new ProviderRequestError("longcat", `HTTP ${resp.status} body-code ${code}: ${message}`, resp.status, t);
+      }
+
       let emitted = false;
       try {
         for await (const chunk of streamOversea(resp, opts, thinking)) {
@@ -186,12 +186,12 @@ export const longcatProvider: ProviderDefinition = {
           yield chunk;
         }
       } catch (err) {
-        // rate limit (429) and content filter (451) are deterministic — never retried
+        // rate limit (429), content filter (451), and caller aborts are deterministic — never retried
         const status = err instanceof ProviderRequestError ? err.status : undefined;
-        if (emitted || attempt === 1 || status === 429 || status === 451) throw err;
+        if (emitted || attempt === 1 || opts.signal?.aborted || status === 429 || status === 451) throw err;
         continue;
       }
-      if (emitted || attempt === 1) return;
+      if (emitted || attempt === 1 || opts.signal?.aborted) return;
     }
   },
 };

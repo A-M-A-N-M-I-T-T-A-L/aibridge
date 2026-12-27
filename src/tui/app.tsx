@@ -25,8 +25,6 @@ export function App(): ReactNode {
   const [saved, setSaved] = useState<string[]>([]);
   const [probe, setProbe] = useState<Record<string, Probe>>({});
   const [gateway, setGateway] = useState<DaemonHandle | null>(null);
-  const gatewayRef = { current: gateway };
-  void gatewayRef;
 
   const [loginPid, setLoginPid] = useState("");
   const [loginRunning, setLoginRunning] = useState(false);
@@ -160,6 +158,7 @@ export function App(): ReactNode {
             pid={selectedPid}
             name={selected.name}
             loginUrl={selected.loginUrl}
+            anonymous={selected.anonymous}
             running={loginRunning && loginPid === selectedPid}
             lines={loginPid === selectedPid ? loginLines : []}
             result={loginPid === selectedPid ? loginResult : undefined}
@@ -169,6 +168,7 @@ export function App(): ReactNode {
         {view === "serve" ? (
           <ServeScreen
             areaRows={areaRows}
+            gateway={gateway}
             onBack={() => setView("dashboard")}
             onGateway={setGateway}
           />
@@ -218,7 +218,7 @@ function statusFor(id: string, saved: string[], probe: Record<string, Probe>): {
     return { s: "◈ saved", c: TUI.amber };
   }
   if (p.anonymous) return { s: "◇ no browser login", c: TUI.violet };
-  if (p.beta) return { s: "◌ beta/roadmap", c: TUI.dim };
+  if (p.beta) return { s: "◌ beta", c: TUI.dim };
   return { s: "◌ login required", c: TUI.dim };
 }
 
@@ -228,7 +228,7 @@ function Dashboard({ sel, saved, probe }: { sel: number; saved: string[]; probe:
       <Box marginBottom={0}>
         <Text> </Text>
         <Text dimColor>select a provider and press ⏎ to chat — models resolve like </Text>
-        <Text color={TUI.amber}>qwen3-max</Text>
+        <Text color={TUI.amber}>qwen3.8-max</Text>
         <Text dimColor> or </Text>
         <Text color={TUI.amber}>zai/glm-5.4</Text>
       </Box>

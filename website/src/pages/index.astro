@@ -1,5 +1,7 @@
 ---
+import { ShieldCheck, Workflow } from 'lucide-react';
 import Base from '../layouts/Base.astro';
+import HeroField from '../components/HeroField.astro';
 import SessionCard from '../components/SessionCard.astro';
 import FlightTicker from '../components/site/FlightTicker';
 import ProviderField from '../components/site/ProviderField';
@@ -7,127 +9,222 @@ import ProviderTable from '../components/site/ProviderTable';
 import CodeTabs from '../components/site/CodeTabs';
 import CopyButton from '../components/site/CopyButton';
 import FaqAccordion, { type FaqItem } from '../components/site/FaqAccordion';
-import GlyphField from '../components/GlyphField.astro';
 import { b } from '../lib/base.js';
+import {
+  BETA_PROVIDERS,
+  LIVE_PROVIDERS,
+  RESEARCH_URL,
+  TOTAL_COMMANDS,
+  TOTAL_MODELS,
+  TOTAL_PROVIDERS,
+} from '../lib/providers';
 
-const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
+const liveNames = LIVE_PROVIDERS.map((p) => p.name[0]!.toUpperCase() + p.name.slice(1)).join(', ');
+const betaNames = BETA_PROVIDERS.map((p) => p.name[0]!.toUpperCase() + p.name.slice(1)).join(', ');
 
 const finePrint: FaqItem[] = [
   {
     question: 'Affiliated with them?',
-    html: `<p><strong>No.</strong> aibridge is an independent open-source tool, not affiliated with, endorsed by, or connected to Qwen, Z.ai, DeepSeek or any other provider it may support. It captures sessions you already hold and stays meant for personal use; what counts as fair use is defined by each provider’s terms of service, read them before automating anything.</p>`,
+    html: `<p><strong>No.</strong> aibridge is an independent open-source tool, not affiliated with, endorsed by, or connected to DeepSeek, Gemini, Claude, Qwen, Z.ai, or any other provider listed here. It captures sessions you already hold for personal use. Review each provider's terms of service before automating requests.</p>`,
   },
   {
     question: 'Where do sessions live?',
-    html: `<p>Locally, in <code>~/.aibridge</code>, your home directory, nothing cloud-side. Know what that means: <strong>captured cookies and tokens sit on disk</strong> in that folder, which makes it the most sensitive directory on your machine after your password manager. Don’t commit it, don’t share it, and run <code>aibridge logout &lt;provider&gt;</code> when a capture shouldn’t exist anymore.</p>`,
+    html: `<p>Locally, in <code>~/.aibridge</code> on your machine, never on a cloud server. Captured cookies and tokens rest on disk inside that directory, so treat it like an SSH key. Do not commit or share it, and run <code>aibridge logout &lt;provider&gt;</code> to delete a capture cleanly.</p>`,
   },
   {
     question: 'Why not a cloud relay?',
-    html: `<p>Because your traffic reaching the provider from your machine, with your session, is the whole point. No account to create, no relay to trust, no middleman server. The gateway binds to <code>127.0.0.1</code> and stays there.</p>`,
+    html: `<p>Your traffic reaches each provider directly from your own machine with your own session. There is no account to create, no relay to trust, and no middleman server. The gateway binds to <code>127.0.0.1</code> and stays there.</p>`,
   },
   {
     question: 'What can call it?',
-    html: `<p>Node.js ≥ 20 on macOS, Windows or Linux. Anything that can reach a URL: the openai SDK for Python or JS, curl, LangChain, agents, IDE plugins. Point a base URL at the gateway and pass any string as the key (<code>aibridge</code> is conventional).</p>`,
+    html: `<p>Node.js 20 or newer on macOS, Windows, or Linux. Anything that speaks OpenAI HTTP can connect: the official Python or JS SDK, curl, LangChain, coding agents, or editor extensions. Point the base URL at <code>http://127.0.0.1:8787/v1</code> and pass <code>aibridge</code> as the key.</p>`,
   },
 ];
 ---
 
 <Base>
-  <!-- hero: the head and the action beside the glyph field -->
   <section class="hero" aria-labelledby="hero-title">
-    <div class="wrap hero-grid">
+    <HeroField />
+    <div class="wrap hero-inner">
       <div class="hero-copy">
-        <h1 id="hero-title">
-          Log in once.
-          <span class="hero-second">Every chat you use becomes an OpenAI API.</span>
-        </h1>
+        <h1 id="hero-title">Log in once.<br />Every chat becomes an API.</h1>
         <p class="lede">
-          aibridge opens the browser window you already trust, captures the session your
-          account issues, and serves Qwen, Z.ai GLM, DeepSeek, Gemini, LongCat and more
-          from a local gateway on 127.0.0.1:8787.
+          aibridge captures your browser sessions and serves {TOTAL_PROVIDERS} AI chat providers from a local OpenAI-compatible gateway on 127.0.0.1:8787.
         </p>
+        <div class="hero-actions">
+          <a class="key key--primary" href={b('/docs#quickstart')}>Read the docs</a>
+          <a class="key" href={b('/providers')}>Browse providers</a>
+        </div>
         <div class="install">
           <span class="sign" aria-hidden="true">$</span>
           <code id="install-cmd">npm i -g aibridge</code>
-          <CopyButton client:load label="copy" text="npm i -g aibridge" />
+          <CopyButton client:load label="Copy" text="npm i -g aibridge" />
         </div>
-        <div class="hero-links">
-          <a href={b('/docs')}>read the docs</a>
-          <a href={b('/providers')}>provider field notes</a>
-        </div>
+        <p class="hero-meta">
+          Node 20 or newer, MIT license, sessions stay on your machine.
+        </p>
       </div>
-      <div class="session-figure">
-        <GlyphField />
+
+      <div class="hero-legend" aria-label="Gateway traffic legend">
+        <span class="legend-item">
+          <span class="legend-code is-raw">cookie</span>
+          <span>Browser session</span>
+        </span>
+        <span class="legend-item">
+          <span class="legend-code">200</span>
+          <span>OpenAI SSE route</span>
+        </span>
+        <span class="legend-item">
+          <span class="legend-code is-err">401</span>
+          <span>Auto reauth</span>
+        </span>
       </div>
     </div>
+  </section>
 
-    <!-- figures as a tool's output, under the hero's own fold -->
+  <section class="figures-band" aria-label="Registry summary">
     <div class="wrap">
       <dl class="figures" data-reveal>
         <div>
-          <dt class="stat-num">101</dt>
-          <dd class="stat-note">model ids, as <code>aibridge models</code> prints them</dd>
+          <dt class="stat-num">{TOTAL_MODELS}</dt>
+          <dd class="stat-note">model ids printed by <code>aibridge models</code></dd>
         </div>
         <div>
-          <dt class="stat-num">15</dt>
+          <dt class="stat-num">{TOTAL_PROVIDERS}</dt>
           <dd class="stat-note">providers on the registry</dd>
         </div>
         <div>
-          <dt class="stat-num">10</dt>
-          <dd class="stat-note">of them live, as the table below marks</dd>
+          <dt class="stat-num">{LIVE_PROVIDERS.length}</dt>
+          <dd class="stat-note">live end to end right now</dd>
         </div>
         <div>
-          <dt class="stat-num">10</dt>
-          <dd class="stat-note">commands, no config file</dd>
+          <dt class="stat-num">{TOTAL_COMMANDS}</dt>
+          <dd class="stat-note">CLI commands with zero config required</dd>
         </div>
       </dl>
     </div>
   </section>
 
-  <!-- the session at size -->
-  <section class="section" aria-labelledby="session-title">
+  <section class="section" aria-labelledby="mapping-title">
     <div class="wrap">
       <div class="section-head section-head-row" data-reveal>
-        <div>
-          <h2 id="session-title">Three steps. One browser window.</h2>
-        </div>
+        <h2 id="mapping-title">Every site dialect, one OpenAI stream</h2>
         <p class="lede">
-          No daemon accounts, no cloud tokens: a login, a capture, a port.
+          Adapters translate cookies, SSE frames, WebSockets, and reasoning deltas into the exact chunks your tools already expect.
         </p>
       </div>
-      <div class="split-session" data-reveal>
-        <SessionCard />
-        <div class="path" role="img" aria-label="The path of one call: the browser signs in, the provider serves, the gateway reshapes it, and your app speaks OpenAI.">
-<span class="node">+----------+</span>   <span class="node">+----------+</span>
-<span class="node">| browser  |</span><span class="wire-line">&gt;</span><span class="node">| provider |</span><span class="wire-line">&gt;</span>
-<span class="node">+----------+</span>   <span class="node">+----------+</span>
-      ^                          |
-      |   session captured        |
-      <span class="wire-line">+--------------------------+</span>
-      |                          |
-      <span class="wire-line">|</span>    <span class="node">+---------+</span>   <span class="node">+---------+</span>
-      <span class="wire-line">+---&gt;</span>  <span class="node">| gateway |</span><span class="wire-line">&gt;</span><span class="node">| your app |</span>
-           <span class="node">+---------+</span>   <span class="node">+---------+</span>
-                |
-                <span class="wire-line">v</span>
-           127.0.0.1:8787
+
+      <div class="graphite mapping" data-reveal>
+        <div class="mapping-bar">
+          <span><strong>Stream translator</strong> (adapter output to OpenAI SSE)</span>
+          <span>127.0.0.1:8787</span>
+        </div>
+        <div class="mapping-grid">
+          <div class="mapping-pane">
+            <div class="mapping-pane-head">
+              <span>provider-event.ts</span>
+              <span>upstream</span>
+            </div>
+            <pre><code><span class="t-dim">// normalized from site SSE or WSS</span>
+&lbrace;
+  <span class="t-signal">"provider"</span>: "deepseek",
+  <span class="t-signal">"reasoning"</span>: "checking headers...",
+<span class="mapping-line-hi">  <span class="t-signal">"content"</span>: "pong",</span>
+  <span class="t-signal">"tool_xml"</span>: "&lt;tool_call&gt;...&lt;/tool_call&gt;",
+  <span class="t-signal">"files"</span>: ["bl_chart_01"],
+  <span class="t-signal">"status"</span>: "done"
+&rbrace;</code></pre>
+          </div>
+
+          <div class="mapping-bridge" aria-hidden="true">
+            <svg viewBox="0 0 72 240" fill="none">
+              <path d="M0 44 C26 44, 46 44, 72 44" stroke="currentColor" stroke-opacity="0.32" stroke-width="1" />
+              <path d="M0 78 C28 78, 44 106, 72 106" stroke="currentColor" stroke-opacity="0.32" stroke-width="1" />
+              <path d="M0 112 C28 112, 44 74, 72 74" stroke="var(--color-accent-2)" stroke-width="1.5" />
+              <path d="M0 144 C28 144, 44 144, 72 144" stroke="currentColor" stroke-opacity="0.32" stroke-width="1" />
+              <path d="M0 176 C28 176, 44 178, 72 178" stroke="currentColor" stroke-opacity="0.32" stroke-width="1" />
+              <circle cx="4" cy="112" r="2.5" fill="var(--color-accent-2)" />
+              <circle cx="68" cy="74" r="2.5" fill="var(--color-accent-2)" />
+            </svg>
+          </div>
+
+          <div class="mapping-pane">
+            <div class="mapping-pane-head">
+              <span>chat.completion.chunk</span>
+              <span>POST /v1/chat/completions</span>
+            </div>
+            <pre><code><span class="t-dim">// emitted verbatim to any OpenAI SDK</span>
+data: &lbrace;
+  "model": <span class="t-signal">"deepseek/deepseek-chat"</span>,
+<span class="mapping-line-hi">  "delta": &lbrace; "content": <span class="t-signal">"pong"</span> &rbrace;,</span>
+  "delta": &lbrace; "reasoning_content": "..." &rbrace;,
+  "delta": &lbrace; "tool_calls": [&lbrace; ... &rbrace;] &rbrace;,
+  "x_aibridge": &lbrace; "files": ["bl_chart_01"] &rbrace;
+&rbrace;
+data: [DONE]</code></pre>
+          </div>
         </div>
       </div>
+    </div>
+  </section>
+
+  <section class="section section--ruled" aria-labelledby="session-title">
+    <div class="wrap">
+      <div class="section-head section-head-row" data-reveal>
+        <h2 id="session-title">Three steps. One browser window.</h2>
+        <p class="lede">
+          Reuses your installed Chrome, Brave, or Edge directly. No cloud tokens and no extra browser downloads.
+        </p>
+      </div>
+
+      <div class="split-session" data-reveal>
+        <SessionCard />
+        <figure class="cut diagram-panel" aria-label="Architecture diagram: browser session captured into local store, served by gateway on 127.0.0.1:8787 to your app">
+          <svg viewBox="0 0 420 260" fill="none" role="img" aria-label="Request flow from browser login to OpenAI app">
+            <rect x="20" y="28" width="152" height="58" rx="6" fill="var(--color-paper-2)" stroke="var(--color-rule-2)" />
+            <text x="96" y="53" text-anchor="middle" fill="var(--color-ink)" font-family="var(--font-display)" font-size="14" font-weight="600">Your browser</text>
+            <text x="96" y="72" text-anchor="middle" fill="var(--color-muted)" font-family="var(--font-outlier)" font-size="11">Chrome, Brave, Edge</text>
+
+            <rect x="248" y="28" width="152" height="58" rx="6" fill="var(--color-paper-2)" stroke="var(--color-rule-2)" />
+            <text x="324" y="53" text-anchor="middle" fill="var(--color-ink)" font-family="var(--font-display)" font-size="14" font-weight="600">Provider site</text>
+            <text x="324" y="72" text-anchor="middle" fill="var(--color-muted)" font-family="var(--font-outlier)" font-size="11">cookies / JWT / WSS</text>
+
+            <rect x="20" y="162" width="152" height="58" rx="6" fill="var(--color-accent-wash)" stroke="var(--color-accent)" />
+            <text x="96" y="187" text-anchor="middle" fill="var(--color-ink)" font-family="var(--font-display)" font-size="14" font-weight="600">Local gateway</text>
+            <text x="96" y="206" text-anchor="middle" fill="var(--color-accent)" font-family="var(--font-outlier)" font-size="11">127.0.0.1:8787</text>
+
+            <rect x="248" y="162" width="152" height="58" rx="6" fill="var(--color-graphite)" stroke="var(--color-graphite-rule)" />
+            <text x="324" y="187" text-anchor="middle" fill="var(--color-graphite-ink)" font-family="var(--font-display)" font-size="14" font-weight="600">Your app or agent</text>
+            <text x="324" y="206" text-anchor="middle" fill="var(--color-accent-2)" font-family="var(--font-outlier)" font-size="11">OpenAI SDK / curl</text>
+
+            <path d="M172 57 H242" stroke="var(--color-muted)" stroke-width="1.5" />
+            <path d="M238 52 L245 57 L238 62" stroke="var(--color-muted)" stroke-width="1.5" stroke-linejoin="round" />
+
+            <path d="M96 86 V156" stroke="var(--color-accent)" stroke-width="1.5" />
+            <path d="M91 152 L96 159 L101 152" stroke="var(--color-accent)" stroke-width="1.5" stroke-linejoin="round" />
+            <text x="108" y="128" fill="var(--color-muted)" font-family="var(--font-body)" font-size="12">sessions.json</text>
+
+            <path d="M248 191 H178" stroke="var(--color-accent)" stroke-width="1.5" />
+            <path d="M182 186 L175 191 L182 196" stroke="var(--color-accent)" stroke-width="1.5" stroke-linejoin="round" />
+
+            <path d="M172 191 C210 191, 210 108, 324 108 V88" stroke="var(--color-rule-2)" stroke-dasharray="4 4" stroke-width="1.25" />
+          </svg>
+          <figcaption class="diagram-caption">
+            Captured cookies stay on disk in <code>~/.aibridge</code>. Requests leave straight from your machine to each provider.
+          </figcaption>
+        </figure>
+      </div>
+
       <FlightTicker />
     </div>
   </section>
 
-  <!-- providers -->
-  <section class="section" aria-labelledby="providers-title">
+  <section class="section section--ruled" aria-labelledby="providers-title">
     <div class="wrap">
       <div class="section-head section-head-row" data-reveal>
-        <div>
-          <h2 id="providers-title">Providers on the wire</h2>
-        </div>
+        <h2 id="providers-title">Providers on the wire</h2>
         <p class="lede">
-          Ten providers are live (LongCat, DeepSeek, Gemini, MiMo, Kimi, Grok,
-          Claude, Tencent AI Studio, Mistral and Meta AI). Qwen, Z.ai, ChatGPT,
-          Perplexity and experimental Copilot are in beta.
+          {LIVE_PROVIDERS.length} live providers ({liveNames}). {BETA_PROVIDERS.length} in beta ({betaNames}).
         </p>
       </div>
       <div data-reveal>
@@ -137,22 +234,17 @@ const finePrint: FaqItem[] = [
         <ProviderField />
       </div>
       <p class="p-foot" data-reveal>
-        Per-provider capture docs live in the repo:
-        <a href={research}>research/providers/*.md</a>.
+        Written field notes for every adapter live in <a href={RESEARCH_URL}>research/providers/*.md</a>.
       </p>
     </div>
   </section>
 
-  <!-- interop -->
-  <section class="section" aria-labelledby="interop-title">
+  <section class="section section--ruled" aria-labelledby="interop-title">
     <div class="wrap">
       <div class="section-head section-head-row" data-reveal>
-        <div>
-          <h2 id="interop-title">Use it from anything that speaks OpenAI</h2>
-        </div>
+        <h2 id="interop-title">Works with any OpenAI client</h2>
         <p class="lede">
-          The gateway speaks exactly the shapes your tools already expect, streamed
-          or not, curl or SDK. The JSON on the wire is the plain OpenAI dialect.
+          Point an existing SDK, curl command, or agent harness at localhost. Streaming, reasoning deltas, and tool calls follow standard OpenAI shapes.
         </p>
       </div>
       <div data-reveal>
@@ -161,71 +253,69 @@ const finePrint: FaqItem[] = [
     </div>
   </section>
 
-  <!-- control plane -->
-  <section class="section" aria-labelledby="dashboard-title">
+  <section class="section section--band" aria-labelledby="dashboard-title">
     <div class="wrap">
       <div class="section-head section-head-row" data-reveal>
-        <div>
-          <h2 id="dashboard-title">One daemon. A whole control plane.</h2>
-        </div>
+        <h2 id="dashboard-title">One daemon. A full control plane.</h2>
         <p class="lede">
-          <code>aibridge serve</code> now ships a web dashboard alongside the OpenAI API —
-          accounts, sessions, live traffic, a prompt playground and copyable harness
-          snippets, all offline at <code>127.0.0.1:8787/ui</code>.
+          <code>aibridge serve</code> serves the OpenAI API alongside an offline dashboard at <code>127.0.0.1:8787/ui</code> for accounts, sessions, traffic, and a prompt playground.
         </p>
       </div>
-      <div class="grid g2" data-reveal>
+      <div class="grid-2" data-reveal>
         <div class="callout">
-          <span class="ca-icon" aria-hidden="true">#</span>
+          <span class="ca-mark" aria-hidden="true">
+            <Workflow className="size-5" />
+          </span>
           <p>
-            <strong>Agent-ready, not just chat.</strong> Tool-call emulation, stateful
-            sessions with edit/revert, image and file handling, and rate-limit-aware
-            routing run behind the same endpoint. See the
-            <a href={b('/docs#architecture')}>architecture</a> and
-            <a href={b('/docs#control')}>control API</a>.
+            <strong>Agent-ready pipeline.</strong> Emulated tool calling, stateful session prefix matching, image and file handling, and rate-limit-aware routing run behind the same endpoint. Read the <a href={b('/docs#architecture')}>architecture</a> and <a href={b('/docs#control')}>control API</a>.
           </p>
         </div>
         <div class="callout is-warn">
-          <span class="ca-icon" aria-hidden="true">#</span>
+          <span class="ca-mark" aria-hidden="true">
+            <ShieldCheck className="size-5" />
+          </span>
           <p>
-            <strong>Local-first.</strong> The daemon binds to loopback, control routes
-            need a per-session token, and the dashboard has no CDN calls. Prompts go to
-            the provider sites you chose — never through a bridge service.
+            <strong>Local-first by default.</strong> The daemon binds to loopback, control routes require a per-session token (<code>x-aibridge-token</code>), and the dashboard makes zero CDN calls. Prompts go straight to the providers you pick.
           </p>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- expiry -->
   <section class="section" aria-labelledby="expiry-title">
     <div class="wrap">
-      <div class="section-head" data-reveal>
-        <h2 id="expiry-title">Sessions die. The browser knows the way back.</h2>
-      </div>
-      <div class="doc-prose" data-reveal>
-        <p>
-          Chat sites rotate tokens on their own clock. DeepSeek’s web session is
-          famously short-lived, others slip a <code>401</code> mid-conversation. When a
-          session expires, aibridge invalidates it, re-opens the provider’s login
-          window, and picks the gateway back up from the same port. Your tools keep
-          calling localhost; the reauth is ours, not theirs.
+      <div class="section-head section-head-row" data-reveal>
+        <h2 id="expiry-title">When sessions expire, recovery is built in</h2>
+        <p class="lede">
+          Chat sites rotate tokens on their own schedule. When a provider answers 401 mid-conversation, aibridge clears the stale session and picks right back up on the same port.
         </p>
       </div>
-      <div class="stages auto" data-reveal role="img" aria-label="Four stages: a 401, then invalidate, then the provider login window, then resume serving">
-        <span class="stage" style="--sd: 0ms">401</span>
-        <span class="sep" aria-hidden="true">&gt;</span>
-        <span class="stage" style="--sd: 1600ms">invalidate</span>
-        <span class="sep" aria-hidden="true">&gt;</span>
-        <span class="stage" style="--sd: 3200ms">login window</span>
-        <span class="sep" aria-hidden="true">&gt;</span>
-        <span class="stage" style="--sd: 4800ms">resume</span>
+      <div class="ruler" data-reveal role="list" aria-label="Session expiry recovery sequence">
+        <div class="ruler-step is-err" role="listitem">
+          <p class="ruler-mark">401</p>
+          <p class="ruler-label">Upstream rejects</p>
+          <p class="ruler-desc">Provider rotates cookies or expires the web JWT.</p>
+        </div>
+        <div class="ruler-step" role="listitem">
+          <p class="ruler-mark">Clear</p>
+          <p class="ruler-label">Invalidate capture</p>
+          <p class="ruler-desc">Stale credentials are flagged in the local store.</p>
+        </div>
+        <div class="ruler-step" role="listitem">
+          <p class="ruler-mark">Auth</p>
+          <p class="ruler-label">Re-open login window</p>
+          <p class="ruler-desc">Attaches to your installed browser or running CDP port.</p>
+        </div>
+        <div class="ruler-step is-accent" role="listitem">
+          <p class="ruler-mark">200</p>
+          <p class="ruler-label">Resume 127.0.0.1:8787</p>
+          <p class="ruler-desc">Your tools keep calling localhost without reconfiguration.</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- fine print -->
-  <section class="section" aria-labelledby="fine-title">
+  <section class="section section--ruled" aria-labelledby="fine-title">
     <div class="wrap">
       <div class="section-head" data-reveal>
         <h2 id="fine-title">Details worth reading</h2>
@@ -234,17 +324,20 @@ const finePrint: FaqItem[] = [
     </div>
   </section>
 
-  <!-- close: the hero's action again, in the form the job takes -->
-  <section class="section close" aria-label="Install aibridge">
+  <section class="section section--band" aria-label="Install aibridge">
     <div class="wrap close-row" data-reveal>
-      <div class="install">
-        <span class="sign" aria-hidden="true">$</span>
-        <code>npm i -g aibridge</code>
-        <CopyButton client:load label="copy" text="npm i -g aibridge" />
+      <div class="close-copy">
+        <h2>Start serving locally.</h2>
+        <p>Node 20 or newer on macOS, Windows, and Linux. Sessions stay on your machine.</p>
       </div>
-      <p class="close-note">
-        Node ≥ 20. macOS, Windows, Linux. Sessions stay on your machine.
-      </p>
+      <div class="close-actions">
+        <div class="install">
+          <span class="sign" aria-hidden="true">$</span>
+          <code>npm i -g aibridge</code>
+          <CopyButton client:load label="Copy" text="npm i -g aibridge" />
+        </div>
+        <a class="key key--primary" href={b('/docs#quickstart')}>Read the docs</a>
+      </div>
     </div>
   </section>
 </Base>

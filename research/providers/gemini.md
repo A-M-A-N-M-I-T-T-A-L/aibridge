@@ -24,7 +24,7 @@ Login = the Google account itself — "Continue with Google" is trivially satisf
 - ⚠ **Chromium DBSC (Device Bound Session Credentials)** actively shortens
   `__Secure-1PSID*` lifetime for scripted reuse — the library pins
   `curl_cffi impersonate="chrome145"` for this reason and the README tells users to
-  extract cookies from **Firefox**. For websession: capture from the Playwright
+  extract cookies from **Firefox**. For aibridge: capture from the Playwright
   profile chrome is fine *while that profile is logged in*, but expect re-login
   gestures sooner than on other providers; treat DBSC as an accepted risk, not a bug.
 - Token rotation (§6) keeps a live session alive without re-login, but cannot rescue
@@ -133,7 +133,7 @@ The library's hardcoded enum is **deprecated** ("ids go stale"), kept only as fa
 | gemini-flash-lite | `cf41b0e0dd7d53e5` | 6 | 1 |
 | gemini-*-plus / -advanced | same ids | same n | 4 (PLUS) / 2 (ADVANCED) |
 
-For websession v1: run the user-status RPC at login, store discovered models
+For aibridge v1: run the user-status RPC at login, store discovered models
 (`id → {model_number, capacity_tail}`), fall back to no header (= "let Google pick").
 
 ### 3.5 Multi-turn context
@@ -249,7 +249,7 @@ the jar must contain **only** `__Secure-1PSID` + `__Secure-1PSIDTS` (other cooki
 401); call it with the browser-CFF impersonation; 401 → session effectively dead.
 Library cadence: auto-refresh every 600 s (± jitter), and it **caches rotated cookies**
 in ``.cached_cookies_<sha256(1PSID)[:32]>.json`` under `$GEMINI_COOKIE_PATH` / tmp/
-gemini_webapi (`COOKIE_CACHE_PREFIX` in constants.py). For websession, rotating within
+gemini_webapi (`COOKIE_CACHE_PREFIX` in constants.py). For aibridge, rotating within
 the process is fine; persist the latest 1PSIDTS back into the session store.
 
 ## 7. batchexecute RPCs (`Endpoint.BATCH_EXEC`, `GRPC` enum)
@@ -353,7 +353,7 @@ curl -s '<GENERATE URL as §3.1>' \
   --data-urlencode 'f.req=[null,"[null,null,<…81 slots as §3.3…>]"]'
 ```
 
-## 11. Websession adapter strategy + feasibility
+## 11. aibridge adapter strategy + feasibility
 
 - **Login**: browser → gemini.google.com with the Google account. Google auto-SSO is
   the natural path (login IS a Google session).

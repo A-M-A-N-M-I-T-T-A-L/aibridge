@@ -3,6 +3,7 @@ import {
   hostMatches,
   chromeExecutablePaths,
   braveExecutablePaths,
+  edgeExecutablePaths,
   browserExecutablePaths,
   relaunchCommand,
   CdpUnavailableError,
@@ -40,13 +41,17 @@ describe("chrome discovery", () => {
     for (const p of paths) expect(p).toContain("chrome.exe");
   });
 
-  it("lists Brave paths and keeps Chrome first in the combined browser list", () => {
+  it("lists Brave and Edge paths and keeps Chrome first in the combined browser list", () => {
     const brave = braveExecutablePaths();
     expect(brave.length).toBeGreaterThan(0);
     for (const p of brave) expect(p).toContain("brave.exe");
+    const edge = edgeExecutablePaths();
+    expect(edge.length).toBeGreaterThan(0);
+    for (const p of edge) expect(p).toContain("msedge.exe");
     const all = browserExecutablePaths();
     expect(all.slice(0, chromeExecutablePaths().length)).toEqual(chromeExecutablePaths());
     expect(all.some((p) => p.includes("brave.exe"))).toBe(true);
+    expect(all.some((p) => p.includes("msedge.exe"))).toBe(true);
   });
 
   it("prints a copy-pasteable relaunch command with the port", () => {

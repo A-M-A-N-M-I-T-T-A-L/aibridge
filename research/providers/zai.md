@@ -170,7 +170,7 @@ Stateful parser ported in `internal/app/sse.go` ("edit_content+edit_index replac
   - Error-in-200: `{"data":{"error":{"detail":"..."}}}` or top-level `{"error":{"detail"| "message":...}}`.
   - OpenAI-style fallback `choices[0].delta.content` also accepted by the parser (other sources).
 - Deltas are **not** sent verbatim: bridge rewinds/re-syncs via common-prefix emitter, holds
-  back 24 runes (`holdbackRunes`) so tail `edit_content` rewrites don't leak. For a websession
+  back 24 runes (`holdbackRunes`) so tail `edit_content` rewrites don't leak. For an aibridge
   implementation the important consequence: feeds are "file-like" — a client should treat the
   stream as updatable text, or buffer until `phase:done`.
 - Citations/annotations/images in SSE: **not handled in this repo** (no evidence in parser);
@@ -235,7 +235,7 @@ UNVERIFIED on current web frontend; these are on the official `api.z.ai` API onl
 
 - License: **"Educational Use License"** (LICENSE file: personal/educational/research only,
   NOT standard OSS; no redistribution beyond educational use without the notice; not
-  affiliated with Z.AI/Alibaba). Not MIT-like; for entering websession, reimplement from
+  affiliated with Z.AI/Alibaba). Not MIT-like; for entering aibridge, reimplement from
   facts (the algorithms/constants themselves are not protected content).
 - `internal/app/zai.go` — session init, guest flow, `generateSignature` (above), request
   headers/body, SSE line splitting, retry matrix. Self-contained; ~600 lines.
@@ -262,3 +262,33 @@ UNVERIFIED on current web frontend; these are on the official `api.z.ai` API onl
 | lineage: Vinlic/glm-free-api | JS | — | chatglm.cn | "orig GLM-Free-API" cited in repo headers (packed, different site) |
 
 *Written 2026-10-26 from source fetched via raw.githubusercontent.com at these commits (branch `main`); all file paths relative to repo root.*
+
+---
+
+## 8. Live verification (2026-12-27, Brave 159 / CDP)
+
+> **Policy note:** `aibridge` does **not** implement or copy the Aliyun Captcha V3 spoofing/fake-timing flow documented in §2 above.
+
+- **Session / JWT TTL**: Captured 9 cookies + `localStorage.token` + `_arms_uid` via `aibridge login zai --from-chrome 9222`. Live access JWTs are **short-lived (~1 h)**; the page refreshes via `POST https://chat.z.ai/api/v1/auths/refresh` using the `__Secure-owui_refresh` cookie. Live FE build id: **`prod-fe-1.2.115`** (updated fallback in `src/providers/zai.ts` from `prod-fe-1.0.185`).
+- **Plain HTTP**:
+  - `GET /api/v1/auths/`: **200 OK**.
+  - `GET /api/models`: **200 OK** — returned **exact match** with `zaiModels`: `glm-5.4`, `glm-5.3-flash`, `glm-5.3` (all advertise `think: true`, `reasoning_effort: true`, `web_search: true`, `preview_mode: false`; `glm-5.4` and `glm-5.3-flash` advertise `vision: true`).
+  - `POST /api/v2/chat/completions`: **blocked** by `FRONTEND_CAPTCHA_REQUIRED` (`"Please refresh the page to update the app, then try again."`).
+- **Live SPA wire updates (`prod-fe-1.2.115`)**:
+  - Added header `x-client-platform: web`.
+  - Default chat sends `features.flags: ["general_agent"]`, `preview_mode: true`, `enable_thinking: true`, `reasoning_effort: "max"` (note: `src/providers/zai.ts` now omits `reasoning_effort` when `opts.thinking === false`).
+  - Live DOM selectors:
+    - Composer: `textarea#chat-input` (`placeholder="Send a Message"`)
+    - Promo modal close: `[role="dialog"] [aria-label="Close"]` (e.g. `"GLM-5.4 Launches"`, also dismissible with `Escape`)
+    - Model dropdown trigger: `button[aria-label="Select a model"]` (opens `[role="menu"][data-slot="dropdown-menu-content"]` with `GLM-5.4`, `GLM-5.3-Flash`, `GLM-5.3`, and `Effort` slider; requires real pointer events for Radix/bits-ui)
+    - Send button: `button[aria-label="Send Message"]`
+    - Assistant container: `#response-content-container` (inside `.chat-assistant.markdown-prose`)
+    - Captcha overlay: `[id*='aliyunCaptcha'], .aliyunCaptcha, iframe[src*='captcha']`
+    - Delete chat API: `DELETE /api/v1/chats/<id>` with `authorization: Bearer <token>` (verified `200 true` + confirmed absent from `GET /api/v1/chats/?page=1&type=all&channel=zai-web`).
+- **Headless Chromium (`brave.exe --headless`)**: Loaded signed in, `chats/new` returned 200, then Z.ai's own frontend called Aliyun Captcha V3 (`no8xfe.captcha-open-southeast.aliyuncs.com`) which answered `captcha_verify_fail` and displayed an interactive jigsaw puzzle (`static-captcha-sgp.aliyuncs.com/qst/PUZZLE/...`). Test chat `151f3436-1eaa-4114-a8fc-87688001f5fa` was deleted (`200 true`).
+- **Real running Brave (CDP throwaway tab)**:
+  - Attempt 1 (`glm-5.4`): invisible Aliyun Captcha V3 **passed** (`captcha_verify_success`), `POST /api/v2/chat/completions` returned **`200 text/event-stream`**, and the site rendered `"Model is currently at capacity. Please try again later, switch to another model, or upgrade your plan for more stable access."` (chat `f9dfbd11-69a7-4821-82d6-b2a553ab240a` was not persisted; `DELETE` returned 404 and confirmed absent).
+  - Attempt 2 (`glm-5.3-flash`, shortly after): tripped `captcha_verify_fail` + interactive jigsaw puzzle. Test chat `1efd8141-3265-4f63-8744-3ec0b482b9cb` was deleted (`200 true`, `stillPresent: false`).
+  - Restored user's model selector back to `GLM-5.4 Max` afterwards.
+- **Verdict**: Keep `beta: true`. Automated completions are blocked on plain HTTP (`FRONTEND_CAPTCHA_REQUIRED`), blocked in headless Chromium (puzzle), and intermittent even in real running Brave. An optional `zaiBrowserTransport` (`setZaiBrowserTransport`) is exported and fails cleanly with `ProviderRequestError(..., 403)` when an interactive captcha appears.
+

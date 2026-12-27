@@ -1,11 +1,5 @@
 import { Fragment, type ReactNode } from "react";
 
-/**
- * Hand-rolled inline renderer for assistant replies: `code` ticks and
- * **bold** only; single newlines are preserved because the container is
- * whitespace-pre-wrap. No markdown dependency on purpose.
- */
-
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)/g;
 
 function renderInline(text: string): ReactNode[] {
@@ -19,13 +13,16 @@ function renderInline(text: string): ReactNode[] {
     if (m.index > last) nodes.push(text.slice(last, m.index));
     if (m[1] !== undefined) {
       nodes.push(
-        <code key={`c${key++}`} className="text-signal">
+        <code
+          key={`c${key++}`}
+          className="rounded bg-paper-2 px-1 py-0.5 font-mono text-[0.9em] text-ink"
+        >
           {m[1].slice(1, -1)}
         </code>,
       );
     } else if (m[2] !== undefined) {
       nodes.push(
-        <strong key={`b${key++}`} className="font-medium">
+        <strong key={`b${key++}`} className="font-medium text-ink">
           {m[2].slice(2, -2)}
         </strong>,
       );
@@ -37,18 +34,18 @@ function renderInline(text: string): ReactNode[] {
 }
 
 export function AssistantText({ text, streaming }: { text: string; streaming?: boolean }) {
-  // split on newline for the paragraph pass, then let whitespace-pre-wrap
-  // keep the single newlines honest
   const lines = text.split("\n");
   return (
-    <div className="whitespace-pre-wrap break-words text-sm leading-[1.65] text-ink">
+    <div className="whitespace-pre-wrap break-words font-sans text-sm leading-[1.65] text-ink">
       {lines.map((line, i) => (
         <Fragment key={i}>
           {i > 0 ? "\n" : null}
           {renderInline(line)}
         </Fragment>
       ))}
-      {streaming ? <span className="caret" aria-hidden="true" /> : null}
+      {streaming ? (
+        <span aria-hidden="true" className="ml-0.5 inline-block h-3.5 w-1.5 bg-signal align-middle" />
+      ) : null}
     </div>
   );
 }

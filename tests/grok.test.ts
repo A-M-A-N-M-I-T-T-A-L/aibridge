@@ -204,11 +204,29 @@ describe("grok chat pump (injected gateway socket)", () => {
     expect(res.content).toBe("");
   });
 
-  it("maps gateway error events to ProviderRequestError", async () => {
+  it("maps gateway error events to ProviderRequestError with 429 on quota", async () => {
     respond([{ event: { type: "error", error: { code: 23, message: "usage limit reached for your tier" } } }]);
-    await expect(collect(grokProvider.chat(fakeAuth, [{ role: "user", content: "hi" }], {}))).rejects.toThrow(
-      /usage limit reached/,
-    );
+    await expect(collect(grokProvider.chat(fakeAuth, [{ role: "user", content: "hi" }], {}))).rejects.toMatchObject({
+      name: "ProviderRequestError",
+      status: 429,
+      message: expect.stringContaining("usage limit reached"),
+    });
+  });
+
+  it("bails before opening a socket when opts.signal is already aborted", async () => {
+    let opened = false;
+    setGrokSocketFactory(() => {
+      opened = true;
+      const sock = new FakeGrokSocket([]);
+      sock.open();
+      return sock;
+    });
+    const ac = new AbortController();
+    ac.abort(new Error("grok-cancelled"));
+    await expect(
+      collect(grokProvider.chat(fakeAuth, [{ role: "user", content: "hi" }], { signal: ac.signal })),
+    ).rejects.toThrow(/grok-cancelled/);
+    expect(opened).toBe(false);
   });
 
   it("auth expiry before session setup yields AuthExpiredError semantics via session status", async () => {

@@ -75,8 +75,12 @@ export function ChatScreen({ provider, areaRows, onBack }: Props) {
           setMsgs([]);
         } else if (cmd === "model") {
           if (arg) {
-            setModel((m) => (provider.models.includes(m) ? m : arg));
-            setNotice(`model → ${arg}`);
+            setModel(arg);
+            setNotice(
+              provider.models.includes(arg)
+                ? `model → ${arg}`
+                : `model → ${arg} (custom; known: ${provider.models.join(", ")})`,
+            );
           } else setNotice(`models: ${provider.models.join(" · ")}`);
         } else setNotice("commands: /model <id> · /clear · /back");
         return;
@@ -114,7 +118,15 @@ export function ChatScreen({ provider, areaRows, onBack }: Props) {
           const base: Msg = last && last.role === "assistant" ? last : { role: "assistant", text: "" };
           return [
             ...prev.slice(0, -1),
-            { ...base, role: "assistant", text: base.text + b.content, error: `${e.name}: ${e.message}`, usage, streaming: false },
+            {
+              ...base,
+              role: "assistant",
+              text: base.text + b.content,
+              reasoning: b.reasoning ? (base.reasoning ?? "") + b.reasoning : base.reasoning,
+              error: `${e.name}: ${e.message}`,
+              usage,
+              streaming: false,
+            },
           ];
         });
         setBusy(false);

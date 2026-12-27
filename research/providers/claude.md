@@ -50,7 +50,7 @@ gateway can nearly pass through `content_block_delta` verbatim.
 
 ## 1. Auth & cookies
 
-### 1.1 Cookie session (the websession path)
+### 1.1 Cookie session (the aibridge path)
 
 Capture the full `Cookie:` header from a signed-in `claude.ai` tab
 (F12 → Network → any `/api/…` request → Request headers → `Cookie:`), exactly like
@@ -93,7 +93,7 @@ The browser also exposes it in the URL of any conversation
 cookie [verified-with-repo `Claude-API` README §Authentication].
 
 `LLMCookieBridge` treats a non-200 here as `AuthenticationError`, i.e. this call
-is the cheapest **`validate`** probe for the websession contract.
+is the cheapest **`validate`** probe for the aibridge contract.
 
 ### 1.3 "Sign in with Google"
 
@@ -101,7 +101,7 @@ Only `cyber-wojtek/Claude-API` documents it, and only the **last leg**
 (`ClaudeClient.from_google_code`, `client.py` L254-340). The Google OAuth dance
 itself is done by the browser: *"The browser handles the OAuth sign-in; the
 library only exchanges the resulting code and boots a normal Claude session"*
-[README §Authentication]. So for websession this is a **Playwright** flow (click
+[README §Authentication]. So for aibridge this is a **Playwright** flow (click
 "Continue with Google" on `https://claude.ai/login`, let the user complete it),
 not an HTTP flow.
 
@@ -631,7 +631,7 @@ challenge. Required before any live call:
 ## 9. Minimal working curl
 
 Requires `<COOKIE>` = the full browser `Cookie` header and `<ORG>` from
-`GET /api/organizations`. **1) probe session (websession `validate`):**
+`GET /api/organizations`. **1) probe session (aibridge `validate`):**
 
 ```bash
 curl -sS -i 'https://claude.ai/api/organizations' \
@@ -777,7 +777,7 @@ remote-fetch patterns (`httpbin`, `pastebin`, `ngrok`), `powershell -enc`,
 
 ---
 
-## Websession adapter sketch (for `src/providers/claude.ts`)
+## aibridge adapter sketch (for `src/providers/claude.ts`)
 
 ```ts
 // contract mapping (all verified-in-source endpoints)

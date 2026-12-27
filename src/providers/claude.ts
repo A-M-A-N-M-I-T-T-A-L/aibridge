@@ -214,14 +214,19 @@ export const claudeProvider: ProviderDefinition = {
     const model = opts.model || this.defaultModel;
     const thinkingMode = opts.thinking === true ? "auto" : "off";
     const signal = opts.signal;
-    const org = await resolveClaudeOrg(auth, signal);
+    const deviceId = claudeDeviceId(auth);
+    const reqAuth: AuthData =
+      auth.cookies["anthropic-device-id"] || typeof auth.meta?.["deviceId"] === "string"
+        ? auth
+        : { ...auth, meta: { ...auth.meta, deviceId } };
+    const org = await resolveClaudeOrg(reqAuth, signal);
     const convId = randomUUID();
 
     // 1) create a temporary conversation
     const createRes = await http(`${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations`, {
-      auth,
+      auth: reqAuth,
       method: "POST",
-      headers: claudeHeaders(auth, {
+      headers: claudeHeaders(reqAuth, {
         "content-type": "application/json",
         referer: `${CLAUDE_ORIGIN}/new`,
       }),
@@ -272,9 +277,9 @@ export const claudeProvider: ProviderDefinition = {
       const resp = await http(
         `${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations/${convId}/completion`,
         {
-          auth,
+          auth: reqAuth,
           method: "POST",
-          headers: claudeHeaders(auth, {
+          headers: claudeHeaders(reqAuth, {
             accept: "text/event-stream",
             "content-type": "application/json",
             referer: `${CLAUDE_ORIGIN}/chat/${convId}`,
@@ -340,12 +345,13 @@ export const claudeProvider: ProviderDefinition = {
     } finally {
       // 3) hide the temporary conversation (best effort)
       try {
-        await http(`${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations/${convId}`, {
-          auth,
+        const delRes = await http(`${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations/${convId}`, {
+          auth: reqAuth,
           method: "DELETE",
-          headers: claudeHeaders(auth),
+          headers: claudeHeaders(reqAuth),
           timeoutMs: 15_000,
         });
+        await delRes.text().catch(() => "");
       } catch {
         /* cleanup must never mask the chat result */
       }

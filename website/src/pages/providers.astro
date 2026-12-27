@@ -2,165 +2,141 @@
 import Base from '../layouts/Base.astro';
 import ProviderTable from '../components/site/ProviderTable';
 import ProviderField from '../components/site/ProviderField';
+import {
+  BETA_PROVIDERS,
+  LIVE_PROVIDERS,
+  RESEARCH_URL,
+  TOTAL_PROVIDERS,
+} from '../lib/providers';
 
-const research = 'https://github.com/aibridge/aibridge/tree/main/research/providers';
+const livePct = Math.round((LIVE_PROVIDERS.length / TOTAL_PROVIDERS) * 100);
+const betaPct = Math.round((BETA_PROVIDERS.length / TOTAL_PROVIDERS) * 100);
 ---
 
 <Base
   title="Providers, aibridge"
-  description="Provider matrix for aibridge: ten live captures (LongCat, DeepSeek, Gemini, MiMo, Kimi, Grok, Claude, Tencent AI Studio, Mistral, Meta AI), and Qwen, Z.ai, ChatGPT, Perplexity and experimental Copilot in beta."
+  description={`Provider matrix for aibridge: ${LIVE_PROVIDERS.length} live captures and ${BETA_PROVIDERS.length} beta adapters across ${TOTAL_PROVIDERS} registered AI chat services.`}
   active="providers"
 >
   <section class="page-head">
     <div class="wrap">
-      <h1 data-rise>What’s on the wire,<br />and what’s still in the jar</h1>
+      <h1 data-rise>What is on the wire, and what is still in the jar</h1>
       <p class="lede" data-rise style="--d:60ms">
-        Status is honest by column: a row is live once a captured session completes
-        a live chat stream, and beta while completions are blocked upstream or a
-        live session is still unverified.
-        <code>aibridge models</code> tells you the truth about your own accounts.
+        Status is honest by column: a row is live once a captured session completes a live chat stream, and beta while completions are blocked upstream or awaiting verification. Run <code>aibridge models</code> to inspect your own accounts.
       </p>
       <div class="chip-river" data-reveal>
         <ProviderField />
       </div>
+
       <dl class="tiers" data-reveal>
         <div class="tier">
-          <dt class="tier-name">live</dt>
-          <dd class="tier-marks" aria-hidden="true">++++++++++</dd>
-          <dd class="tier-num num">10</dd>
+          <div class="tier-top">
+            <dt class="tier-name">Live providers</dt>
+            <dd class="tier-num num">{LIVE_PROVIDERS.length}</dd>
+          </div>
+          <div class="tier-track" aria-hidden="true">
+            <div class="tier-fill" style={`width: ${livePct}%`}></div>
+          </div>
+          <dd class="tier-desc">Completed a live end-to-end chat stream.</dd>
         </div>
         <div class="tier">
-          <dt class="tier-name">beta</dt>
-          <dd class="tier-marks is-beta" aria-hidden="true">+++++</dd>
-          <dd class="tier-num num">5</dd>
+          <div class="tier-top">
+            <dt class="tier-name">Beta adapters</dt>
+            <dd class="tier-num num">{BETA_PROVIDERS.length}</dd>
+          </div>
+          <div class="tier-track" aria-hidden="true">
+            <div class="tier-fill is-beta" style={`width: ${betaPct}%`}></div>
+          </div>
+          <dd class="tier-desc">Implemented with wire tests; upstream challenge or verification pending.</dd>
+        </div>
+        <div class="tier">
+          <div class="tier-top">
+            <dt class="tier-name">Registered total</dt>
+            <dd class="tier-num num">{TOTAL_PROVIDERS}</dd>
+          </div>
+          <div class="tier-track" aria-hidden="true">
+            <div class="tier-fill is-all" style="width: 100%"></div>
+          </div>
+          <dd class="tier-desc">Every adapter documented in research/providers before code.</dd>
         </div>
       </dl>
     </div>
   </section>
 
-  <section class="section">
+  <section class="section section--tight">
     <div class="wrap">
       <div data-reveal>
         <ProviderTable />
       </div>
       <p class="p-foot" data-reveal>
-        Capture notes per provider ship in the repo: <a href={research}>research/providers/*.md</a>.
+        Capture notes per provider live in <a href={RESEARCH_URL}>research/providers/*.md</a>.
       </p>
     </div>
   </section>
 
-  <!-- live provider notes -->
-  <section class="section">
+  <section class="section section--ruled">
     <div class="wrap">
       <div class="section-head" data-reveal>
-        <h2>The ones that hold a session</h2>
+        <h2>How the live captures work</h2>
       </div>
       <ol class="rows" data-reveal-group>
         <li data-reveal>
-          <h3>longcat.chat, no login at all</h3>
+          <h3>longcat.chat, zero login</h3>
           <p>
-            The friendliest endpoint we’ve verified: the oversea route takes plain
-            headers and never asks for a cookie or session id. History folds into a
-            single prompt field, thinking mode streams reasoning deltas separately,
-            and the one gotcha is an aggressive IP-level rate limit that arrives
-            disguised as HTTP 200.
+            The simplest endpoint in the registry: the oversea route accepts plain headers with no cookie or session id. History folds into one prompt field, thinking mode streams reasoning deltas separately, and IP rate limits arrive disguised as HTTP 200.
           </p>
         </li>
         <li data-reveal>
-          <h3>chat.deepseek.com, full web session, PoW and all</h3>
+          <h3>chat.deepseek.com, wasm PoW</h3>
           <p>
-            The deepest capture of the set, including the proof-of-work step solved
-            in a wasm worker off the critical path. Web-issued tokens here are
-            shorter-lived (roughly a day), so count on the login window inviting
-            you back a little more often. Bare continuation frames in its SSE
-            stream are reassembled before your client sees them.
+            Full web session capture including proof-of-work solved in a bundled wasm worker. Web-issued tokens rotate roughly daily, and bare continuation frames in the SSE stream are reassembled before reaching your client.
           </p>
         </li>
         <li data-reveal>
-          <h3>gemini.google.com, batchexecute frames over rotating cookies</h3>
+          <h3>gemini.google.com, rotating cookies</h3>
           <p>
-            Google’s web stream is length-prefixed protobuf-ish frames rather than
-            SSE; the parser slices <code>N − 2</code> payloads so the length digit
-            of the next frame is never swallowed. Sessions rotate roughly every
-            40 minutes, so re-capture from your running browser with
-            <code>--from-chrome</code> or paste a fresh Cookie header.
+            Length-prefixed batchexecute frames rather than SSE; the parser slices <code>N - 2</code> payloads so the next frame’s length digit is never consumed. Sessions rotate roughly every 40 minutes, so re-capture with <code>--from-chrome</code> or paste a fresh Cookie header.
           </p>
         </li>
         <li data-reveal>
-          <h3>claude.ai, cookie jar to Anthropic-shaped SSE</h3>
+          <h3>claude.ai, Anthropic-shaped SSE</h3>
           <p>
-            Capture the full claude.ai cookie jar, discover the organization, create
-            a temporary conversation, post one flattened prompt to
-            <code>/completion</code>, then delete the conversation when the stream
-            stops. <code>thinking_delta</code> maps to reasoning and
-            <code>text_delta</code> to content; plain Node fetch works with the
-            genuine jar.
+            Captures the full claude.ai cookie jar, discovers the organization, creates a temporary conversation, streams <code>thinking_delta</code> and <code>text_delta</code>, and deletes the temporary conversation when the stream stops.
           </p>
         </li>
         <li data-reveal>
-          <h3>aistudio.tencent.ai and mimo.mi.com, httpOnly browser sessions</h3>
+          <h3>aistudio.tencent.ai and mimo.mi.com</h3>
           <p>
-            Tencent Hunyuan’s studio keeps its token in an httpOnly
-            <code>hunyuan_token</code> cookie and talks to a separate API host
-            (<code>api.hy.tencent.ai</code>); each chat creates and deletes a
-            conversation. Xiaomi MiMo’s Studio uses its own cookie pair and
-            <code>ph</code> query param. <code>--from-chrome</code> merges the
-            browser jar so those hidden cookies come along.
+            Tencent Hunyuan keeps its credential in an httpOnly <code>hunyuan_token</code> cookie and talks to <code>api.hy.tencent.ai</code>. Xiaomi MiMo Studio pairs its service token cookie with a <code>ph</code> query parameter. <code>--from-chrome</code> merges httpOnly cookies automatically.
           </p>
         </li>
         <li data-reveal>
-          <h3>grok.com, kimi.ai and chat.mistral.ai, three different transports</h3>
+          <h3>grok.com, kimi.ai, and chat.mistral.ai</h3>
           <p>
-            Grok rides the <code>mgw</code> WebSocket gateway and resolves its user
-            id from the session endpoint. Kimi routes between a legacy
-            <code>refresh_token</code> REST flow and the newer
-            <code>kimi-auth</code> JWT. Mistral’s web app answers
-            newline-delimited length-prefixed JSON-Patch frames, and because
-            Cloudflare rejects plain Node fetch the adapter transparently falls back
-            to a headless Chromium context with the captured cookies injected.
+            Grok rides the <code>mgw</code> WebSocket gateway. Kimi routes between legacy <code>refresh_token</code> REST and the newer <code>kimi-auth</code> JWT. Mistral answers length-prefixed JSON-Patch frames with an automatic headless Chromium fallback for Cloudflare challenges.
           </p>
         </li>
         <li data-reveal>
-          <h3>meta.ai, the web app driven in a headless browser</h3>
+          <h3>meta.ai, browser-driven web app</h3>
           <p>
-            Meta AI’s chat runs over its DGW WebSocket with server-validated frames,
-            so a captured cookie jar can’t replay it over plain HTTP. The adapter
-            injects the captured <code>.meta.ai</code> cookies into headless
-            Chromium, drives the real composer, streams Thinking or Instant output,
-            deletes its temporary conversation, and restores the account’s mode
-            afterwards.
+            Meta AI’s DGW WebSocket frames are server-validated, so plain HTTP replay is rejected. The adapter injects your captured <code>.meta.ai</code> cookies into headless Chromium, drives the composer in Thinking or Instant mode, deletes its temporary conversation, and restores your previous mode afterwards.
           </p>
         </li>
       </ol>
     </div>
   </section>
 
-  <!-- beta -->
-  <section class="section">
+  <section class="section section--band">
     <div class="wrap">
       <div class="section-head section-head-row" data-reveal>
-        <div>
-          <h2>Implemented, honest about the wall</h2>
-        </div>
+        <h2>Implemented, honest about the wall</h2>
         <p class="lede">
-          Adapters ship with wire tests, but live completions are blocked upstream or
-          still waiting on a signed-in capture.
+          Every beta adapter ships with offline wire tests, while live completions wait on upstream bot checks or a signed-in capture.
         </p>
       </div>
       <div class="doc-prose" data-reveal>
         <p>
-          <strong>Qwen</strong> captures its localStorage JWT and SPA version, but
-          completions on this network hit Aliyun WAF’s
-          <code>FAIL_SYS_USER_VALIDATE</code> captcha (the real web UI is challenged
-          too). <strong>Z.ai</strong> signs every request with a two-layer HMAC
-          header and serves the <strong>GLM-5.x</strong> catalog, yet its chat
-          endpoint returns <code>FRONTEND_CAPTCHA_REQUIRED</code> until a browser
-          mints a captcha token. <strong>ChatGPT</strong> validates a live session
-          but needs a Sentinel Turnstile token to stream. <strong>Perplexity</strong>
-          is implemented and covered by 26 wire tests, waiting on a signed-in
-          browser session for its first live completion. <strong>GitHub
-          Copilot</strong> is experimental: only the device-flow start is verified
-          live, and completion needs a GitHub account with an active Copilot seat.
+          <strong>Qwen</strong> captures its localStorage JWT (15-minute access TTL) and SPA version (<code>0.3.74</code>), while completions trigger Aliyun Baxia's <code>FAIL_SYS_USER_VALIDATE</code> slider even inside a real browser. <strong>Z.ai</strong> signs requests with a two-layer HMAC header against build <code>prod-fe-1.2.115</code> and matches the <strong>GLM-5.x</strong> catalog, while chat requests hit Aliyun Captcha V3 (<code>FRONTEND_CAPTCHA_REQUIRED</code> / interactive jigsaw puzzle). <strong>ChatGPT</strong> validates a live session and waits on a Sentinel Turnstile token to stream. <strong>Perplexity</strong> ships with 26 wire tests and waits on a signed-in browser capture. <strong>GitHub Copilot</strong> is experimental: device-flow start works live, and completions require an active Copilot seat.
         </p>
       </div>
     </div>

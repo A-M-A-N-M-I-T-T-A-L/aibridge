@@ -582,6 +582,46 @@ describe("perplexity provider (msw)", () => {
     expect(JSON.parse(calls[0]!.request.body ?? "{}")).toHaveProperty("query_str");
   });
 
+  it("falls back to the browser transport on Cloudflare 403 HTML during validate", async () => {
+    server.use(
+      http.get(
+        PERPLEXITY_SESSION_URL,
+        () => new HttpResponse("<html>Just a moment...</html>", { status: 403, headers: { "content-type": "text/html" } }),
+      ),
+    );
+    const calls: BrowserFetchOptions[] = [];
+    setPerplexityBrowserTransport(
+      fakeBrowser({ status: 200, contentType: "application/json", text: JSON.stringify({ user: { id: "u-cf" } }) }, calls),
+    );
+    await expect(perplexityProvider.validate(fakeAuth)).resolves.toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.request.url).toBe(PERPLEXITY_SESSION_URL);
+    expect(calls[0]!.request.method).toBe("GET");
+
+    setPerplexityBrowserTransport(
+      fakeBrowser({ status: 200, contentType: "application/json", text: "{}" }),
+    );
+    await expect(perplexityProvider.validate(fakeAuth)).rejects.toMatchObject({ name: "AuthExpiredError" });
+  });
+
+  it("aborts browser fallback cleanly when opts.signal aborts", async () => {
+    server.use(
+      http.post(
+        PERPLEXITY_ASK_URL,
+        () => new HttpResponse("<html>Just a moment...</html>", { status: 403, headers: { "content-type": "text/html" } }),
+      ),
+    );
+    const ac = new AbortController();
+    setPerplexityBrowserTransport(async () => {
+      await new Promise((r) => setTimeout(r, 500));
+      return { status: 200, contentType: "text/event-stream", text: SSE_BODY };
+    });
+    setTimeout(() => ac.abort(new Error("pplx-aborted")), 15);
+    await expect(
+      collect(perplexityProvider.chat(fakeAuth, [{ role: "user", content: "hi" }], { signal: ac.signal })),
+    ).rejects.toThrow(/pplx-aborted/);
+  });
+
   it("maps HTTP 401/429 and browser-transport failures to typed errors", async () => {
     server.use(http.post(PERPLEXITY_ASK_URL, () => new HttpResponse("expired", { status: 401 })));
     await expect(

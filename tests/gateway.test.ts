@@ -26,12 +26,35 @@ const FAKE: ProviderDefinition = {
       yield { content: "", usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } };
       return;
     }
+    if (opts.model === "abort-check") {
+      await new Promise<void>((resolve) => {
+        if (opts.signal?.aborted) {
+          lastAbortSignalAborted = true;
+          resolve();
+          return;
+        }
+        const t = setTimeout(resolve, 2000);
+        opts.signal?.addEventListener(
+          "abort",
+          () => {
+            lastAbortSignalAborted = true;
+            clearTimeout(t);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      yield { content: "late" };
+      return;
+    }
     yield { content: "hello" };
   },
 };
 
-const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "websession-gw-"));
-const prevHome = process.env["WEBSESSION_HOME"];
+let lastAbortSignalAborted = false;
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "aibridge-gw-"));
+const prevHome = process.env["AIBRIDGE_HOME"];
+const prevLegacyHome = process.env["WEBSESSION_HOME"];
 
 const AUTH = (): AuthData => ({ provider: "gwx", origin: "https://example.com", cookies: {}, capturedAt: "" });
 
@@ -43,15 +66,18 @@ const gw = createGateway({
 });
 
 beforeAll(async () => {
-  process.env["WEBSESSION_HOME"] = HOME;
+  process.env["AIBRIDGE_HOME"] = HOME;
+  delete process.env["WEBSESSION_HOME"];
   providers["gwx"] = FAKE;
   await saveSession(AUTH());
 });
 
 afterAll(async () => {
   delete providers["gwx"];
-  if (prevHome === undefined) delete process.env["WEBSESSION_HOME"];
-  else process.env["WEBSESSION_HOME"] = prevHome;
+  if (prevHome === undefined) delete process.env["AIBRIDGE_HOME"];
+  else process.env["AIBRIDGE_HOME"] = prevHome;
+  if (prevLegacyHome === undefined) delete process.env["WEBSESSION_HOME"];
+  else process.env["WEBSESSION_HOME"] = prevLegacyHome;
   await gw.close();
   fs.rmSync(HOME, { recursive: true, force: true });
 });
@@ -129,6 +155,13 @@ describe("gateway browser integration", () => {
     const denied = await fetch(`${base}/v1/models`, { headers: { origin: "https://evil.example" } });
     expect(denied.headers.get("access-control-allow-origin")).toBeNull();
 
+    const pagesOrigin = "https://a-m-a-n-m-i-t-t-a-l.github.io";
+    const pagesOk = await fetch(`${base}/v1/models`, { headers: { origin: pagesOrigin } });
+    expect(pagesOk.headers.get("access-control-allow-origin")).toBe(pagesOrigin);
+
+    const rootInfo = (await (await fetch(`${base}/`)).json()) as { docs: string };
+    expect(rootInfo.docs).toBe("https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge");
+
     const preflight = await fetch(`${base}/v1/models`, {
       method: "OPTIONS",
       headers: { origin, "access-control-request-method": "GET" },
@@ -145,5 +178,26 @@ describe("gateway browser integration", () => {
     const first = JSON.parse((await stream.text()).split("\n\n")[0]!.slice(6));
     expect(first.choices[0].delta).toEqual({ role: "assistant" });
     expect(first.created).toBeGreaterThan(1735689600);
+  });
+
+  it("propagates client disconnect abort signal to the provider", async () => {
+    if (!gw.fastify.server.listening) await gw.start();
+    const addr = gw.fastify.server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${addr.port}`;
+    lastAbortSignalAborted = false;
+
+    const ac = new AbortController();
+    const req = fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gwx/abort-check", messages: [{ role: "user", content: "hi" }], stream: true }),
+      signal: ac.signal,
+    }).catch(() => null);
+
+    await new Promise((r) => setTimeout(r, 80));
+    ac.abort();
+    await req;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(lastAbortSignalAborted).toBe(true);
   });
 });

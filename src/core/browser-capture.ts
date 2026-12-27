@@ -203,8 +203,9 @@ export async function captureFromRunningBrowser(
     throw new CdpUnavailableError([resolvedPort], err);
   }
   if (!target.webSocketDebuggerUrl) throw new Error("CDP tab has no websocket url");
-  const rpc = await openRpc(target.webSocketDebuggerUrl);
+  let rpc: Rpc | undefined;
   try {
+    rpc = await openRpc(target.webSocketDebuggerUrl);
     const page = new CdpBrowserPage(rpc, resolvedPort);
     await page.goto(provider.loginUrl);
 
@@ -251,7 +252,7 @@ export async function captureFromRunningBrowser(
     };
     return { auth, cookieCount: Object.keys(auth.cookies).length, userAgent: String(ua ?? "") };
   } finally {
-    rpc.close();
+    rpc?.close();
     await closeTab(resolvedPort, target.id);
   }
 }

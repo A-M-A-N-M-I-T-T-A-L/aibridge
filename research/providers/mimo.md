@@ -244,7 +244,7 @@ sec-ch-ua-mobile `?0`, sec-ch-ua-platform `"Windows"`.
 Models on the web (verified `normalizeModel`): **`mimo-v2.5`** (omni: text/image/
 audio/file) and **`mimo-v2.5-pro`** (text+image, reasoning-tuned). Aliases:
 `mimo-v2.5-omni`/`mimo-v2-omni` → v2.5; `mimo-v2-pro` → v2.5-pro; `mimo-auto` →
-v2.5-pro (legacy alias kept for websession compat). The reference routes text-only
+v2.5-pro (legacy alias kept for aibridge compat). The reference routes text-only
 requests to v2.5-pro.
 
 Temperature/topP: 0.8/0.95 defaults; thinking only toggles `enableThinking`.
@@ -270,12 +270,12 @@ Quirks:
 
 Upstream keeps conversation state server-side: same `conversationId` + fresh
 `parentId` = continuity; `save:true` + the save call records it in the web UI
-history. **websession** instead opens a FRESH uuid conversation per request with
+history. **aibridge** instead opens a FRESH uuid conversation per request with
 `parentId:"0"` and folds the transcript into `query` (labelled `[User]/[Assistant]`
 sections, system prompt first) — same approach as longcat / legacy kimi. `save:true`
 + a best-effort save call keeps the account history consistent.
 
-### 8.4 websession implementation map
+### 8.4 aibridge implementation map
 
 - `loginUrl = https://aistudio.xiaomimimo.com/`; login-detect = `serviceToken` present
   in the **browser cookie jar** (not document.cookie — httpOnly).

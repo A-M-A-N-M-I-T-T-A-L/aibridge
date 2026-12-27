@@ -9,7 +9,7 @@ const limitSchema = z.object({
 export const configSchema = z.object({
   server: z.object({
     host: z.string().default("127.0.0.1"),
-    port: z.number().int().positive().max(65535).default(4141),
+    port: z.number().int().positive().max(65535).default(8787),
     apiKeys: z.array(z.string()).default([]),
   }).default({}),
   session: z.object({

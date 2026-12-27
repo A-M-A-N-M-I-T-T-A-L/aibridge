@@ -6,14 +6,16 @@ interface Props {
   pid: string;
   name: string;
   loginUrl: string;
+  anonymous?: boolean;
   running: boolean;
   lines: string[];
   result?: string;
   areaRows: number;
 }
 
-export function LoginScreen({ pid, name, loginUrl, running, lines, result, areaRows }: Props) {
+export function LoginScreen({ pid, name, loginUrl, anonymous, running, lines, result, areaRows }: Props) {
   const brand = brandFor(pid);
+  const maxLines = Math.max(3, areaRows - 12);
   return (
     <Box flexDirection="column">
       <Box gap={1}>
@@ -24,13 +26,19 @@ export function LoginScreen({ pid, name, loginUrl, running, lines, result, areaR
       </Box>
       <Text dimColor> login url: {loginUrl}</Text>
       <Text dimColor>
-        {" "}
-        a browser window opens; complete the login there — we detect it and capture the session automatically.
+        {anonymous
+          ? " anonymous provider — press ⏎ to capture a session with no browser required."
+          : " uses your installed Chrome/Brave/Edge (no Playwright download) or a running CDP browser; complete login there."}
       </Text>
+      {anonymous ? null : (
+        <Text dimColor>
+          {` tip: if browser launch fails, run \`aibridge login ${pid} --from-chrome\` or \`--cookie "<header>"\`.`}
+        </Text>
+      )}
       <Box marginTop={1} flexDirection="column">
         <Text> </Text>
         <Text dimColor> flow:</Text>
-        {lines.slice(Math.max(0, lines.length - (areaRows - 12))).map((l, i) => (
+        {lines.slice(Math.max(0, lines.length - maxLines)).map((l, i) => (
           <Text key={i} dimColor>
             {"  › "}
             {l}
@@ -39,7 +47,7 @@ export function LoginScreen({ pid, name, loginUrl, running, lines, result, areaR
       </Box>
       <Box marginTop={1} gap={1}>
         <Text> </Text>
-        {running ? <Spinner label="waiting for the login to complete…" /> : null}
+        {running ? <Spinner label={anonymous ? "capturing anonymous session…" : "waiting for the login to complete…"} /> : null}
         {result ? <Text color={result.startsWith("✓") ? TUI.ok : result.startsWith("⚠") ? TUI.amber : TUI.bad}>{result}</Text> : null}
       </Box>
     </Box>

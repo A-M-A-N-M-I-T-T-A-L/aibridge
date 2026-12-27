@@ -17,7 +17,7 @@ aurora, but it is the most *defended* web-chat surface in this project: TLS
 fingerprinting (bogdanfinn/tls-client) + Cloudflare cookies + a 3-phase
 sentinel/PoW/Turnstile gauntlet + geo-fragile anonymous pool + mid-stream
 handoff to a WebSocket. Feasible for a logged-in session captured by a real
-browser (websession's model), **hard-fail without a browser-born
+browser (aibridge's model), **hard-fail without a browser-born
 `cf_clearance`**. WebAI2API already proves the browser-login → HTTP-calls
 hybrid works for ChatGPT [(verified-with-repo: foxhui/WebAI2API adapter list, discovery.md)].
 
@@ -29,7 +29,7 @@ hybrid works for ChatGPT [(verified-with-repo: foxhui/WebAI2API adapter list, di
 [live-verified 2026-10-28, anonymous fetch returned: `Continue with Google /
 Continue with Apple / Continue with Microsoft / Continue with phone`].
 This is OpenAI's own OIDC page (hosted on `auth.openai.com`), not ChatGPT's
-Next-auth surface, so websession's generic "does the login page offer
+Next-auth surface, so aibridge's generic "does the login page offer
 Google?" checkbox applies simply: Playwright-extract an access token from the
 logged-in `chatgpt.com` session.
 
@@ -51,7 +51,7 @@ file's constants change" (repo comment).
 
 ## 3. Token acquisition (browser-capturable paths)
 
-### 3.1 Session-token → access-token (the websession path)
+### 3.1 Session-token → access-token (the aibridge path)
 
 - Cookie: `__Secure-next-auth.session-token` (chunked ⇒ also
   `__Secure-next-auth.session-token.0` — `hasUsableCookies` in
@@ -65,7 +65,7 @@ file's constants change" (repo comment).
   plain (non-fingerprinted) client — if Cloudflare blocks the response the
   rotation has *already happened upstream* and any retry gets an empty
   anonymous session. Persist the rotated token (aurora rewrites
-  `session_tokens.txt` atomically, Windows-style remove+rename). websession
+  `session_tokens.txt` atomically, Windows-style remove+rename). aibridge
   must store the rotated session token back into `sessions.json` after each
   refresh or the captured login dies after one refresh.
 
@@ -93,7 +93,7 @@ claim `https://api.openai.com/auth.chatgpt_account_id`
 internal/accounts/jwt.go exists (2567 B), exact claim-parsing code not fully
 reassembled — [unverified] beyond the name].
 
-### 3.4 isLoggedIn / capture / validate (websession contract)
+### 3.4 isLoggedIn / capture / validate (aibridge contract)
 
 - `isLoggedIn(page, auth)`: page has a user avatar / `GET
   /api/auth/session` returns `user` non-null with `accessToken`.
@@ -311,7 +311,7 @@ sequence 0. Sent on `/sentinel/ping`.
 _dd_s / _uasid / _umsid` (names enumerated in the file's doc comment).
 Exact quote to preserve: *"CookieBootstrap 不会"破解" Turnstile —— 那是 JS
 challenge,纯 HTTP 过不去"* — **cf_clearance (15–30 min TTL) can only be
-born in a real browser. This is precisely the cookie capture websession
+born in a real browser. This is precisely the cookie capture aibridge
 does.** The jar "usable" test = has `cf_clearance` OR
 `__Secure-next-auth.session-token.0`.
 
@@ -354,7 +354,7 @@ does.** The jar "usable" test = has `cf_clearance` OR
       ← SSE stream (§8)  |  WS handoff may take over (§10)
 ```
 
-Websession mapping for one turn: init is idempotent-but-cheap, run once per
+aibridge mapping for one turn: init is idempotent-but-cheap, run once per
 login warm-up; sentinel + 3×prepare + conversation is per-turn.
 
 ## 7. `/f/conversation` request body
@@ -479,7 +479,7 @@ message.ID || author.role || parts.length || endTurn != null`.
   - `channel:"commentary"` general frames,
   - `c:6` = search query (`content_type:"code"`), `c:7/8` = tool outputs
     (`role:"tool"`), `c:10` = `content_type:"thoughts"` (reasoning stream —
-    websession maps this to `reasoning` chunks!),
+    aibridge maps this to `reasoning` chunks!),
     `c:11` = `reasoning_recap`,
   - `role:"assistant"` + `content_type` ends in `text` + `message_type:"next"`
     = the real answer channel.
@@ -523,7 +523,7 @@ message.ID || author.role || parts.length || endTurn != null`.
   `gpt-4o-mini`, `o3`, `o4-mini` etc. — treat as legacy.
 - **`GET /backend-api/models` [verified-with-repo: internal/chatgpt/models.go]**
   returns `{"models":[{"slug":…}, …]}` but is **forbidden for noauth** (403
-  raised pre-emptively in repo; token-cookie discovery). For websession this
+  raised pre-emptively in repo; token-cookie discovery). For aibridge this
   is the natural `models[]` discovery endpoint on every logged-in capture.
 - `model:"auto"` in requests means "server routes" — do not surface fake
   model ids in the public API: expose `auto` + whatever `/models` returns.
@@ -606,8 +606,8 @@ internal/apierrors errors.go exists (not read)]
 
 - **Plain Node/undici fetch is *not* enough** — the TLS hello is the single
   biggest discriminator Cloudflare sees on this surface; aurora ships
-  five+ TLS profiles because of it. Options for websession:
-  1. Playwright login capture (websession-style) gives real browser
+  five+ TLS profiles because of it. Options for aibridge:
+  1. Playwright login capture (aibridge-style) gives real browser
      `cf_clearance` and matching cookie jar — but subsequent Node requests
      still speak Node-TLS. In practice this *has worked* for WeAI2API on
      XOAI-fronting hosts but is the known ChatGPT-client failure point —
@@ -623,7 +623,7 @@ internal/apierrors errors.go exists (not read)]
 
 ## 14. Working-style curls
 
-### 14.1 Probe session (websession `validate`)
+### 14.1 Probe session (aibridge `validate`)
 
 ```bash
 curl 'https://chatgpt.com/api/auth/session' \
@@ -704,7 +704,7 @@ header; add cookie `oai-device-id=<uuid>`.
       it; client_id `pdlLIX2Y72MIl2rhLhTE9VV9bN905kBh` grant is documented
 - [ ] `_puid` cookie for paid accounts (skip metering path otherwise)
 - [ ] **`cf_clearance` + `__cf_bm` + `oai-sc` + `oai-chat-web-route` +
-      `__Secure-oai-is`** — born from a real-browser session (websession
+      `__Secure-oai-is`** — born from a real-browser session (aibridge
       capture) — full jar copy is safest
 - [ ] `Oai-Device-Id` / `Oai-Session-Id` — do NOT pedigree-capture from the
       page; mint fresh UUIDs per process (aurora pattern) and keep constant

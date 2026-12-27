@@ -1,8 +1,8 @@
-# WebChat-to-API: Architecture
+# aibridge: Architecture
 
-> **Implementation note (2026-12-25).** The package and CLI shipped as **`aibridge`** (renamed 2026-10-28). `webbridge` remains the design working name; wire-extension keys (`x_webbridge`) and legacy env vars (`WEBBRIDGE_HOME`, `WEBBRIDGE_KEY`) keep their names for compatibility. CLI defaults: `serve`/`open` on port 8787, `start` on port 4141 (config `server.port` defaults to 4141); `--no-ui` hides `/ui` while keeping the REST/WS control plane.
+> **Implementation note (2026-12-27).** Shipped as **`aibridge`** (`https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge`, default branch `master`). Wire-extension keys use `x_aibridge`, the control token header is `x-aibridge-token`, environment variables are `AIBRIDGE_HOME`, `AIBRIDGE_KEY`, and `AIBRIDGE_BROWSER_EXECUTABLE`, and CLI/config defaults standardize on port **8787** (`serve`, `start`, `open`, `config.yaml`). `--no-ui` hides `/ui` while keeping the REST/WS control plane.
 >
-> Working name: **`webbridge`**. An open-source npm package that exposes AI chat websites (Qwen, DeepSeek, Z.ai, and others) as a local **OpenAI-compatible API**, with session handling, tool-call emulation, attachments, streaming, multi-account rate limiting, and an optional task orchestrator. Includes a TUI and a web dashboard.
+> An open-source npm package that exposes AI chat websites (Qwen, DeepSeek, Z.ai, and others) as a local **OpenAI-compatible API**, with session handling, tool-call emulation, attachments, streaming, multi-account rate limiting, and an optional task orchestrator. Includes a TUI and a web dashboard.
 
 ---
 
@@ -63,7 +63,7 @@ flowchart LR
         WEB["Web dashboard<br/>SPA"]
     end
 
-    subgraph Daemon["webbridge daemon (Node.js)"]
+    subgraph Daemon["aibridge daemon (Node.js)"]
         direction TB
         API["OpenAI-compatible HTTP layer<br/>/v1/chat/completions, /v1/models"]
         CTRL["Control API<br/>REST + WebSocket"]
@@ -132,7 +132,7 @@ flowchart LR
 A monorepo (pnpm workspaces) published as several packages plus one umbrella CLI.
 
 ```
-webbridge/
+aibridge/
 ├─ packages/
 │  ├─ core/               # types, pipeline, tool emulation, sessions, router
 │  ├─ server/             # OpenAI-compatible HTTP layer + control API (Fastify/Hono)
@@ -148,12 +148,12 @@ webbridge/
 │  ├─ web/                # dashboard SPA (React/Svelte), served by the daemon
 │  ├─ extension/          # optional browser extension for cookie/token capture
 │  ├─ conformance/        # provider test harness + scripted agent loops
-│  └─ cli/                # `webbridge` binary, wires everything together
+│  └─ cli/                # `aibridge` binary, wires everything together
 ├─ docs/
 └─ package.json
 ```
 
-Provider adapters are **separate packages** so that (a) users can install only what they use, (b) a broken adapter can be patched and released without touching the core, and (c) the community can publish third-party adapters (`webbridge-provider-*`) discovered via a naming convention.
+Provider adapters are **separate packages** so that (a) users can install only what they use, (b) a broken adapter can be patched and released without touching the core, and (c) the community can publish third-party adapters (`aibridge-provider-*`) discovered via a naming convention.
 
 ---
 
@@ -473,7 +473,7 @@ flowchart TD
 
 - **TTL and LRU.** Sessions idle beyond a TTL (default 2h) are closed; at most N sessions stay open per account.
 - **Remote deletion.** If `conversationDeletion` is supported, delete the remote chat on close to avoid cluttering the user's history. This is configurable (`keepRemoteHistory: true/false`) because some users want the chats visible on the site.
-- **Naming.** Tag remote conversations (`[webbridge] <harness> <short-id>`) so users can recognize and bulk-clean them from the dashboard.
+- **Naming.** Tag remote conversations (`[aibridge] <harness> <short-id>`) so users can recognize and bulk-clean them from the dashboard.
 - **Size guard.** If `token_estimate` approaches the provider window, trigger **compaction**: ask the model (or a cheaper provider) to summarize the oldest N turns, then start a fresh conversation seeded with the summary. This is bridge-level compaction and is distinct from the harness's own.
 
 ### 7.5 Fork strategy for providers without message trees
@@ -544,7 +544,7 @@ flowchart LR
     B --> C["Store in local blob store<br/>(content-addressed)"]
     C --> D{"Response mode"}
     D -- "images, inline" --> E["Markdown image with data URI<br/>or http://127.0.0.1:PORT/files/ID"]
-    D -- "documents" --> F["Link in text +<br/>x_webbridge.files[] metadata"]
+    D -- "documents" --> F["Link in text +<br/>x_aibridge.files[] metadata"]
     D -- "harness has file-write tools" --> G["Optional: return as a tool_call<br/>(write_file) using content"]
     C --> H["Dashboard Files tab<br/>(preview, download, open folder)"]
 ```
@@ -552,7 +552,7 @@ flowchart LR
 Conventions:
 
 - `choices[0].message.content` gets a Markdown link or image to a local file URL (works in most harness renderers).
-- A non-standard `x_webbridge` extension field carries structured metadata (`files: [{id, name, mime, size, url}]`). Standard clients ignore it; clients that care can read it.
+- A non-standard `x_aibridge` extension field carries structured metadata (`files: [{id, name, mime, size, url}]`). Standard clients ignore it; clients that care can read it.
 - A **file-serving route** (`/files/:id`) on the local daemon with unguessable IDs, restricted to localhost.
 - **Expiring remote URLs.** Download immediately; provider URLs are often short-lived and tied to the session cookie.
 - **Code artifacts.** If the site returns code in a side panel ("artifact"), the adapter normalizes it into a fenced block in `text-delta` so harnesses that apply diffs from the response still work.
@@ -591,7 +591,7 @@ flowchart LR
 - **Stall detection.** If no upstream bytes arrive for `stallTimeoutMs`, abort and apply the retry policy (section 12). Only auto-retry if no content has been sent to the client yet, or if the retry can resume cleanly. Never silently splice two different generations.
 - **Backpressure.** Respect `res.write()` return values; pause the upstream reader when the client is slow.
 - **Finish reasons.** Map provider stop signals to `stop`, `length`, `tool_calls`, `content_filter`. If the site cuts off mid-answer due to length, emit `length` so the harness can ask for continuation.
-- **Usage estimation.** Count tokens locally with a tokenizer (`tiktoken`-compatible, or provider-specific if available) and mark usage as estimated (`x_webbridge.usage_estimated: true`).
+- **Usage estimation.** Count tokens locally with a tokenizer (`tiktoken`-compatible, or provider-specific if available) and mark usage as estimated (`x_aibridge.usage_estimated: true`).
 
 ---
 
@@ -662,7 +662,7 @@ flowchart TD
 
 **Method 1: managed browser (recommended default)**
 
-- Playwright (or `puppeteer-core` driving the user's installed Chrome via CDP, which avoids downloading a browser) opens the provider's login URL in a **persistent profile** stored under `~/.webbridge/profiles/<provider>/<account>`.
+- Auto-detected installed Chromium-family browser (Chrome, Brave, Edge, Chromium, Vivaldi, or `AIBRIDGE_BROWSER_EXECUTABLE`) driven via Playwright or raw CDP opens the provider's login URL in a **persistent profile** stored under `~/.aibridge/profiles/<provider>/<account>` — no separate Playwright browser download is required.
 - The user logs in normally (password, Google/Apple SSO, 2FA, captcha). The bridge never sees the password; it only observes cookies and request headers via CDP.
 - Success is detected by a per-provider **login spec**:
 
@@ -932,15 +932,15 @@ flowchart LR
     WEB["Web dashboard"] <--> CAPI
     WEB <--> WS
     STATIC --> WEB
-    CLI["webbridge CLI commands"] <--> CAPI
+    CLI["aibridge CLI commands"] <--> CAPI
 ```
 
 ### 14.1 Process model
 
-- `webbridge start` runs the daemon (API on `:4141`, say). It can run in the background (`--daemon`) or foreground.
-- `webbridge` (no args) attaches the **TUI** to a running daemon, starting one if needed.
-- `webbridge open` launches the **web dashboard** (`http://127.0.0.1:4141/ui`).
-- Headless: `webbridge start --no-ui` for servers and CI.
+- `aibridge start` runs the daemon (API on `:8787`). It can run in the background (`--daemon`) or foreground.
+- `aibridge` (no args) attaches the **TUI** to a running daemon, starting one if needed.
+- `aibridge open` launches the **web dashboard** (`http://127.0.0.1:8787/ui`).
+- Headless: `aibridge start --no-ui` for servers and CI.
 
 ### 14.2 Control API surface (sketch)
 
@@ -961,7 +961,7 @@ flowchart LR
 Built with **Ink** (React for terminals) plus `ink-*` components; falls back gracefully on small terminals.
 
 ```
-┌ webbridge ─────────────────────────────────────────────── ● running :4141 ┐
+┌ aibridge ──────────────────────────────────────────────── ● running :8787 ┐
 │ Providers            │ Live requests                                      │
 │ ● Qwen      2 acc    │ 12:01:03  opencode  coder → qwen3-coder  ▸ stream  │
 │ ● DeepSeek  1 acc    │ 12:01:09  opencode  coder → qwen3-coder  ✓ 3 tools │
@@ -998,7 +998,7 @@ Key TUI features:
 
 ```mermaid
 flowchart LR
-    A["npx webbridge"] --> B["Daemon starts<br/>+ TUI opens"]
+    A["npx aibridge"] --> B["Daemon starts<br/>+ TUI opens"]
     B --> C["Pick providers"]
     C --> D["Login window opens per provider<br/>(or extension / manual)"]
     D --> E["Auto-test: hello + tool call + stream"]
@@ -1010,13 +1010,13 @@ flowchart LR
 
 ## 15. Configuration
 
-`~/.webbridge/config.yaml` (or `WEBBRIDGE_HOME`), validated with Zod, hot-reloaded, editable from either UI.
+`~/.aibridge/config.yaml` (or `AIBRIDGE_HOME`), validated with Zod, hot-reloaded, editable from either UI.
 
 ```yaml
 server:
   host: 127.0.0.1          # do not change without enabling auth + TLS
-  port: 4141
-  apiKeys: ["wb-local-xxxxx"]   # required by /v1; generated on first run
+  port: 8787
+  apiKeys: ["ab-local-xxxxx"]   # required by /v1; generated on first run
 
 session:
   ttlMinutes: 120
@@ -1162,7 +1162,7 @@ flowchart TD
 - **Prompt size limits.** Agent harness prompts are huge. Some sites will simply refuse them. The tiered tool rendering, session continuation, and compaction (sections 6.5 and 7) reduce but don't eliminate this.
 - **Privacy.** The user's code goes to third-party consumer chat products, whose data policies differ from API products (consumer chats may be used for training by default). Document this and surface it in the UI when adding a provider.
 - **Licensing of reference repos.** The repos you found (Qwen, DeepSeek, Z.ai, Meta) are useful as protocol references, but check each license before borrowing code, and prefer clean-room adapters written from observed traffic.
-- **Mixed-quality providers.** Not every site is a good fit (for example, Meta AI is weak for coding, and Vibes is a media-generation product). The conformance matrix should gate which providers appear as "recommended for agents."
+- **Mixed-quality providers.** Not every site is a good fit (for example, Meta AI is weaker for coding, and Vibes — a media-generation product — was removed on 2026-12-26). The conformance matrix should gate which providers appear as "recommended for agents."
 
 ---
 

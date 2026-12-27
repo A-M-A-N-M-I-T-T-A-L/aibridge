@@ -230,7 +230,7 @@ data: {"p":"response/done"}
 ```
 Actual on-the-wire datagrams most commonly observed: `{p, v}` alone (metadata/content/fragments/…-1/content/finish_reason/status), and full-object frames `{"v":{"response":{message_id, content, fragments, finish_reason}}}`. `o:"APPEND"` appears inside `p:"response"` ops arrays. Mark line shapes above as reconstructed — mirrors the exact `d.p`, `d.v`, `d.o`, `d.type`, `d.finish_reason`, `d.response_message_id` keys the parser reads.
 
-## 8. websession porting checklist (gl prior note)
+## 8. aibridge porting checklist (gl prior note)
 
 1. Capture auth from user's real browser (CDP or extension): localStorage `userToken` (JSON `{value}` unwrap → strip `Bearer `), full deepseek.com cookie header, optional `x-hif-dliq`/`x-hif-leim`, wasm URL from `/sha3.*\.wasm/` resource timing.
 2. Ship `sha3_wasm_bg.7b9ca65ddd.wasm` (26 612 B) as asset; pop from wasm at runtime; solve ~1-3 s (node: wasm only; python: wasmtime or hashlib fallback).

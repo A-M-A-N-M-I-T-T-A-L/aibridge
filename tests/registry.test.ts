@@ -14,7 +14,25 @@ describe("registry", () => {
     expect(resolveTarget("zai/glm-5.3")?.model).toBe("glm-5.3");
     expect(resolveTarget("zai")?.model).toBe("glm-5.4");
     expect(resolveTarget("qwen3.8-max")?.provider.id).toBe("qwen");
+    expect(resolveTarget("QWEN3.8-MAX")?.provider.id).toBe("qwen");
+    expect(resolveTarget("")).toBeNull();
+    expect(resolveTarget("   ")).toBeNull();
     expect(resolveTarget("nope-unknown")).toBeNull();
+  });
+
+  it("returns null on ambiguous duplicate model names across providers", () => {
+    providers["__dup_a"] = { ...providers["qwen"]!, id: "__dup_a", models: ["shared-model"] };
+    providers["__dup_b"] = { ...providers["zai"]!, id: "__dup_b", models: ["Shared-Model"] };
+    try {
+      // Exact case-sensitive match wins when unique
+      expect(resolveTarget("shared-model")?.provider.id).toBe("__dup_a");
+      expect(resolveTarget("Shared-Model")?.provider.id).toBe("__dup_b");
+      // Ambiguous case-insensitive match returns null instead of picking first
+      expect(resolveTarget("SHARED-MODEL")).toBeNull();
+    } finally {
+      delete providers["__dup_a"];
+      delete providers["__dup_b"];
+    }
   });
 
   it("lists models with provider prefixes", () => {

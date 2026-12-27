@@ -152,7 +152,7 @@ export class SessionServiceImpl implements SessionManager {
         conversationId,
         lastUsed: Date.now(),
         status: "ACTIVE",
-        label: `[webbridge] ${this.opts.harness ?? "openai"} ${sessionId.slice(-6)}`,
+        label: `[aibridge] ${this.opts.harness ?? "openai"} ${sessionId.slice(-6)}`,
         turns: [],
         prefixHash: GENESIS_HASH,
         tokenEstimate: 0,
