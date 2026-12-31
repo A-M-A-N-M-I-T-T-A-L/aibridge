@@ -124,3 +124,8 @@ node dist/cli.js call tencent -p "Reply with exactly one word: pong"   # → pon
 
 Offline contract tests: `tests/tencent.test.ts` (msw fixtures replaying these
 frames).
+
+**Native multi-turn reuse (live-verified 2026-12-31):** skipping `generate/id`
+and posting only the latest turn to `/api/new-portal/chat/{conversationId}`
+retained Turn 1 context cleanly (`meta` returned a new `chatRecordId` under the
+same `conversationId`; delete returned `200 {"code":200,"msg":"success"}`).

@@ -21,6 +21,12 @@ export interface ChatOptions {
   webSearch?: boolean;
   /** Provider's reasoning/thinking mode, when supported */
   thinking?: boolean;
+  /** Existing remote server-side conversation ID to continue, when supported */
+  conversationId?: string;
+  /** Existing remote parent message ID to branch/continue from, when supported */
+  parentMessageId?: string | number | null;
+  /** Preserve the remote conversation instead of deleting it when the turn ends */
+  keepConversation?: boolean;
   signal?: AbortSignal;
   /** Provider-specific extras, passed through to the adapter */
   [extra: string]: unknown;
@@ -32,6 +38,8 @@ export interface ChatChunk {
   /** Reasoning/thinking delta, when the provider streams it */
   reasoning?: string;
   citations?: { title: string; url: string }[];
+  /** Native remote conversation/message identifiers returned by the provider */
+  session?: { conversationId: string; parentMessageId?: string | number | null };
   /** Present on the final chunk of some providers */
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
 }

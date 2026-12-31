@@ -284,8 +284,16 @@ export const tencentProvider: ProviderDefinition = {
   async *chat(auth, messages, opts): AsyncGenerator<ChatChunk> {
     const model = opts.model || this.defaultModel;
     const signal = opts.signal;
-    const prompt = flattenTencentPrompt(messages);
-    const displayPrompt = lastUserPrompt(messages) || prompt;
+    const existingConvId =
+      typeof opts.conversationId === "string" && opts.conversationId.trim()
+        ? opts.conversationId.trim()
+        : undefined;
+    const keepConversation =
+      opts.keepConversation === true || (Boolean(existingConvId) && opts.keepConversation !== false);
+    const emitSession = opts.keepConversation === true || Boolean(existingConvId);
+    const turnMessages = existingConvId && messages.length > 0 ? [messages[messages.length - 1]!] : messages;
+    const prompt = flattenTencentPrompt(turnMessages);
+    const displayPrompt = lastUserPrompt(turnMessages) || prompt;
     const body = buildTencentChatBody({
       model,
       prompt,
@@ -294,8 +302,8 @@ export const tencentProvider: ProviderDefinition = {
       temperature: typeof opts.temperature === "number" ? opts.temperature : undefined,
     });
 
-    // 1) allocate a fresh conversation id
-    const conversationId = await generateConversationId(auth, signal);
+    // 1) allocate a fresh conversation id unless reusing an existing one
+    const conversationId = existingConvId ?? (await generateConversationId(auth, signal));
 
     try {
       // 2) stream the completion
@@ -375,9 +383,14 @@ export const tencentProvider: ProviderDefinition = {
         }
         // meta / traceId / finish frames are ignored
       }
+      if (emitSession) {
+        yield { content: "", session: { conversationId } };
+      }
     } finally {
-      // 3) hide the temporary conversation (best effort)
-      await deleteConversation(auth, conversationId);
+      // 3) hide the temporary conversation (best effort) unless keeping it
+      if (!keepConversation) {
+        await deleteConversation(auth, conversationId);
+      }
     }
   },
 };

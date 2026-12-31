@@ -26,6 +26,8 @@ export interface ProviderCapabilities {
   maxFileBytes?: number;
   reasoning: ReasoningMode;
   messageTree: boolean;
+  /** True when the provider natively reuses server-side conversation IDs across turns. */
+  remoteSession?: boolean;
   webSearchToggle: boolean;
   deepThinkToggle: boolean;
   contextTokens: number;
@@ -105,6 +107,8 @@ export interface ConversationHandle {
   providerId: string;
   accountId: string;
   parentMessageId?: string;
+  /** Preserve the remote conversation instead of deleting it when the turn ends. */
+  keepConversation?: boolean;
   /** Model + flags used by the legacy adapter bridge. */
   model?: string;
   opts?: ConvOpts;
@@ -168,7 +172,7 @@ export type ProviderEvent =
   | { type: "reasoning-delta"; text: string }
   | { type: "file"; ref: GeneratedFileRef }
   | { type: "search-result"; items: SearchHit[] }
-  | { type: "message-id"; id: string }
+  | { type: "message-id"; id: string; conversationId?: string }
   | { type: "usage"; usage: UsageInfo }
   | { type: "done"; reason: "stop" | "length" | "filtered" | "tool_calls" }
   | { type: "error"; error: BridgeError };
@@ -282,6 +286,7 @@ export interface SessionHandle {
   providerId: string;
   accountId: string;
   conversationId: string;
+  remoteConversationId?: string;
   parentMessageId?: string;
   action: "CONTINUE" | "FORK" | "NEW" | "REPLAY-TAIL";
   outbound: OutboundMessage;

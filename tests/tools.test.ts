@@ -56,6 +56,7 @@ describe("tool profiles + rendering", () => {
     expect(prepared.profile?.name).toBe("xml-json");
     expect(prepared.messages[0]!.content).toContain("Available tools:");
     expect(prepared.messages[1]!.content).toContain("<tool_call>");
+    expect(prepared.messages[2]!.role).toBe("user");
     expect(prepared.messages[2]!.content).toContain("<tool_result");
     expect(prepared.toolIds.get("c1")).toBe("read_file");
   });
@@ -67,11 +68,42 @@ describe("tool profiles + rendering", () => {
     expect(prepared.toolPrompt).toBeUndefined();
   });
 
-  it("rewrites assistant/tool messages through a profile", () => {
+  it("rewrites assistant/tool messages through a profile without double-wrapping <tool_result>", async () => {
     const msg: InternalMessage = { role: "assistant", content: "calling", toolCalls: [{ id: "x", name: "read_file", arguments: "{\"path\":\"a\"}" }] };
     const rewritten = rewriteMessage(msg, FENCED_JSON_PROFILE, new Map(), new Set());
     expect(rewritten.content).toContain("```tool_call");
     expect(rewritten.toolCalls).toBeUndefined();
+
+    const toolMsg: InternalMessage = { role: "tool", toolCallId: "call_1", name: "memory_list", content: "[]" };
+    const rewrittenTool = rewriteMessage(toolMsg, XML_JSON_PROFILE, new Map(), new Set());
+    expect(rewrittenTool.role).toBe("user");
+    expect(rewrittenTool.content).toBe('<tool_result id="call_1" name="memory_list">\n[]\n</tool_result>');
+
+    const { legacyToAdapter } = await import("../src/providers/adapter-bridge.js");
+    const captured: Array<Array<{ role: string; content: string }>> = [];
+    const adapter = legacyToAdapter({
+      id: "deepseek",
+      name: "DeepSeek Test",
+      loginUrl: "https://chat.deepseek.com",
+      models: ["deepseek-chat"],
+      defaultModel: "deepseek-chat",
+      isLoggedIn: async () => true,
+      capture: async () => ({ provider: "deepseek", origin: "https://chat.deepseek.com", cookies: {}, capturedAt: new Date().toISOString() }),
+      validate: async () => undefined,
+      async *chat(_auth, messages) {
+        captured.push(messages);
+        yield { content: "ok" };
+      },
+    });
+    const cred = authToCredential({ provider: "deepseek", origin: "https://chat.deepseek.com", cookies: {}, capturedAt: new Date().toISOString() });
+    const conv = await adapter.createConversation(cred, { model: "deepseek-chat" });
+    for await (const _ of adapter.sendMessage(cred, conv, { text: "", messages: [rewrittenTool] }, new AbortController().signal)) {
+      /* drain */
+    }
+    const sent = captured[0]![0]!;
+    expect(sent.role).toBe("user");
+    expect(sent.content.match(/<tool_result/g)).toHaveLength(1);
+    expect(sent.content).not.toContain('id="" name=""');
   });
 });
 

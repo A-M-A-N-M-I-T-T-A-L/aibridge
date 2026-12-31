@@ -362,30 +362,50 @@ export const deepseekProvider: ProviderDefinition = {
     }
     const powHeader = await solveToHeader(challenge);
 
-    // 2. chat session
-    const sReq = await http(`${DEEPSEEK_ORIGIN}/api/v0/chat_session/create`, {
-      auth, headers, json: {}, signal: opts.signal,
-    });
-    if (!sReq.ok && (sReq.status === 401 || sReq.status === 403)) {
-      throw new AuthExpiredError("deepseek", `HTTP ${sReq.status}`);
+    const existingConvId =
+      typeof opts.conversationId === "string" && opts.conversationId.trim()
+        ? opts.conversationId.trim()
+        : undefined;
+    const emitSession = opts.keepConversation === true || Boolean(existingConvId);
+
+    // 2. chat session (reuse when caller supplies conversationId)
+    let sessionId = existingConvId;
+    if (!sessionId) {
+      const sReq = await http(`${DEEPSEEK_ORIGIN}/api/v0/chat_session/create`, {
+        auth, headers, json: {}, signal: opts.signal,
+      });
+      if (!sReq.ok && (sReq.status === 401 || sReq.status === 403)) {
+        throw new AuthExpiredError("deepseek", `HTTP ${sReq.status}`);
+      }
+      if (!sReq.ok) throw new ProviderRequestError("deepseek", `chat_session/create HTTP ${sReq.status}`, sReq.status);
+      const sJson = (await sReq.json()) as {
+        data?: { biz_data?: { chat_session?: { id?: string }; id?: string } };
+        biz_data?: { chat_session?: { id?: string }; id?: string };
+      };
+      sessionId =
+        sJson?.data?.biz_data?.chat_session?.id ?? sJson?.data?.biz_data?.id ?? sJson?.biz_data?.chat_session?.id ?? sJson?.biz_data?.id;
+      if (!sessionId) throw new ProviderRequestError("deepseek", "no chat_session id in create response");
     }
-    if (!sReq.ok) throw new ProviderRequestError("deepseek", `chat_session/create HTTP ${sReq.status}`, sReq.status);
-    const sJson = (await sReq.json()) as {
-      data?: { biz_data?: { chat_session?: { id?: string }; id?: string } };
-      biz_data?: { chat_session?: { id?: string }; id?: string };
-    };
-    const sessionId =
-      sJson?.data?.biz_data?.chat_session?.id ?? sJson?.data?.biz_data?.id ?? sJson?.biz_data?.chat_session?.id ?? sJson?.biz_data?.id;
-    if (!sessionId) throw new ProviderRequestError("deepseek", "no chat_session id in create response");
 
     // 3. completion (SSE)
-    const prompt = foldHistory(messages);
+    let parentMessageId: number | null = null;
+    if (
+      existingConvId &&
+      opts.parentMessageId !== undefined &&
+      opts.parentMessageId !== null &&
+      opts.parentMessageId !== ""
+    ) {
+      const parsedParent = Number(opts.parentMessageId);
+      if (Number.isFinite(parsedParent)) parentMessageId = parsedParent;
+    }
+    const turnMessages = existingConvId && messages.length > 0 ? [messages[messages.length - 1]!] : messages;
+    const prompt = foldHistory(turnMessages);
     const resp = await http(`${DEEPSEEK_ORIGIN}/api/v0/chat/completion`, {
       auth,
       headers: { ...headers, "x-ds-pow-response": powHeader },
       json: {
         chat_session_id: sessionId,
-        parent_message_id: null,
+        parent_message_id: parentMessageId,
         model_type: modelType,
         prompt,
         ref_file_ids: [],
@@ -414,6 +434,12 @@ export const deepseekProvider: ProviderDefinition = {
       for (const chunk of parser.feed(frame)) yield chunk;
       if (parser.failed) break;
       if (parser.finished) break;
+    }
+    if (emitSession && !parser.failed) {
+      yield {
+        content: "",
+        session: { conversationId: sessionId, parentMessageId: parser.messageId },
+      };
     }
   },
 };

@@ -139,6 +139,60 @@ describe("session manager", () => {
     });
     expect((await getSessionState()).sessions["s_after"]?.label).toBe("[aibridge] ok");
   });
+
+  it("persists remoteConversationId and lastRemoteMessageId across CONTINUE and never leaks conv_ ids", async () => {
+    const mgr = new SessionServiceImpl({ contextTokens: 4000 });
+    const h1 = [{ role: "user" as const, content: "turn 1" }];
+    const s1 = await mgr.resolve(makePrepared(h1), "a1");
+    expect(s1.remoteConversationId).toBeUndefined();
+
+    // Synthetic conv_ id must not be persisted as remoteConversationId
+    await mgr.commit(s1, {
+      turns: [
+        { idx: 0, role: "user", content: "turn 1", cumulativeHash: "" },
+        { idx: 1, role: "assistant", content: "reply 1", cumulativeHash: "" },
+      ],
+      remoteConversationId: "conv_synthetic-uuid",
+      lastRemoteMessageId: "msg-1",
+    });
+    const h2 = [...h1, { role: "assistant" as const, content: "reply 1" }, { role: "user" as const, content: "turn 2" }];
+    const s2Synth = await mgr.resolve(makePrepared(h2), "a1");
+    expect(s2Synth.action).toBe("CONTINUE");
+    expect(s2Synth.remoteConversationId).toBeUndefined();
+    expect(s2Synth.parentMessageId).toBe("msg-1");
+
+    // Real remoteConversationId persists and advances lastRemoteMessageId
+    await mgr.commit(s2Synth, {
+      turns: [
+        { idx: 2, role: "user", content: "turn 2", cumulativeHash: "" },
+        { idx: 3, role: "assistant", content: "reply 2", cumulativeHash: "" },
+      ],
+      remoteConversationId: "ds-remote-42",
+      lastRemoteMessageId: "msg-2",
+    });
+    const h3 = [...h2, { role: "assistant" as const, content: "reply 2" }, { role: "user" as const, content: "turn 3" }];
+    const s3 = await mgr.resolve(makePrepared(h3), "a1");
+    expect(s3.action).toBe("CONTINUE");
+    expect(s3.remoteConversationId).toBe("ds-remote-42");
+    expect(s3.parentMessageId).toBe("msg-2");
+
+    // Empty message id does not overwrite existing lastRemoteMessageId
+    await mgr.commit(s3, {
+      turns: [
+        { idx: 4, role: "user", content: "turn 3", cumulativeHash: "" },
+        { idx: 5, role: "assistant", content: "reply 3", cumulativeHash: "" },
+      ],
+      lastRemoteMessageId: "",
+    });
+    expect((await getSessionState()).sessions[s3.sessionId]!.lastRemoteMessageId).toBe("msg-2");
+    expect((await getSessionState()).sessions[s3.sessionId]!.remoteConversationId).toBe("ds-remote-42");
+
+    // FORK clears remoteConversationId so the old branch id isn't reused
+    const forked = await mgr.resolve(makePrepared(h3.slice(0, -1)), "a1", { messageTree: true } as never);
+    expect(forked.action).toBe("FORK");
+    expect(forked.remoteConversationId).toBeUndefined();
+    expect((await getSessionState()).sessions[forked.sessionId]!.remoteConversationId).toBeUndefined();
+  });
 });
 
 afterAll(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } });

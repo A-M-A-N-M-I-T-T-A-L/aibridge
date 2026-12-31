@@ -6,6 +6,12 @@
 > Contrary to the TLS blocker noted below, **plain Node fetch worked from this
 > machine** with the full browser cookie jar and browser headers — no TLS
 > sidecar was needed. `tests/claude.test.ts` replays the wire offline.
+>
+> **Native multi-turn reuse (live-verified 2026-12-31):** Turn 1 creates the
+> conversation with `create_conversation_params.is_temporary: false` and reads
+> `message_start.message.uuid`; Turn 2 skips `POST chat_conversations`, omits
+> `create_conversation_params`, sends `parent_message_uuid: <prior uuid>` with
+> only the latest prompt, and retains full context (`DELETE` returned 204).
 
 Primary source (**code-verified in this session against `Claude2api` master @
 `6a9ea13`, pushed 2026-09-05** — the freshest and most complete of the five):

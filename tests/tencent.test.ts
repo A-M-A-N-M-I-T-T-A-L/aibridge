@@ -300,4 +300,54 @@ describe("tencent provider", () => {
     expect(auth.cookies).toEqual({ hunyuan_user: "u-1", hunyuan_source: "web" });
     expect(auth.meta?.["userId"]).toBe("u-1");
   });
+
+  it("supports native session reuse: keeps Turn 1, skips generate/id and sends only latest turn on Turn 2", async () => {
+    const t1 = [];
+    for await (const c of tencentProvider.chat(
+      fakeAuth,
+      [{ role: "user", content: "My turtle is Barnaby." }],
+      { keepConversation: true },
+    )) {
+      t1.push(c);
+    }
+    expect(generated).toBe(1);
+    expect(deleted).toHaveLength(0);
+    expect(t1.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: "dcn-test-conv" },
+    });
+
+    const t2 = [];
+    for await (const c of tencentProvider.chat(
+      fakeAuth,
+      [
+        { role: "user", content: "My turtle is Barnaby." },
+        { role: "assistant", content: "Ok." },
+        { role: "user", content: "Turtle name?" },
+      ],
+      { conversationId: "dcn-test-conv", keepConversation: true },
+    )) {
+      t2.push(c);
+    }
+    expect(generated).toBe(1);
+    expect(deleted).toHaveLength(0);
+    expect(chatBody?.["prompt"]).toBe("[User]\nTurtle name?");
+    expect(chatBody?.["displayPrompt"]).toBe("Turtle name?");
+    expect(t2.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: "dcn-test-conv" },
+    });
+  });
+
+  it("deletes a reused conversation when keepConversation is explicitly false", async () => {
+    for await (const _ of tencentProvider.chat(
+      fakeAuth,
+      [{ role: "user", content: "bye" }],
+      { conversationId: "dcn-existing", keepConversation: false },
+    )) {
+      /* drain */
+    }
+    expect(generated).toBe(0);
+    expect(deleted).toEqual([{ conversationId: "dcn-existing" }]);
+  });
 });

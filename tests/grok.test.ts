@@ -64,11 +64,21 @@ describe("grok channel + text rules", () => {
     expect(stripGrokRenderTokens(`a<grok:render card_id="1" type="x">zz</grok:render>b`)).toBe("ab");
   });
 
-  it("x_grok blob requests a temporary, memory-less session", () => {
+  it("x_grok blob requests a temporary, memory-less session by default, and supports keep/resume", () => {
     const blob = grokXGrokBlob();
     expect(blob.is_temporary).toBe(true);
     expect(blob.disable_memory).toBe(true);
     expect(blob.keep_context).toBe(false);
+
+    const kept = grokXGrokBlob({ keepConversation: true });
+    expect(kept.is_temporary).toBe(false);
+    expect(kept.keep_context).toBe(true);
+
+    const resumed = grokXGrokBlob({ resumeConversationId: "conv-9" });
+    expect(resumed.conversation_id).toBe("conv-9");
+    expect(resumed.load_existing).toBe(true);
+    expect(resumed.needs_history).toBe(false);
+    expect(resumed.is_temporary).toBeUndefined();
   });
 
   it("folds multi-turn into one prompt", () => {
@@ -235,5 +245,121 @@ describe("grok chat pump (injected gateway socket)", () => {
     await expect(collect(grokProvider.chat(fakeAuth, [{ role: "user", content: "hi" }], {}))).rejects.toThrow(
       /session\.ended before completion/,
     );
+  });
+
+  it("supports native session reuse: keeps Turn 1, sends resume/parent_response_id on Turn 2, and drops replayed Turn 1 frames", async () => {
+    class ResumeFakeSocket implements GrokSocket {
+      sent: Array<Record<string, unknown>> = [];
+      private listeners: Record<string, Array<(ev: unknown) => void>> = {};
+      constructor(private mode: "new" | "resume") {}
+      addEventListener(type: string, listener: (ev: unknown) => void): void {
+        (this.listeners[type] ??= []).push(listener);
+      }
+      removeEventListener(type: string, listener: (ev: unknown) => void): void {
+        this.listeners[type] = (this.listeners[type] ?? []).filter((l) => l !== listener);
+      }
+      private fire(type: string, ev: unknown): void {
+        for (const l of this.listeners[type] ?? []) l(ev);
+      }
+      private emit(obj: unknown): void {
+        this.fire("message", { data: JSON.stringify(obj) });
+      }
+      open(): void {
+        setTimeout(() => this.fire("open", {}), 0);
+      }
+      send(data: string): void {
+        const msg = JSON.parse(data) as { session_id?: string; event?: { type?: string } };
+        this.sent.push(msg);
+        if (msg.event?.type === "session.create") {
+          this.emit({ session_id: "conv-live", event: { type: "session.created" } });
+          this.emit({
+            session_id: "conv-live",
+            event: { type: "conversation.attached", conversation: { id: "conv-live" } },
+          });
+        }
+        if (msg.session_id && msg.event?.type === "response.create") {
+          if (this.mode === "new") {
+            this.emit({ event: { type: "response.chunk", chunk: { text: { text: "ok", channel: "CHANNEL_ASSISTANT_RESPONSE" } } } });
+            this.emit({ event: { type: "response.done", response: { id: "resp-1", status: "completed" } } });
+          } else {
+            // Replayed Turn 1 frames + done must be dropped before Turn 2 response.created
+            this.emit({ event: { type: "response.chunk", chunk: { text: { text: "ok", channel: "CHANNEL_ASSISTANT_RESPONSE" } } } });
+            this.emit({ event: { type: "response.done", response: { id: "resp-1", status: "completed" } } });
+            this.emit({ event: { type: "response.created", response: { id: "resp-2" } } });
+            this.emit({ event: { type: "response.chunk", chunk: { text: { text: "Miso", channel: "CHANNEL_ASSISTANT_RESPONSE" } } } });
+            this.emit({ event: { type: "response.done", response: { id: "resp-2", status: "completed" } } });
+          }
+        }
+      }
+      close(): void {
+        this.fire("close", {});
+      }
+    }
+
+    const collectRaw = async (gen: AsyncGenerator<Record<string, unknown>>) => {
+      const out: Record<string, unknown>[] = [];
+      for await (const c of gen) out.push(c);
+      return out;
+    };
+
+    let sock1!: ResumeFakeSocket;
+    setGrokSocketFactory(() => {
+      sock1 = new ResumeFakeSocket("new");
+      sock1.open();
+      return sock1;
+    });
+    const t1 = await collectRaw(
+      grokProvider.chat(fakeAuth, [{ role: "user", content: "My cat is Miso." }], { keepConversation: true }) as AsyncGenerator<Record<string, unknown>>,
+    );
+    expect(t1.map((c) => c.content ?? "").join("")).toBe("ok");
+    expect(t1.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: "conv-live", parentMessageId: "resp-1" },
+    });
+    expect((sock1.sent[0] as { event: { session: { x_grok: Record<string, unknown> } } }).event.session.x_grok).toMatchObject({
+      keep_context: true,
+      is_temporary: false,
+    });
+
+    let sock2!: ResumeFakeSocket;
+    setGrokSocketFactory(() => {
+      sock2 = new ResumeFakeSocket("resume");
+      sock2.open();
+      return sock2;
+    });
+    const t2 = await collectRaw(
+      grokProvider.chat(
+        fakeAuth,
+        [
+          { role: "user", content: "My cat is Miso." },
+          { role: "assistant", content: "ok" },
+          { role: "user", content: "Cat name?" },
+        ],
+        { conversationId: "conv-live", parentMessageId: "resp-1", keepConversation: true },
+      ) as AsyncGenerator<Record<string, unknown>>,
+    );
+    expect(t2.map((c) => c.content ?? "").join("")).toBe("Miso");
+    expect(t2.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: "conv-live", parentMessageId: "resp-2" },
+    });
+    expect(sock2.sent[0]).toMatchObject({
+      session_id: "conv-live",
+      event: {
+        type: "session.create",
+        session: {
+          x_grok: { conversation_id: "conv-live", load_existing: true, needs_history: false },
+        },
+      },
+    });
+    expect(sock2.sent[1]).toMatchObject({
+      event: {
+        type: "conversation.item.create",
+        parent_response_id: "resp-1",
+        item: {
+          x_grok: { input_chunks: [{ text: { text: "Cat name?" } }] },
+        },
+      },
+    });
   });
 });

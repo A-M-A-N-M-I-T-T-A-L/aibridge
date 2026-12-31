@@ -289,4 +289,59 @@ describe("claude provider", () => {
     expect(seenDeviceIds[1]).toBe(seenDeviceIds[0]);
     expect(seenDeviceIds[2]).toBe(seenDeviceIds[0]);
   });
+
+  it("supports native session reuse: keeps Turn 1 persistent, skips create/delete on Turn 2, chains parent_message_uuid", async () => {
+    const t1 = [];
+    for await (const c of claudeProvider.chat(
+      fakeAuth,
+      [{ role: "user", content: "Remember cedar." }],
+      { keepConversation: true },
+    )) {
+      t1.push(c);
+    }
+    expect(created).toHaveLength(1);
+    expect(deleted).toBe(0);
+    const convId = (created[0] as { uuid: string }).uuid;
+    expect(
+      (completionBody?.["create_conversation_params"] as Record<string, unknown> | undefined)?.["is_temporary"],
+    ).toBe(false);
+    expect(t1.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: convId, parentMessageId: "parent-1" },
+    });
+
+    const t2 = [];
+    for await (const c of claudeProvider.chat(
+      fakeAuth,
+      [
+        { role: "user", content: "Remember cedar." },
+        { role: "assistant", content: "ok" },
+        { role: "user", content: "What tree?" },
+      ],
+      { conversationId: convId, parentMessageId: "parent-1", keepConversation: true },
+    )) {
+      t2.push(c);
+    }
+    expect(created).toHaveLength(1);
+    expect(deleted).toBe(0);
+    expect(completionBody?.["parent_message_uuid"]).toBe("parent-1");
+    expect(completionBody?.["create_conversation_params"]).toBeUndefined();
+    expect(completionBody?.["prompt"]).toBe("[Human]\nWhat tree?\n\n[Assistant]\n");
+    expect(t2.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: convId, parentMessageId: "parent-1" },
+    });
+  });
+
+  it("deletes a reused conversation when keepConversation is explicitly false", async () => {
+    for await (const _ of claudeProvider.chat(
+      fakeAuth,
+      [{ role: "user", content: "bye" }],
+      { conversationId: "existing-conv", parentMessageId: "p-1", keepConversation: false },
+    )) {
+      /* drain */
+    }
+    expect(created).toHaveLength(0);
+    expect(deleted).toBe(1);
+  });
 });

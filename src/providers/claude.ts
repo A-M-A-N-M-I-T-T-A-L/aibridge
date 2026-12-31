@@ -220,39 +220,53 @@ export const claudeProvider: ProviderDefinition = {
         ? auth
         : { ...auth, meta: { ...auth.meta, deviceId } };
     const org = await resolveClaudeOrg(reqAuth, signal);
-    const convId = randomUUID();
+    const existingConvId =
+      typeof opts.conversationId === "string" && opts.conversationId.trim()
+        ? opts.conversationId.trim()
+        : undefined;
+    const keepConversation =
+      opts.keepConversation === true || (Boolean(existingConvId) && opts.keepConversation !== false);
+    const emitSession = opts.keepConversation === true || Boolean(existingConvId);
+    const convId = existingConvId ?? randomUUID();
 
-    // 1) create a temporary conversation
-    const createRes = await http(`${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations`, {
-      auth: reqAuth,
-      method: "POST",
-      headers: claudeHeaders(reqAuth, {
-        "content-type": "application/json",
-        referer: `${CLAUDE_ORIGIN}/new`,
-      }),
-      json: { name: "", model, uuid: convId },
-      timeoutMs: 30_000,
-      signal,
-    });
-    if (createRes.status === 401 || createRes.status === 403) {
-      throw new AuthExpiredError("claude", `create conversation HTTP ${createRes.status}`);
+    // 1) create a conversation unless reusing an existing one
+    if (!existingConvId) {
+      const createRes = await http(`${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations`, {
+        auth: reqAuth,
+        method: "POST",
+        headers: claudeHeaders(reqAuth, {
+          "content-type": "application/json",
+          referer: `${CLAUDE_ORIGIN}/new`,
+        }),
+        json: { name: "", model, uuid: convId },
+        timeoutMs: 30_000,
+        signal,
+      });
+      if (createRes.status === 401 || createRes.status === 403) {
+        throw new AuthExpiredError("claude", `create conversation HTTP ${createRes.status}`);
+      }
+      if (!createRes.ok) {
+        const body = await createRes.text().catch(() => "");
+        throw new ProviderRequestError(
+          "claude",
+          `create conversation HTTP ${createRes.status}: ${body.slice(0, 300)}`,
+          createRes.status,
+          body,
+        );
+      }
+      await createRes.text().catch(() => "");
     }
-    if (!createRes.ok) {
-      const body = await createRes.text().catch(() => "");
-      throw new ProviderRequestError(
-        "claude",
-        `create conversation HTTP ${createRes.status}: ${body.slice(0, 300)}`,
-        createRes.status,
-        body,
-      );
-    }
-    await createRes.text().catch(() => "");
 
+    const turnMessages = existingConvId && messages.length > 0 ? [messages[messages.length - 1]!] : messages;
+    const parentMessageUuid =
+      existingConvId && typeof opts.parentMessageId === "string" && opts.parentMessageId.trim()
+        ? opts.parentMessageId.trim()
+        : CLAUDE_PARENT_SENTINEL;
     const humanUuid = randomUUID();
     const assistantUuid = randomUUID();
-    const body = {
-      prompt: buildClaudePrompt(messages),
-      parent_message_uuid: CLAUDE_PARENT_SENTINEL,
+    const body: Record<string, unknown> = {
+      prompt: buildClaudePrompt(turnMessages),
+      parent_message_uuid: parentMessageUuid,
       timezone: "UTC",
       locale: "en-US",
       model,
@@ -263,15 +277,18 @@ export const claudeProvider: ProviderDefinition = {
       files: [],
       sync_sources: [],
       rendering_mode: "messages",
-      create_conversation_params: {
+    };
+    if (!existingConvId) {
+      body["create_conversation_params"] = {
         name: "",
         model,
         include_conversation_preferences: true,
-        is_temporary: true,
+        is_temporary: !keepConversation,
         enabled_imagine: true,
-      },
-    };
+      };
+    }
 
+    let assistantMessageUuid: string | null = null;
     try {
       // 2) stream the completion
       const resp = await http(
@@ -317,7 +334,12 @@ export const claudeProvider: ProviderDefinition = {
           continue;
         }
         const type = typeof j["type"] === "string" ? (j["type"] as string) : ev.event;
-        if (type === "content_block_delta") {
+        if (type === "message_start") {
+          const msg = (j["message"] ?? {}) as Record<string, unknown>;
+          if (typeof msg["uuid"] === "string" && msg["uuid"]) {
+            assistantMessageUuid = msg["uuid"];
+          }
+        } else if (type === "content_block_delta") {
           const delta = (j["delta"] ?? {}) as Record<string, unknown>;
           const dtype = delta["type"];
           if (dtype === "thinking_delta" && typeof delta["thinking"] === "string" && delta["thinking"]) {
@@ -339,21 +361,32 @@ export const claudeProvider: ProviderDefinition = {
         } else if (type === "message_stop") {
           break;
         }
-        // message_start / content_block_start / content_block_stop / ping /
+        // content_block_start / content_block_stop / ping /
         // conversation_ready / unknown events are safely ignored.
       }
+      if (emitSession) {
+        yield {
+          content: "",
+          session: {
+            conversationId: convId,
+            ...(assistantMessageUuid ? { parentMessageId: assistantMessageUuid } : {}),
+          },
+        };
+      }
     } finally {
-      // 3) hide the temporary conversation (best effort)
-      try {
-        const delRes = await http(`${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations/${convId}`, {
-          auth: reqAuth,
-          method: "DELETE",
-          headers: claudeHeaders(reqAuth),
-          timeoutMs: 15_000,
-        });
-        await delRes.text().catch(() => "");
-      } catch {
-        /* cleanup must never mask the chat result */
+      // 3) hide the temporary conversation (best effort) unless keeping it
+      if (!keepConversation) {
+        try {
+          const delRes = await http(`${CLAUDE_ORIGIN}/api/organizations/${org}/chat_conversations/${convId}`, {
+            auth: reqAuth,
+            method: "DELETE",
+            headers: claudeHeaders(reqAuth),
+            timeoutMs: 15_000,
+          });
+          await delRes.text().catch(() => "");
+        } catch {
+          /* cleanup must never mask the chat result */
+        }
       }
     }
   },

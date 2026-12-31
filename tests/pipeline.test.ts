@@ -246,4 +246,170 @@ describe("adapter bridge + pipeline", () => {
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   });
+
+  it("reuses remoteConversationId across 3 tool-enabled turns for remoteSession providers without repeating tool prompt or language note", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { SessionServiceImpl } = await import("../src/sessions/manager.js");
+    const { ToolEmulatorImpl } = await import("../src/tools/emulator.js");
+    const { getSessionState } = await import("../src/sessions/store.js");
+    const prevHome = process.env.AIBRIDGE_HOME;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aibridge-remote-"));
+    process.env.AIBRIDGE_HOME = tmp;
+    try {
+      const memoryTool = {
+        type: "function" as const,
+        function: { name: "memory_list", description: "List saved memories", parameters: { type: "object", properties: {} } },
+      };
+      const calls: Array<{
+        convId: string;
+        parentMessageId?: string;
+        keepConversation?: boolean;
+        messages: Array<{ role: string; content: string }>;
+      }> = [];
+      let turnNo = 0;
+      const adapter = {
+        id: "deepseek",
+        displayName: "DeepSeek Fake",
+        capabilities: { ...capabilitiesFor("deepseek"), remoteSession: true, messageTree: false },
+        auth: { loginSpec: { startUrl: "x", successWhen: [] }, validate: async () => ({ state: "ACTIVE" as const, valid: true }) },
+        listModels: async () => [],
+        createConversation: async () => ({ id: `conv_synth_${turnNo}`, providerId: "deepseek", accountId: "deepseek:default" }),
+        sendMessage: async function* (
+          _cred: unknown,
+          conv: { id: string; parentMessageId?: string; keepConversation?: boolean },
+          msg: { text: string; messages?: Array<{ role: string; content: string }> },
+        ) {
+          turnNo++;
+          calls.push({
+            convId: conv.id,
+            parentMessageId: conv.parentMessageId,
+            keepConversation: conv.keepConversation,
+            messages: msg.messages ?? [],
+          });
+          if (turnNo === 1) {
+            yield { type: "text-delta" as const, text: '<tool_call>\n{"name":"memory_list","arguments":{}}\n</tool_call>' };
+            yield { type: "message-id" as const, id: "2", conversationId: "ds_remote_1" };
+          } else if (turnNo === 2) {
+            yield { type: "text-delta" as const, text: "You have 0 memories." };
+            yield { type: "message-id" as const, id: "4", conversationId: "ds_remote_1" };
+          } else {
+            yield { type: "text-delta" as const, text: "Happy to help!" };
+            yield { type: "message-id" as const, id: "6", conversationId: "ds_remote_1" };
+          }
+          yield { type: "done" as const, reason: "stop" as const };
+        },
+      };
+      const target: RouteTarget = {
+        providerId: "deepseek",
+        accountId: "deepseek:default",
+        model: "deepseek-chat",
+        adapter,
+        credential: authToCredential({ provider: "deepseek", origin: "https://chat.deepseek.com", cookies: {}, capturedAt: new Date().toISOString() }),
+        capabilities: adapter.capabilities,
+      };
+      const sessions = new SessionServiceImpl();
+      const tools = new ToolEmulatorImpl();
+      const router = { select: async () => target, onSuccess: () => {}, onFailure: () => {} };
+
+      // Turn 1: existing system message gets CN language note merged into ONE system block + tool prompt on user msg
+      const t1 = handleChat(
+        normalizeRequest({
+          model: "deepseek/deepseek-chat",
+          tools: [memoryTool],
+          messages: [
+            { role: "system", content: "You are concise." },
+            { role: "user", content: "List my memories." },
+          ],
+          stream: true,
+        }),
+        { router, sessions, tools },
+      );
+      const t1Deltas: NormalizedDelta[] = [];
+      for await (const d of t1) t1Deltas.push(d);
+      expect(t1Deltas.some((d) => d.toolCalls?.[0]?.function?.name === "memory_list")).toBe(true);
+
+      // Turn 2: tool result delta only, continuing ds_remote_1 from parentMessageId "2"
+      const t2 = handleChat(
+        normalizeRequest({
+          model: "deepseek/deepseek-chat",
+          tools: [memoryTool],
+          messages: [
+            { role: "system", content: "You are concise." },
+            { role: "user", content: "List my memories." },
+            {
+              role: "assistant",
+              content: "",
+              tool_calls: [{ id: "call_memory_list", type: "function", function: { name: "memory_list", arguments: "{}" } }],
+            },
+            { role: "tool", tool_call_id: "call_memory_list", name: "memory_list", content: "[]" },
+          ],
+          stream: true,
+        }),
+        { router, sessions, tools },
+      );
+      for await (const _ of t2) { /* drain */ }
+
+      // Turn 3: follow-up user delta only, parentMessageId advances to "4"
+      const t3 = handleChat(
+        normalizeRequest({
+          model: "deepseek/deepseek-chat",
+          tools: [memoryTool],
+          messages: [
+            { role: "system", content: "You are concise." },
+            { role: "user", content: "List my memories." },
+            {
+              role: "assistant",
+              content: "",
+              tool_calls: [{ id: "call_memory_list", type: "function", function: { name: "memory_list", arguments: "{}" } }],
+            },
+            { role: "tool", tool_call_id: "call_memory_list", name: "memory_list", content: "[]" },
+            { role: "assistant", content: "You have 0 memories." },
+            { role: "user", content: "Thanks!" },
+          ],
+          stream: true,
+        }),
+        { router, sessions, tools },
+      );
+      for await (const _ of t3) { /* drain */ }
+
+      // Turn 1 assertions
+      expect(calls[0]!.convId.startsWith("conv_")).toBe(true);
+      expect(calls[0]!.keepConversation).toBe(true);
+      expect(calls[0]!.messages.filter((m) => m.role === "system")).toHaveLength(1);
+      expect(calls[0]!.messages[0]!.content).toContain("Reply in the same language");
+      expect(calls[0]!.messages[0]!.content).toContain("You are concise.");
+      expect(calls[0]!.messages[1]!.content).toContain("Available tools:");
+
+      // Turn 2 assertions: CONTINUE with single tool_result, no repeated toolPrompt or language note
+      expect(calls[1]!.convId).toBe("ds_remote_1");
+      expect(calls[1]!.parentMessageId).toBe("2");
+      expect(calls[1]!.keepConversation).toBe(true);
+      expect(calls[1]!.messages).toHaveLength(1);
+      expect(calls[1]!.messages[0]!.role).toBe("user");
+      expect(calls[1]!.messages[0]!.content.match(/<tool_result/g)).toHaveLength(1);
+      expect(calls[1]!.messages[0]!.content).not.toContain('id="" name=""');
+      expect(calls[1]!.messages[0]!.content).not.toContain("Available tools:");
+      expect(calls[1]!.messages[0]!.content).not.toContain("Reply in the same language");
+
+      // Turn 3 assertions: CONTINUE with parentMessageId "4", delta only
+      expect(calls[2]!.convId).toBe("ds_remote_1");
+      expect(calls[2]!.parentMessageId).toBe("4");
+      expect(calls[2]!.keepConversation).toBe(true);
+      expect(calls[2]!.messages).toEqual([{ role: "user", content: "Thanks!" }]);
+
+      // Session store reflects one continuous session with updated remote IDs
+      const state = await getSessionState();
+      const list = Object.values(state.sessions);
+      expect(list).toHaveLength(1);
+      expect(list[0]!.remoteConversationId).toBe("ds_remote_1");
+      expect(list[0]!.lastRemoteMessageId).toBe("6");
+      expect(list[0]!.turns).toHaveLength(7);
+    } finally {
+      if (prevHome === undefined) delete process.env.AIBRIDGE_HOME;
+      else process.env.AIBRIDGE_HOME = prevHome;
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  });
 });

@@ -26,9 +26,12 @@ export const GROK_WS_URL = "wss://grok.com/ws/mgw/";
 
 export const grokModels = ["grok-chat-fast", "grok-chat-auto", "grok-chat-expert", "grok-chat-heavy"] as const;
 
-/** session.x_grok blob per research §4.3 (temporary chat, no memory). */
-export function grokXGrokBlob(): Record<string, unknown> {
-  return {
+/** session.x_grok blob per research §4.3 (temporary by default; persistent or resumed when requested). */
+export function grokXGrokBlob(opts?: {
+  keepConversation?: boolean;
+  resumeConversationId?: string;
+}): Record<string, unknown> {
+  const base: Record<string, unknown> = {
     protocol_capabilities: ["conversation_attached", "custom_methods_v1"],
     use_chunk: true,
     enable_side_by_side: true,
@@ -38,6 +41,25 @@ export function grokXGrokBlob(): Record<string, unknown> {
     disable_text_follow_ups: false,
     disable_artifact: true,
     force_concise: false,
+  };
+  if (opts?.resumeConversationId) {
+    return {
+      ...base,
+      conversation_id: opts.resumeConversationId,
+      load_existing: true,
+      needs_history: false,
+    };
+  }
+  if (opts?.keepConversation) {
+    return {
+      ...base,
+      keep_context: true,
+      is_temporary: false,
+      disable_memory: true,
+    };
+  }
+  return {
+    ...base,
     keep_context: false,
     is_temporary: true,
     disable_memory: true,
@@ -349,49 +371,122 @@ export const grokProvider: ProviderDefinition = {
 
     try {
       await opened;
+      const existingConvId =
+        typeof opts.conversationId === "string" && opts.conversationId.trim()
+          ? opts.conversationId.trim()
+          : undefined;
+      const keepConversation =
+        opts.keepConversation === true || (Boolean(existingConvId) && opts.keepConversation !== false);
+      const emitSession = opts.keepConversation === true || Boolean(existingConvId);
+      const parentResponseId =
+        existingConvId && typeof opts.parentMessageId === "string" && opts.parentMessageId.trim()
+          ? opts.parentMessageId.trim()
+          : undefined;
+      const turnMessages = existingConvId && messages.length > 0 ? [messages[messages.length - 1]!] : messages;
+
       // 1) session.create
       send({
+        ...(existingConvId ? { session_id: existingConvId } : {}),
         event: {
           type: "session.create",
           event_id: `evt_init_${crypto.randomUUID()}`,
-          session: { model: sessionModel, x_grok: grokXGrokBlob() },
+          session: {
+            model: sessionModel,
+            x_grok: grokXGrokBlob({
+              keepConversation,
+              resumeConversationId: existingConvId,
+            }),
+          },
         },
       });
       // 2) wait for session.created (+ conversation.attached)
       let sid = "";
+      let convId = existingConvId ?? "";
       let attached = false;
       while (!sid || !attached) {
         const ev = await nextEvent(30_000);
         const type = ev.event?.type ?? "";
         if (type === "session.created") sid = ev.session_id ?? sid;
-        else if (type === "conversation.attached") attached = true;
-        else if (type === "error") {
+        else if (type === "conversation.attached") {
+          attached = true;
+          convId = ev.event?.conversation?.id ?? convId;
+        } else if (type === "error") {
           const e = ev.event?.error;
           throw new ProviderRequestError("grok", `session error ${e?.code ?? ""}: ${e?.message ?? "unknown"}`);
         } else if (type === "__closed") {
           throw new ProviderRequestError("grok", "gateway closed during session setup");
         }
       }
+      if (!convId) convId = sid;
+
       // 3) the turn
       send({
         session_id: sid,
         event: {
           type: "conversation.item.create",
           event_id: `evt_msg_${Date.now()}`,
+          ...(parentResponseId ? { parent_response_id: parentResponseId } : {}),
           item: {
             type: "message",
             role: "user",
-            x_grok: { client_message_id: crypto.randomUUID(), input_chunks: [{ text: { text: buildGrokPrompt(messages) } }] },
+            x_grok: { client_message_id: crypto.randomUUID(), input_chunks: [{ text: { text: buildGrokPrompt(turnMessages) } }] },
           },
         },
       });
       send({ session_id: sid, event: { type: "response.create", event_id: `evt_resp_${Date.now()}` } });
 
       // 4) pump the response events
+      // When resuming an existing conversation, mgw replays the prior turn's
+      // chunks + response.done on reconnect; wait for response.created with a
+      // new response id before emitting content or closing on response.done.
+      let acceptStream = !existingConvId;
+      let lastResponseId = "";
       let streamed = false;
       for (;;) {
         const ev = await nextEvent(150_000);
         const type = ev.event?.type ?? "";
+        if (type === "response.created") {
+          const rid = ev.event?.response?.id ?? "";
+          if (!parentResponseId || rid !== parentResponseId) {
+            acceptStream = true;
+            if (rid) lastResponseId = rid;
+          }
+          continue;
+        }
+        if (type === "error") {
+          const e = ev.event?.error;
+          const msg = e?.message ?? "unknown";
+          if (/usage limit|usage quota/i.test(msg)) {
+            throw new ProviderRequestError("grok", `tier quota exhausted: ${msg}`, 429);
+          }
+          throw new ProviderRequestError("grok", `stream error ${e?.code ?? ""}: ${msg}`);
+        } else if (type === "session.ended") {
+          if (!streamed) throw new ProviderRequestError("grok", "session.ended before completion");
+          if (emitSession && convId) {
+            yield {
+              content: "",
+              session: {
+                conversationId: convId,
+                ...(lastResponseId ? { parentMessageId: lastResponseId } : {}),
+              },
+            };
+          }
+          break;
+        } else if (type === "__closed") {
+          if (!streamed) throw new ProviderRequestError("grok", "gateway closed before completion");
+          if (emitSession && convId) {
+            yield {
+              content: "",
+              session: {
+                conversationId: convId,
+                ...(lastResponseId ? { parentMessageId: lastResponseId } : {}),
+              },
+            };
+          }
+          break;
+        }
+        if (!acceptStream) continue;
+
         if (type === "response.chunk") {
           const t = ev.event?.chunk?.text;
           if (t?.text) {
@@ -422,27 +517,26 @@ export const grokProvider: ProviderDefinition = {
           }
         } else if (type === "response.done") {
           const resp = ev.event?.response;
+          const rid = resp?.id ?? lastResponseId;
+          if (parentResponseId && rid === parentResponseId) continue;
+          if (rid) lastResponseId = rid;
           if (resp?.usage) yield { usage: mapUsage(resp.usage) };
           if (resp?.status && resp.status !== "completed") {
             throw new ProviderRequestError("grok", `response.done status=${resp.status}`);
+          }
+          if (emitSession && convId) {
+            yield {
+              content: "",
+              session: {
+                conversationId: convId,
+                ...(lastResponseId ? { parentMessageId: lastResponseId } : {}),
+              },
+            };
           }
           break;
         } else if (type === "response.grok.output") {
           const se = ev.event?.output?.stream_error;
           if (se) throw new ProviderRequestError("grok", `stream error: ${se}`);
-        } else if (type === "error") {
-          const e = ev.event?.error;
-          const msg = e?.message ?? "unknown";
-          if (/usage limit|usage quota/i.test(msg)) {
-            throw new ProviderRequestError("grok", `tier quota exhausted: ${msg}`, 429);
-          }
-          throw new ProviderRequestError("grok", `stream error ${e?.code ?? ""}: ${msg}`);
-        } else if (type === "session.ended") {
-          if (!streamed) throw new ProviderRequestError("grok", "session.ended before completion");
-          break;
-        } else if (type === "__closed") {
-          if (!streamed) throw new ProviderRequestError("grok", "gateway closed before completion");
-          break;
         }
       }
     } finally {

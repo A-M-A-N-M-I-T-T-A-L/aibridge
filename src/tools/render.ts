@@ -107,7 +107,7 @@ export function rewriteMessage(
   if (msg.role === "tool") {
     const name = toolIds.get(msg.toolCallId ?? "") ?? msg.name ?? "unknown_tool";
     const text = `${profile.resultOpen(msg.toolCallId ?? "unknown", name)}\n${msg.content}\n${profile.resultClose}`;
-    return { role: "tool", content: text, parts: msg.parts };
+    return { role: "user", content: text, parts: msg.parts };
   }
   return msg;
 }

@@ -663,21 +663,35 @@ async function* chatLegacy(refreshToken: string, messages: ChatMessage[], opts: 
     "x-traffic-id": userId,
   });
 
-  // 1) throwaway conversation
-  const convData = await legacyCall<{ id?: string }>(refreshToken, "POST", "/api/chat", {
-    json: { enter_method: "new_chat", is_example: false, kimiplus_id: /^[0-9a-z]{20}$/.test(model) ? model : "kimi", name: "未命名会话" },
-    signal: opts.signal,
-  });
-  const convId = convData?.id;
-  if (!convId) throw new ProviderRequestError("kimi", "conversation create returned no id");
+  const existingConvId =
+    typeof opts.conversationId === "string" && opts.conversationId.trim()
+      ? opts.conversationId.trim()
+      : undefined;
+  const keepConversation =
+    opts.keepConversation === true || (Boolean(existingConvId) && opts.keepConversation !== false);
+  const emitSession = opts.keepConversation === true || Boolean(existingConvId);
 
-  const sendMessages = messagesPrepare(messages);
+  // 1) throwaway conversation unless reusing an existing one
+  let convId = existingConvId;
+  if (!convId) {
+    const convData = await legacyCall<{ id?: string }>(refreshToken, "POST", "/api/chat", {
+      json: { enter_method: "new_chat", is_example: false, kimiplus_id: /^[0-9a-z]{20}$/.test(model) ? model : "kimi", name: "未命名会话" },
+      signal: opts.signal,
+    });
+    convId = convData?.id;
+    if (!convId) throw new ProviderRequestError("kimi", "conversation create returned no id");
+  }
+
+  const turnMessages = existingConvId && messages.length > 0 ? [messages[messages.length - 1]!] : messages;
+  const sendMessages = messagesPrepare(turnMessages);
   let segmentId = "";
   let lengthExceed = false;
 
   try {
     // 2) camouflage traffic (sponsor-style, errors swallowed — verified)
-    fireCamouflage(refreshToken, convId, model, sendMessages);
+    if (!existingConvId) {
+      fireCamouflage(refreshToken, convId, model, sendMessages);
+    }
 
     // 3) research quota (verified blocking check)
     if (isResearch) {
@@ -756,9 +770,20 @@ async function* chatLegacy(refreshToken: string, messages: ChatMessage[], opts: 
         break;
       }
     }
+    if (emitSession) {
+      yield {
+        content: "",
+        session: {
+          conversationId: convId,
+          ...(segmentId ? { parentMessageId: segmentId } : {}),
+        },
+      };
+    }
   } finally {
-    // 6) hide the conversation (async cleanup, errors ignored — verified)
-    fireCamo(() => legacyCall(refreshToken, "DELETE", `/api/chat/${convId}`, { signal: opts15s() }));
+    // 6) hide the conversation (async cleanup, errors ignored — verified) unless keeping it
+    if (!keepConversation) {
+      fireCamo(() => legacyCall(refreshToken, "DELETE", `/api/chat/${convId}`, { signal: opts15s() }));
+    }
   }
   void segmentId; // continuation (action:'continue') intentionally not implemented for streams
   void lengthExceed;

@@ -58,6 +58,8 @@ export interface ToolEmulator {
 export interface CommitResult {
   turns: TurnRecord[];
   usage?: NormalizedDelta["usage"];
+  remoteConversationId?: string;
+  lastRemoteMessageId?: string;
 }
 
 export interface SessionManager {

@@ -387,3 +387,9 @@ fresh `cf_clearance`.)
       tier class (7|20 Basic, 50 Super, 150 Heavy); Basic accounts: model `fast` only
       really rides its own window.
 - [ ] Probe (anonymous-safe): the session GET only. No DB writes; no chat attempts.
+
+## Native multi-turn reuse (live-verified 2026-12-31)
+
+- Turn 1: `session.x_grok` uses `keep_context: true, is_temporary: false, disable_memory: true`; capture `event.conversation.id` from `conversation.attached` and `event.response.id` from `response.done`.
+- Turn 2: send top-level `session_id: <convId>` on `session.create` with `x_grok` replacing those three flags with `conversation_id: <convId>, load_existing: true, needs_history: false`; attach `event.parent_response_id: <priorRespId>` on `conversation.item.create` with only the latest user turn.
+- **Reconnect replay gotcha:** mgw replays the previous turn's `response.chunk`s and `response.done` (with the old response id) immediately after `conversation.attached` (`mode: "reconnected"`). Adapters must ignore stream/done events until `response.created` arrives with a new response id.

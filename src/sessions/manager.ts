@@ -83,9 +83,13 @@ export class SessionServiceImpl implements SessionManager {
     const storedLen = best?.turns.length ?? 0;
     let action: SessionHandle["action"];
     let conversationId: string;
+    let remoteConversationId: string | undefined;
     let parentMessageId: string | undefined;
     let sendFrom = 0;
     let outboundMessages = incoming;
+
+    const validRemoteId = (id: string | undefined): string | undefined =>
+      id && !id.startsWith("conv_") ? id : undefined;
 
     if (!best || bestK === 0) {
       action = "NEW";
@@ -94,6 +98,7 @@ export class SessionServiceImpl implements SessionManager {
       // Identical history: nothing new to send, but keep the conversation live.
       action = "CONTINUE";
       conversationId = best.conversationId;
+      remoteConversationId = validRemoteId(best.remoteConversationId);
       parentMessageId = best.lastRemoteMessageId;
       sendFrom = n;
       outboundMessages = [];
@@ -113,6 +118,7 @@ export class SessionServiceImpl implements SessionManager {
     } else if (bestK === storedLen && bestK < n) {
       action = "CONTINUE";
       conversationId = best.conversationId;
+      remoteConversationId = validRemoteId(best.remoteConversationId);
       parentMessageId = best.lastRemoteMessageId;
       sendFrom = bestK;
       outboundMessages = incoming.slice(bestK);
@@ -161,6 +167,7 @@ export class SessionServiceImpl implements SessionManager {
       base.lastRemoteMessageId = parentMessageId;
       base.lastUsed = Date.now();
       if (action === "NEW" || action === "REPLAY-TAIL" || action === "FORK") {
+        base.remoteConversationId = undefined;
         base.turns = prefixTurns;
         base.prefixHash = prefixTurns.at(-1)?.cumulativeHash ?? GENESIS_HASH;
       }
@@ -172,6 +179,7 @@ export class SessionServiceImpl implements SessionManager {
       providerId: prepared.providerId,
       accountId,
       conversationId,
+      ...(remoteConversationId ? { remoteConversationId } : {}),
       parentMessageId,
       action,
       outbound: {
@@ -209,6 +217,12 @@ export class SessionServiceImpl implements SessionManager {
       }
       s.prefixHash = prev;
       s.lastUsed = Date.now();
+      if (result.remoteConversationId && !result.remoteConversationId.startsWith("conv_")) {
+        s.remoteConversationId = result.remoteConversationId;
+      }
+      if (result.lastRemoteMessageId !== undefined && result.lastRemoteMessageId !== "") {
+        s.lastRemoteMessageId = result.lastRemoteMessageId;
+      }
       s.tokenEstimate = estimateTokensFromChars(s.turns.reduce((n, t) => n + t.content.length, 0));
     });
 

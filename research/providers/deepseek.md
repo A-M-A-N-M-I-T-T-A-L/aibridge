@@ -238,3 +238,9 @@ Actual on-the-wire datagrams most commonly observed: `{p, v}` alone (metadata/co
 4. Session create + completion as above; chain `parent_message_id` from `response.message_id` (int); on 400/404/500 recreate session reusing PoW blob; on 401/403/429 cooldown (min 1 s honoring Retry-After) and optionally auto-relogin `/users/login` when password known.
 5. SSE parse: only `data: ` lines, JSON, state machine in §3; feed `RESPONSE` fragments as content, `THINK`/`REASONING` as reasoning_content; treat `SEARCH` as auxiliary tool-ish text.
 6. Keep 2.2-ish max 1-request-per-account concurrency (~2 allowed); model_type mapping default/expert/vision + `thinking_enabled`/`search_enabled`; `x-client-version` must track the live UI version or Expert/Vision gates refuse ("Update to the latest version").
+
+## 9. Native multi-turn reuse (live-verified 2026-12-31)
+
+- Turn 1: `chat_session/create` → `sessionId`, `completion` with `parent_message_id: null`. First SSE frame carries `{"request_message_id":1,"response_message_id":2,"model_type":"default"}` and metadata frames carry `v.response.message_id: 2`.
+- Turn 2: skip `chat_session/create`, send `chat_session_id: sessionId` + `parent_message_id: 2` + latest prompt only. Model retained Turn 1 context (`PINEAPPLE-42`) and advanced `response_message_id` to `4`.
+- Delete endpoint (verified 200): `POST https://chat.deepseek.com/api/v0/chat_session/delete` with `{"chat_session_id":"<uuid>"}` → `{"code":0,"data":{"biz_code":0,"biz_msg":"deleted"}}`.

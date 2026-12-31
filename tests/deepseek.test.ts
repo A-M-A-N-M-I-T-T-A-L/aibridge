@@ -1,12 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
+import { setupServer } from "msw/node";
+import { http, HttpResponse } from "msw";
 import path from "node:path";
 import {
+  DEEPSEEK_ORIGIN,
   DeepSeekStreamParser,
   deepseekProvider,
   extractDeepSeekToken,
   foldHistory,
 } from "../src/providers/deepseek.js";
 import { findLocalPowWasm, resolvePowWasmCandidates } from "../src/providers/deepseek/pow.js";
+import type { AuthData, ChatChunk } from "../src/core/types.js";
 
 /**
  * Raw block reproduced from research/providers/deepseek.md §3 — exact frame
@@ -156,5 +160,137 @@ describe("deepseek login token validation", () => {
         null,
       ),
     ).toBe(true);
+  });
+});
+
+describe("deepseek native session reuse (msw)", () => {
+  const dsAuth: AuthData = {
+    provider: "deepseek",
+    origin: DEEPSEEK_ORIGIN,
+    cookies: { ds_session_id: "ds-1" },
+    token: "eyJhbGciOiJIUzI1NiJ9.valid-token-value",
+    capturedAt: "",
+  };
+  let createCalls = 0;
+  let completionBodies: Record<string, unknown>[] = [];
+  let nextMsgId = 2;
+
+  const dsServer = setupServer(
+    http.post(`${DEEPSEEK_ORIGIN}/api/v0/chat/create_pow_challenge`, () =>
+      HttpResponse.json({
+        data: {
+          biz_data: {
+            challenge: {
+              algorithm: "DeepSeekHashV1",
+              challenge: "b0000b22959bad0cc1ecbbfa07f97191b20332fa10d7341ff9c7ba6e7ed927f1",
+              salt: "dde3ed472be5a2494ee0",
+              signature: "sig-test",
+              difficulty: 144_000,
+              expire_at: 1_777_057_596_443,
+            },
+          },
+        },
+      }),
+    ),
+    http.post(`${DEEPSEEK_ORIGIN}/api/v0/chat_session/create`, () => {
+      createCalls += 1;
+      return HttpResponse.json({ data: { biz_data: { chat_session: { id: "ds-conv-1" } } } });
+    }),
+    http.post(`${DEEPSEEK_ORIGIN}/api/v0/chat/completion`, async ({ request }) => {
+      completionBodies.push((await request.json()) as Record<string, unknown>);
+      const id = nextMsgId;
+      nextMsgId += 2;
+      const sse =
+        `data: {"request_message_id":${id - 1},"response_message_id":${id},"model_type":"default"}\n\n` +
+        `data: {"p":"response/fragments","v":[{"type":"RESPONSE","content":"ok-${id}"}]}\n\n` +
+        `data: {"p":"response/status","v":"FINISHED"}\n\n`;
+      return new HttpResponse(sse, { headers: { "content-type": "text/event-stream" } });
+    }),
+  );
+
+  beforeAll(() => dsServer.listen({ onUnhandledRequest: "error" }));
+  afterAll(() => dsServer.close());
+  afterEach(() => {
+    dsServer.resetHandlers();
+    createCalls = 0;
+    completionBodies = [];
+    nextMsgId = 2;
+  });
+
+  async function collect(gen: AsyncGenerator<ChatChunk>): Promise<ChatChunk[]> {
+    const out: ChatChunk[] = [];
+    for await (const c of gen) out.push(c);
+    return out;
+  }
+
+  it("creates a session on Turn 1 with keepConversation, emits session, and reuses session + parent_message_id on Turn 2", async () => {
+    const t1 = await collect(
+      deepseekProvider.chat(dsAuth, [{ role: "user", content: "Remember mango." }], {
+        keepConversation: true,
+      }),
+    );
+    expect(createCalls).toBe(1);
+    expect(completionBodies[0]).toMatchObject({
+      chat_session_id: "ds-conv-1",
+      parent_message_id: null,
+      prompt: "Remember mango.",
+    });
+    expect(t1.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: "ds-conv-1", parentMessageId: 2 },
+    });
+
+    const t2 = await collect(
+      deepseekProvider.chat(
+        dsAuth,
+        [
+          { role: "user", content: "Remember mango." },
+          { role: "assistant", content: "ok-2" },
+          { role: "user", content: "What fruit?" },
+        ],
+        {
+          conversationId: "ds-conv-1",
+          parentMessageId: 2,
+          keepConversation: true,
+        },
+      ),
+    );
+    expect(createCalls).toBe(1);
+    expect(completionBodies[1]).toMatchObject({
+      chat_session_id: "ds-conv-1",
+      parent_message_id: 2,
+      prompt: "What fruit?",
+    });
+    expect(t2.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: "ds-conv-1", parentMessageId: 4 },
+    });
+
+    // Non-numeric parentMessageId falls back to null safely
+    await collect(
+      deepseekProvider.chat(dsAuth, [{ role: "user", content: "Reset parent" }], {
+        conversationId: "ds-conv-1",
+        parentMessageId: "not-a-number",
+      }),
+    );
+    expect(completionBodies[2]?.parent_message_id).toBeNull();
+  });
+
+  it("stays stateless when neither conversationId nor keepConversation is passed", async () => {
+    const chunks = await collect(
+      deepseekProvider.chat(
+        dsAuth,
+        [
+          { role: "user", content: "one" },
+          { role: "assistant", content: "two" },
+          { role: "user", content: "three" },
+        ],
+        {},
+      ),
+    );
+    expect(createCalls).toBe(1);
+    expect(completionBodies[0]?.parent_message_id).toBeNull();
+    expect(completionBodies[0]?.prompt).toBe("one\n\n[ASSISTANT]: two\n\nthree");
+    expect(chunks.some((c) => c.session)).toBe(false);
   });
 });

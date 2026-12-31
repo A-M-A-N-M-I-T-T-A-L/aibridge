@@ -47,16 +47,16 @@ const CAPABILITY_OVERRIDES: Record<string, Partial<ProviderCapabilities>> = {
   longcat: { reasoning: "separate-channel", webSearchToggle: true, deepThinkToggle: true, contextTokens: 32_000 },
   qwen: { images: true, files: true, reasoning: "inline", webSearchToggle: true, deepThinkToggle: true, contextTokens: 128_000 },
   zai: { reasoning: "separate-channel", webSearchToggle: true, contextTokens: 200_000 },
-  deepseek: { reasoning: "separate-channel", contextTokens: 64_000 },
-  kimi: { reasoning: "separate-channel", webSearchToggle: true, contextTokens: 200_000 },
+  deepseek: { reasoning: "separate-channel", remoteSession: true, contextTokens: 64_000 },
+  kimi: { reasoning: "separate-channel", remoteSession: true, webSearchToggle: true, contextTokens: 200_000 },
   mimo: { reasoning: "separate-channel", images: true, contextTokens: 64_000 },
-  grok: { images: true, webSearchToggle: true, contextTokens: 128_000 },
+  grok: { images: true, remoteSession: true, webSearchToggle: true, contextTokens: 128_000 },
   gemini: { images: true, files: true, reasoning: "inline", webSearchToggle: true, contextTokens: 1_000_000 },
   chatgpt: { images: true, files: true, reasoning: "separate-channel", contextTokens: 128_000 },
   copilot: { images: true, webSearchToggle: true, contextTokens: 8_000 },
-  claude: { images: true, files: true, reasoning: "inline", contextTokens: 200_000 },
+  claude: { images: true, files: true, reasoning: "inline", remoteSession: true, contextTokens: 200_000 },
   perplexity: { webSearchToggle: true, contextTokens: 128_000 },
-  tencent: { reasoning: "separate-channel", deepThinkToggle: true, contextTokens: 128_000 },
+  tencent: { reasoning: "separate-channel", remoteSession: true, deepThinkToggle: true, contextTokens: 128_000 },
   mistral: { reasoning: "separate-channel", contextTokens: 128_000 },
   meta: { reasoning: "separate-channel", deepThinkToggle: true, contextTokens: 128_000 },
 };
@@ -109,6 +109,9 @@ function internalToLegacy(messages: InternalMessage[] | undefined, text: string)
   if (messages?.length) {
     return messages.map((m) => {
       if (m.role === "tool") {
+        if (m.content.trimStart().startsWith("<tool_result")) {
+          return { role: "user" as const, content: m.content };
+        }
         return {
           role: "user" as const,
           content: `<tool_result id="${m.toolCallId ?? ""}" name="${m.name ?? ""}">\n${m.content}\n</tool_result>`,
@@ -144,6 +147,16 @@ export async function* chunksToEvents(
     if (chunk.reasoning) yield { type: "reasoning-delta", text: chunk.reasoning };
     if (chunk.citations?.length) {
       yield { type: "search-result", items: chunk.citations.map((c) => ({ title: c.title, url: c.url })) };
+    }
+    if (chunk.session?.conversationId) {
+      yield {
+        type: "message-id",
+        id:
+          chunk.session.parentMessageId !== undefined && chunk.session.parentMessageId !== null
+            ? String(chunk.session.parentMessageId)
+            : "",
+        conversationId: chunk.session.conversationId,
+      };
     }
     if (chunk.usage) {
       yield {
@@ -201,9 +214,19 @@ export function legacyToAdapter(provider: ProviderDefinition): ProviderAdapter {
       const messages = internalToLegacy(msg.messages, msg.text);
       const thinking = msg.flags?.think !== undefined ? msg.flags.think : handle.opts?.thinking;
       const webSearch = msg.flags?.search !== undefined ? msg.flags.search : handle.opts?.webSearch;
+      const isRealRemoteId =
+        capabilities.remoteSession === true &&
+        Boolean(handle.id) &&
+        !handle.id.startsWith("conv_");
+      const keepConversation = handle.keepConversation ?? (isRealRemoteId ? true : undefined);
       const opts: ChatOptions = {
         model: handle.model,
         signal,
+        ...(isRealRemoteId ? { conversationId: handle.id } : {}),
+        ...(isRealRemoteId && handle.parentMessageId !== undefined
+          ? { parentMessageId: handle.parentMessageId }
+          : {}),
+        ...(keepConversation !== undefined ? { keepConversation } : {}),
         ...(thinking !== undefined ? { thinking } : {}),
         ...(webSearch !== undefined ? { webSearch } : {}),
       };

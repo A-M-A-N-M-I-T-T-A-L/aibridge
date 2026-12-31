@@ -316,6 +316,68 @@ describe("kimi legacy REST path (msw)", () => {
     expect(refreshCalls).toBe(1);
     expect(res2.map((c) => c.content ?? "").join("")).toContain("你好");
   });
+
+  it("supports legacy native session reuse: keeps Turn 1, skips create/delete and sends only latest turn on Turn 2", async () => {
+    clearKimiTokenCache();
+    deletes = 0;
+    let createCalls = 0;
+    const seenPrompts: string[] = [];
+    const seenUrls: string[] = [];
+    const completionHandler = async ({ request }: { request: Request }) => {
+      seenUrls.push(request.url);
+      const body = (await request.json()) as { messages?: { content: string }[] };
+      seenPrompts.push(body.messages?.[0]?.content ?? "");
+      const sse =
+        `data: {"event":"req","id":"seg-1"}\n\n` +
+        `data: {"event":"cmpl","text":"ok"}\n\n` +
+        `data: {"event":"all_done"}\n\n`;
+      return new HttpResponse(sse, { headers: { "content-type": "text/event-stream" } });
+    };
+    server.use(
+      http.post(
+        `${KIMI_LEGACY_ORIGIN}/api/chat`,
+        () => {
+          createCalls += 1;
+          return HttpResponse.json({ id: CONV });
+        },
+        { once: true },
+      ),
+      http.post(`${KIMI_LEGACY_ORIGIN}/api/chat/:conv/completion/stream`, completionHandler, { once: true }),
+      http.post(`${KIMI_LEGACY_ORIGIN}/api/chat/:conv/completion/stream`, completionHandler, { once: true }),
+    );
+
+    const t1 = await collect(
+      kimiProvider.chat(legacyAuth(), [{ role: "user", content: "Remember Barnaby." }], {
+        keepConversation: true,
+      }),
+    );
+    expect(createCalls).toBe(1);
+    expect(t1.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: CONV, parentMessageId: "seg-1" },
+    });
+
+    const t2 = await collect(
+      kimiProvider.chat(
+        legacyAuth(),
+        [
+          { role: "user", content: "Remember Barnaby." },
+          { role: "assistant", content: "ok" },
+          { role: "user", content: "Name?" },
+        ],
+        { conversationId: CONV, keepConversation: true },
+      ),
+    );
+    expect(createCalls).toBe(1);
+    expect(seenUrls[1]).toContain(`/api/chat/${CONV}/completion/stream`);
+    expect(seenPrompts[1]).toBe("Name?\n");
+    expect(t2.at(-1)).toEqual({
+      content: "",
+      session: { conversationId: CONV, parentMessageId: "seg-1" },
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(deletes).toBe(0);
+  });
 });
 
 describe("kimi Connect RPC path (msw)", () => {
