@@ -87,6 +87,17 @@ export interface LoginResult {
   relaunchCommand?: string;
 }
 
+export interface TokenImportResult {
+  ok: boolean;
+  validated: boolean;
+  saved: boolean;
+  expiresAt?: number;
+  reason?: string;
+  error?: string;
+  chatOk?: boolean;
+  chatDetail?: string;
+}
+
 export interface SessionSummary {
   id: string;
   provider: string;

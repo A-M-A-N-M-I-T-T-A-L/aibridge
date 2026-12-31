@@ -359,6 +359,7 @@ describe("qwen auth helpers (encryptarun/qwen-api formats)", () => {
     expect(parseQwenCredentialToken("plain-refresh-token")).toEqual({
       refreshToken: "plain-refresh-token",
     });
+    expect(parseQwenCredentialToken(`Bearer ${validJwt}`)).toEqual({ accessToken: validJwt });
   });
 
   it("checks JWT expiration accurately", () => {

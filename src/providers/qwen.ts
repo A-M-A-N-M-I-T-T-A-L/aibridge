@@ -161,7 +161,7 @@ function looksLikeJwt(s: string): boolean {
  * - plain `refresh_token`
  */
 export function parseQwenCredentialToken(raw?: string): ParsedQwenToken {
-  const s = (raw ?? "").trim();
+  const s = (raw ?? "").trim().replace(/^Bearer\s+/i, "").trim();
   if (!s) return {};
 
   const splitPair = (text: string): ParsedQwenToken | null => {

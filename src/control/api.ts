@@ -25,9 +25,11 @@ import {
   type KeyExpiryOption,
 } from "../config/index.js";
 import { interactiveLogin } from "../core/login.js";
+import { parseCookieString } from "../core/cookies.js";
 import { findCdpPort, relaunchCommand } from "../core/chrome-cookies.js";
 import { captureFromRunningBrowser } from "../core/browser-capture.js";
 import { setCopilotPromptSink } from "../providers/copilot.js";
+import { parseQwenCredentialToken } from "../providers/qwen.js";
 import { BridgeError, mapToBridgeError } from "../observability/errors.js";
 import { publicAccount, type DaemonContext } from "./context.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
@@ -489,6 +491,128 @@ export function registerControlApi(
     for (const acc of matching) await ctx.auth.remove(acc.accountId);
     onEvent({ type: "log", at: Date.now(), providerId: p.id, data: { level: "info", message: "session removed" } });
     return { ok: true, removedAccounts: matching.length };
+  });
+  fastify.post("/api/providers/:id/token", { onRequest: check }, async (req, reply) => {
+    const p = getProvider((req.params as { id: string }).id);
+    if (!p) return reply.code(404).send({ ok: false, error: "unknown provider" });
+    const body = (req.body ?? {}) as {
+      token?: unknown;
+      cookie?: unknown;
+      save?: unknown;
+      testChat?: unknown;
+    };
+    const rawToken = typeof body.token === "string" ? body.token.trim().replace(/^Bearer\s+/i, "").trim() : "";
+    const rawCookie = typeof body.cookie === "string" ? body.cookie.trim() : "";
+    const shouldSave = body.save !== false;
+    const shouldTestChat = body.testChat === true;
+
+    if (!rawToken && !rawCookie) {
+      return reply.code(400).send({ ok: false, error: "Paste a Bearer token (or Cookie header)." });
+    }
+
+    const existing = await loadSession(p.id).catch(() => null);
+    const mergedCookies: Record<string, string> = {
+      ...(existing?.cookies ?? {}),
+      ...(rawCookie ? parseCookieString(rawCookie) : {}),
+    };
+
+    let token = rawToken || existing?.token || undefined;
+    let expiresAt: number | null = null;
+    if (p.id === "qwen" && rawToken) {
+      const parsed = parseQwenCredentialToken(rawToken);
+      if (parsed.accessToken) {
+        token = parsed.accessToken;
+        mergedCookies["token"] = parsed.accessToken;
+      }
+      if (parsed.refreshToken) {
+        mergedCookies["refresh_token"] = parsed.refreshToken;
+      }
+    } else if (rawToken && p.id !== "qwen" && !mergedCookies["token"]) {
+      token = rawToken;
+    }
+
+    // Best-effort JWT exp extraction (never throws, never logs secret)
+    if (token && token.split(".").length === 3) {
+      try {
+        const part = token.split(".")[1]!;
+        const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+        const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+        const payload = JSON.parse(Buffer.from(padded, "base64").toString("utf8")) as { exp?: unknown };
+        if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
+          expiresAt = payload.exp * 1000;
+        }
+      } catch {
+        /* non-standard JWT payload */
+      }
+    }
+
+    const origin = p.loginUrl ? new URL(p.loginUrl).origin : "";
+    const auth = {
+      provider: p.id,
+      origin,
+      cookies: mergedCookies,
+      ...(token ? { token } : {}),
+      ...(existing?.headers ? { headers: existing.headers } : {}),
+      ...(existing?.meta ? { meta: existing.meta } : {}),
+      capturedAt: new Date().toISOString(),
+    };
+
+    let validated = false;
+    let reason: string | undefined;
+    try {
+      await p.validate(auth);
+      validated = true;
+    } catch (err) {
+      reason = (err as Error).message;
+    }
+
+    if (shouldSave) {
+      await saveSession(auth);
+      await ctx.auth.register(authToCredential(auth, `${p.id}:default`), false);
+      const acct = ctx.auth.get(`${p.id}:default`);
+      if (acct) {
+        acct.state = validated ? "ACTIVE" : "EXPIRED";
+        acct.reason = reason;
+        acct.lastChecked = Date.now();
+      }
+      onEvent({
+        type: "log",
+        at: Date.now(),
+        providerId: p.id,
+        data: { level: validated ? "info" : "warn", message: validated ? "token saved & verified" : "token saved (validation failed)" },
+      });
+    }
+
+    let chatOk: boolean | undefined;
+    let chatDetail: string | undefined;
+    if (shouldTestChat && validated) {
+      try {
+        let replyText = "";
+        for await (const chunk of p.chat(
+          auth,
+          [{ role: "user", content: "Reply with just: PONG" }],
+          { model: p.defaultModel, signal: AbortSignal.timeout(20_000) },
+        )) {
+          if (chunk.content) replyText += chunk.content;
+          if (replyText.length > 200) break;
+        }
+        chatOk = replyText.trim().length > 0;
+        chatDetail = chatOk ? replyText.trim().slice(0, 200) : "Empty reply from upstream.";
+      } catch (err) {
+        chatOk = false;
+        chatDetail = (err as Error).message;
+      }
+    }
+
+    return {
+      ok: validated,
+      validated,
+      saved: shouldSave,
+      ...(expiresAt ? { expiresAt } : {}),
+      ...(reason ? { reason } : {}),
+      ...(chatOk !== undefined ? { chatOk } : {}),
+      ...(chatDetail !== undefined ? { chatDetail } : {}),
+    };
   });
 
   // ── accounts ─────────────────────────────────────────────────────────────

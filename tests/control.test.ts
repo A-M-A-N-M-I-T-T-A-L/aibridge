@@ -468,6 +468,66 @@ describe("daemon control plane", () => {
       delete providers["gwxok"];
     }
   });
+
+  it("imports, strips Bearer prefix, validates, and optionally saves provider tokens via /api/providers/:id/token", async () => {
+    const h = { "x-aibridge-token": token };
+    const seenTokens: string[] = [];
+    providers["gwxtok"] = {
+      id: "gwxtok",
+      name: "Token Test",
+      loginUrl: "https://gwxtok.invalid/",
+      models: ["m1"],
+      defaultModel: "m1",
+      async isLoggedIn() { return true; },
+      async capture() {
+        return { provider: "gwxtok", origin: "https://gwxtok.invalid", cookies: {}, capturedAt: new Date().toISOString() };
+      },
+      async validate(auth) {
+        seenTokens.push(auth.token ?? "");
+        if (auth.token !== "good-secret") throw new Error("unauthorized");
+      },
+      async *chat() {
+        yield { content: "PONG" };
+      },
+    };
+    try {
+      const empty = await daemon.fastify.inject({ method: "POST", url: "/api/providers/gwxtok/token", headers: h, payload: {} });
+      expect(empty.statusCode).toBe(400);
+
+      const testOnly = await daemon.fastify.inject({
+        method: "POST",
+        url: "/api/providers/gwxtok/token",
+        headers: h,
+        payload: { token: "Bearer good-secret", save: false, testChat: true },
+      });
+      expect(testOnly.statusCode).toBe(200);
+      expect(testOnly.json()).toMatchObject({ ok: true, validated: true, saved: false, chatOk: true, chatDetail: "PONG" });
+      expect(seenTokens[0]).toBe("good-secret");
+      expect(daemon.context.auth.get("gwxtok:default")).toBeUndefined();
+
+      const saved = await daemon.fastify.inject({
+        method: "POST",
+        url: "/api/providers/gwxtok/token",
+        headers: h,
+        payload: { token: "Bearer good-secret", save: true },
+      });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({ ok: true, validated: true, saved: true });
+      expect(daemon.context.auth.get("gwxtok:default")?.state).toBe("ACTIVE");
+
+      const bad = await daemon.fastify.inject({
+        method: "POST",
+        url: "/api/providers/gwxtok/token",
+        headers: h,
+        payload: { token: "Bearer wrong", save: false },
+      });
+      expect(bad.statusCode).toBe(200);
+      expect(bad.json()).toMatchObject({ ok: false, validated: false, reason: "unauthorized" });
+    } finally {
+      await daemon.context.auth.remove("gwxtok:default");
+      delete providers["gwxtok"];
+    }
+  });
 });
 
 afterAll(async () => {

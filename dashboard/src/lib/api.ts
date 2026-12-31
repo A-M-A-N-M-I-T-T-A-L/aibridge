@@ -9,6 +9,7 @@ import type {
   KeyExpiryOption,
   LogEntry,
   LoginResult,
+  TokenImportResult,
   McpScope,
   McpServerState,
   McpTransport,
@@ -132,6 +133,14 @@ export const api = {
   deleteProviderSession: (id: string) =>
     req<{ ok: boolean }>(`/api/providers/${encodeURIComponent(id)}/session`, {
       method: "DELETE",
+    }),
+  importProviderToken: (
+    id: string,
+    input: { token?: string; cookie?: string; save?: boolean; testChat?: boolean },
+  ) =>
+    req<TokenImportResult>(`/api/providers/${encodeURIComponent(id)}/token`, {
+      method: "POST",
+      body: JSON.stringify(input),
     }),
 
   // Projects

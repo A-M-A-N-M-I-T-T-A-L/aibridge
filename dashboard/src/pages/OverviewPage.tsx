@@ -36,6 +36,7 @@ import {
   SegmentedBar,
   TickChart,
 } from "@/components/Charts";
+import { TokenImportDialog } from "@/components/TokenImportDialog";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -81,6 +82,7 @@ export function OverviewPage({
     cmd?: string;
   } | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [tokenTarget, setTokenTarget] = useState<ProviderInfo | null>(null);
 
   const providers = overview?.providers ?? [];
   const counts = overview?.counts ?? {
@@ -677,6 +679,17 @@ export function OverviewPage({
                             >
                               {rowBusy === "test" ? "…" : "Test"}
                             </Button>
+                            {!p.anonymous && (
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => setTokenTarget(p)}
+                                title={`Import Bearer token for ${p.name}`}
+                              >
+                                <KeyRound className="size-3" />
+                                <span>Token</span>
+                              </Button>
+                            )}
                             <Button
                               variant="outline"
                               size="xs"
@@ -834,6 +847,14 @@ export function OverviewPage({
           </Card>
         </div>
       </div>
+
+      <TokenImportDialog
+        provider={tokenTarget}
+        onClose={() => setTokenTarget(null)}
+        onSaved={() => {
+          onRefresh();
+        }}
+      />
     </div>
   );
 }
