@@ -6,6 +6,7 @@ import {
   GROK_ORIGIN,
   buildGrokPrompt,
   classifyChannel,
+  formatGrokStreamError,
   grokProvider,
   grokSession,
   grokXGrokBlob,
@@ -361,5 +362,18 @@ describe("grok chat pump (injected gateway socket)", () => {
         },
       },
     });
+  });
+
+  it("formats structured stream_error objects without [object Object]", () => {
+    expect(formatGrokStreamError("plain error")).toEqual({ message: "plain error", status: undefined });
+    expect(formatGrokStreamError({ code: "QUOTA", message: "Usage limit reached" })).toEqual({
+      message: "QUOTA: Usage limit reached",
+      status: 429,
+    });
+    expect(formatGrokStreamError({ error: "model unavailable" })).toEqual({
+      message: "model unavailable",
+      status: undefined,
+    });
+    expect(formatGrokStreamError({ foo: "bar" }).message).toBe('{"foo":"bar"}');
   });
 });

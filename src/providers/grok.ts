@@ -199,6 +199,39 @@ function mapUsage(u: Record<string, unknown>): ChatChunk["usage"] {
 
 // ─── provider ────────────────────────────────────────────────────────────────
 
+/** Format Grok `stream_error` payloads (string or structured object) cleanly. */
+export function formatGrokStreamError(se: unknown): { message: string; status?: number } {
+  let msg = "unknown";
+  if (typeof se === "string") {
+    msg = se;
+  } else if (se && typeof se === "object") {
+    const obj = se as Record<string, unknown>;
+    const code = typeof obj.code === "string" || typeof obj.code === "number" ? String(obj.code) : "";
+    const rawMsg =
+      typeof obj.message === "string"
+        ? obj.message
+        : typeof obj.error === "string"
+          ? obj.error
+          : typeof obj.detail === "string"
+            ? obj.detail
+            : typeof obj.reason === "string"
+              ? obj.reason
+              : "";
+    if (rawMsg) msg = code ? `${code}: ${rawMsg}` : rawMsg;
+    else {
+      try {
+        msg = JSON.stringify(se);
+      } catch {
+        msg = String(se);
+      }
+    }
+  } else if (se !== undefined && se !== null) {
+    msg = String(se);
+  }
+  const status = /usage limit|usage quota|rate limit|too many requests|quota exceeded/i.test(msg) ? 429 : undefined;
+  return { message: msg, status };
+}
+
 export const grokProvider: ProviderDefinition = {
   id: "grok",
   name: "Grok (grok.com)",
@@ -536,7 +569,14 @@ export const grokProvider: ProviderDefinition = {
           break;
         } else if (type === "response.grok.output") {
           const se = ev.event?.output?.stream_error;
-          if (se) throw new ProviderRequestError("grok", `stream error: ${se}`);
+          if (se) {
+            const formatted = formatGrokStreamError(se);
+            throw new ProviderRequestError(
+              "grok",
+              `stream error: ${formatted.message}`,
+              formatted.status,
+            );
+          }
         }
       }
     } finally {

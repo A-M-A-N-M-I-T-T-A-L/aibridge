@@ -220,6 +220,22 @@ describe("tool emulator + pipeline integration", () => {
     expect(out.some((d) => d.toolCalls?.some((c) => c.function?.name === "read_file"))).toBe(true);
     expect(out.some((d) => d.finishReason === "tool_calls")).toBe(true);
   });
+
+  it("includes cross-session memory guidance only when memory tools are present", () => {
+    const withMem = renderToolPrompt(
+      XML_JSON_PROFILE,
+      [{ name: "memory_list", description: "list", parameters: { type: "object" } }],
+      "auto",
+    );
+    expect(withMem).toContain("Memory tools store cross-session notes only");
+
+    const withoutMem = renderToolPrompt(
+      XML_JSON_PROFILE,
+      [{ name: "read_file", description: "read", parameters: { type: "object" } }],
+      "auto",
+    );
+    expect(withoutMem).not.toContain("Memory tools store cross-session notes only");
+  });
 });
 
 describe("DSML & XML tool-call parsing", () => {
@@ -385,5 +401,21 @@ describe("DSML & XML tool-call parsing", () => {
     expect(out.filter((d) => d.content?.includes("DSML"))).toEqual([]);
     expect(out.some((d) => d.toolCalls?.some((c) => c.function?.name === "write_file"))).toBe(true);
     expect(out.some((d) => d.finishReason === "tool_calls")).toBe(true);
+  });
+
+  it("includes cross-session memory guidance only when memory tools are present", () => {
+    const withMem = renderToolPrompt(
+      XML_JSON_PROFILE,
+      [{ name: "memory_list", description: "list", parameters: { type: "object" } }],
+      "auto",
+    );
+    expect(withMem).toContain("Memory tools store cross-session notes only");
+
+    const withoutMem = renderToolPrompt(
+      XML_JSON_PROFILE,
+      [{ name: "read_file", description: "read", parameters: { type: "object" } }],
+      "auto",
+    );
+    expect(withoutMem).not.toContain("Memory tools store cross-session notes only");
   });
 });

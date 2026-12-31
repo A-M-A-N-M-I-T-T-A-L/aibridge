@@ -73,7 +73,11 @@ export function renderToolPrompt(
           ? `\nYou MUST call the tool '${toolChoice.function.name}'.`
           : "";
 
-  return `${INSTRUCTIONS(profile)}${choiceHint}\n\nAvailable tools:\n${schemaBlock}`;
+  const memoryHint = tools.some((t) => t.name === "memory_list" || t.name === "memory_save")
+    ? "\n- Memory tools store cross-session notes only; if memory_list returns empty, still use earlier turns already visible in the current conversation."
+    : "";
+
+  return `${INSTRUCTIONS(profile)}${memoryHint}${choiceHint}\n\nAvailable tools:\n${schemaBlock}`;
 }
 
 function toolCallToBlock(call: InternalToolCall, profile: ToolProfile): string {
