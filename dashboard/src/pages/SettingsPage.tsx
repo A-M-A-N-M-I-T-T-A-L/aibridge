@@ -201,7 +201,7 @@ Model ID: ${model}`,
   return (
     <div className="mx-auto max-w-[1200px] space-y-5 pb-6">
       <div>
-        <h1 className="text-lg font-semibold tracking-tight text-foreground">Keys &amp; Settings</h1>
+        <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-foreground">Keys &amp; Settings</h1>
         <p className="text-xs text-muted-foreground">
           Manage OpenAI-compatible API keys for <code className="font-mono">{baseUrl}</code>, client snippets, appearance, and config.
         </p>
@@ -209,10 +209,10 @@ Model ID: ${model}`,
 
       {status && (
         <div
-          className={`rounded-md border px-3 py-2 text-xs ${
+          className={`rounded-[8px] px-3 py-2 text-[12.5px] ${
             status.kind === "ok"
-              ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
-              : "border-rose-500/25 bg-rose-500/5 text-rose-700 dark:text-rose-400"
+              ? "bg-[var(--ok-bg)] text-[var(--ok-text)]"
+              : "bg-[var(--bad-bg)] text-[var(--bad-text)]"
           }`}
         >
           {status.text}
@@ -235,7 +235,7 @@ Model ID: ${model}`,
           {/* Create bar */}
           <form
             onSubmit={handleCreateKey}
-            className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/40 p-3 sm:flex-row sm:items-end"
+            className="flex flex-col gap-2.5 rounded-[10px] bg-column p-3 sm:flex-row sm:items-end"
           >
             <div className="flex-1 space-y-1">
               <Label htmlFor="key-label">Label</Label>
@@ -252,7 +252,7 @@ Model ID: ${model}`,
                 id="key-expiry"
                 value={newExpiry}
                 onChange={(e) => setNewExpiry(e.target.value as KeyExpiryOption)}
-                className="h-8 w-full rounded-md border border-input bg-card px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="h-9 w-full rounded-[8px] border border-input bg-card px-2.5 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 {EXPIRY_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -261,7 +261,7 @@ Model ID: ${model}`,
                 ))}
               </select>
             </div>
-            <Button type="submit" size="sm" disabled={creatingKey}>
+            <Button type="submit" size="lg" disabled={creatingKey}>
               <Plus />
               <span>{creatingKey ? "Creating…" : "Create Key"}</span>
             </Button>
@@ -269,12 +269,12 @@ Model ID: ${model}`,
 
           {/* One-time reveal */}
           {justCreatedKey && (
-            <div className="flex flex-col gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2 rounded-[8px] bg-[var(--ok-bg)] p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
-                <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                <div className="text-[12px] font-medium text-[var(--ok-text)]">
                   Copy this key now — only a masked preview is shown in the table below.
                 </div>
-                <div className="mt-1 truncate font-mono text-xs font-medium text-foreground">
+                <div className="mt-1 truncate font-mono text-[12.5px] font-medium text-foreground">
                   {justCreatedKey}
                 </div>
               </div>
@@ -284,7 +284,7 @@ Model ID: ${model}`,
                   variant="outline"
                   onClick={() => handleCopy("new-key", justCreatedKey)}
                 >
-                  {copiedId === "new-key" ? <Check className="text-emerald-500" /> : <Copy />}
+                  {copiedId === "new-key" ? <Check className="text-[var(--ok-text)]" /> : <Copy />}
                   <span>{copiedId === "new-key" ? "Copied" : "Copy"}</span>
                 </Button>
                 <Button size="xs" variant="ghost" onClick={() => setJustCreatedKey(null)}>
@@ -296,7 +296,7 @@ Model ID: ${model}`,
 
           {/* Keys Table */}
           {keys.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+            <div className="rounded-[10px] bg-column py-8 text-center text-[13px] text-muted-foreground">
               No API keys configured. Loopback calls do not require a bearer token.
             </div>
           ) : (
@@ -433,14 +433,17 @@ Model ID: ${model}`,
                   type="button"
                   onClick={() => onSetTheme(mode)}
                   className={cn(
-                    "flex items-center gap-2.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors",
+                    "flex items-center justify-between gap-2.5 rounded-[8px] border px-3 py-2 text-[13px] transition-colors",
                     themeMode === mode
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-card text-foreground hover:bg-muted",
+                      ? "border-[var(--line-deep)] bg-secondary font-medium text-foreground"
+                      : "border-border bg-card text-muted-foreground hover:bg-column hover:text-foreground",
                   )}
                 >
-                  <Icon className="size-3.5" />
-                  <span>{label}</span>
+                  <span className="flex items-center gap-2">
+                    <Icon className="size-3.5" />
+                    <span>{label}</span>
+                  </span>
+                  {themeMode === mode && <Check className="size-3.5 text-foreground" />}
                 </button>
               ))}
             </div>
@@ -455,7 +458,7 @@ Model ID: ${model}`,
             <CardTitle>Daemon Configuration</CardTitle>
             <CardDescription className="font-mono text-[11px]">{configPath}</CardDescription>
           </div>
-          <Button size="sm" onClick={handleSaveConfig}>
+          <Button variant="outline" size="sm" onClick={handleSaveConfig}>
             <Save />
             <span>Save Config</span>
           </Button>

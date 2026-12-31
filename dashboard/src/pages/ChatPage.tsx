@@ -8,32 +8,47 @@ import React, {
   useState,
 } from "react";
 import {
+  ActionBarMorePrimitive,
+  ActionBarPrimitive,
   AssistantRuntimeProvider,
+  AttachmentPrimitive,
   AuiIf,
+  BranchPickerPrimitive,
   ComposerPrimitive,
+  CompositeAttachmentAdapter,
+  ErrorPrimitive,
   MessagePrimitive,
+  SuggestionPrimitive,
   ThreadPrimitive,
+  WebSpeechDictationAdapter,
+  WebSpeechSynthesisAdapter,
   useAuiState,
   useLocalRuntime,
+  useMessageTiming,
+  useToolCallElapsed,
+  type Attachment,
   type ChatModelAdapter,
+  type FeedbackAdapter,
+  type SuggestionAdapter,
   type ThreadAssistantMessagePart,
-  type ThreadMessage,
-  type ThreadMessageLike,
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   AlertCircle,
+  ArrowDown,
   ArrowUp,
+  BookmarkPlus,
   BookOpen,
-  Bot,
   Brain,
   BrainCircuit,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
-  Cpu,
+  Copy,
+  Download,
   FileCode2,
   FilePenLine,
   FileText,
@@ -46,33 +61,52 @@ import {
   LogIn,
   MessageSquare,
   Mic,
-  MicOff,
   MoreHorizontal,
   PanelLeft,
-  Paperclip,
   Pencil,
   Plug,
   Plus,
+  RotateCw,
   Search,
   ShieldAlert,
   ShieldCheck,
   Square,
   TerminalSquare,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Upload,
-  User,
   Volume2,
   VolumeX,
   X,
   Zap,
 } from "lucide-react";
 import { api, getApiBase } from "@/lib/api";
-import { formatBytes, formatDuration, providerStatus, relativeTime } from "@/lib/format";
+import {
+  CappedImageAttachmentAdapter,
+  CodeAwareTextAttachmentAdapter,
+  buildContextSystemPrompt,
+  buildFollowUpSuggestions,
+  buildOpenAIHistory,
+  computeSimpleDiff,
+  contextWindowForModel,
+  estimateTokensFromText,
+  formatTokenCount,
+  loadFeedbackMap,
+  makeUid,
+  modelSupportsReasoning,
+  safeParseArgs,
+  saveFeedbackEntry,
+  serializeThreadMessages,
+  shortModelLabel,
+  toInitialThreadMessages,
+  type OpenAIMessage,
+} from "@/lib/chat-helpers";
+import { copyText, formatDuration, providerStatus, relativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type {
-  ChatFileAttachment,
-  ChatImageAttachment,
   ChatMessageRecord,
+  ChatMessageTiming,
   ChatRecord,
   ContextPreviewResponse,
   OpenAIToolDef,
@@ -113,7 +147,7 @@ type ReasoningEffort = "auto" | "none" | "low" | "medium" | "high" | "max";
 type ApprovalMode = "ask" | "auto";
 
 const EFFORT_OPTIONS: Array<{ value: ReasoningEffort; label: string; hint: string }> = [
-  { value: "auto", label: "Auto", hint: "Use provider default" },
+  { value: "auto", label: "Auto", hint: "Provider default" },
   { value: "none", label: "Off", hint: "Disable extended thinking" },
   { value: "low", label: "Low", hint: "Light reasoning" },
   { value: "medium", label: "Medium", hint: "Balanced reasoning" },
@@ -123,58 +157,21 @@ const EFFORT_OPTIONS: Array<{ value: ReasoningEffort; label: string; hint: strin
 
 const DEFAULT_APPROVAL_TOOLS = new Set(["write_file", "edit_file", "run_task", "memory_delete"]);
 const MAX_TOOL_TURNS = 12;
-const MAX_FILE_BYTES = 512 * 1024;
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const STARTER_PROMPTS = [
   {
     title: "Map repository layout",
-    description: "List files and outline key modules",
     prompt: "Inspect this project structure and explain the main modules and how to run it.",
   },
   {
     title: "Review README & scripts",
-    description: "Summarize setup and commands",
     prompt: "Read README.md and summarize it concisely with key commands and setup steps.",
   },
   {
     title: "Check environment",
-    description: "Run a quick task with live output",
     prompt: "Run a background task that prints the Node version and current directory, then check its output.",
   },
 ];
-
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  0: SpeechRecognitionAlternativeLike;
-}
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-}
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
 
 interface PendingApproval {
   toolCallId: string;
@@ -192,21 +189,15 @@ interface ToolUiMeta {
   status?: "pending-approval" | "running" | "done" | "denied" | "error";
 }
 
-interface AttachedMedia {
-  images: ChatImageAttachment[];
-  attachments: ChatFileAttachment[];
-}
-
 interface ChatToolContextValue {
   pendingApprovals: Record<string, PendingApproval>;
   decideApproval: (toolCallId: string, approved: boolean) => void;
   toolMeta: Record<string, ToolUiMeta>;
   toolMetaCatalog: Record<string, ToolMeta>;
-  activeProjectId: string | null;
-  messageMedia: Record<string, AttachedMedia>;
-  speakingId: string | null;
-  onSpeak: (id: string, text: string) => void;
-  speechSynthSupported: boolean;
+  feedbackMap: Record<string, "positive" | "negative">;
+  chatId: string | null;
+  speechSupported: boolean;
+  onSaveMemory: (text: string) => Promise<void>;
 }
 
 const ChatToolContext = createContext<ChatToolContextValue>({
@@ -214,28 +205,11 @@ const ChatToolContext = createContext<ChatToolContextValue>({
   decideApproval: () => {},
   toolMeta: {},
   toolMetaCatalog: {},
-  activeProjectId: null,
-  messageMedia: {},
-  speakingId: null,
-  onSpeak: () => {},
-  speechSynthSupported: false,
+  feedbackMap: {},
+  chatId: null,
+  speechSupported: false,
+  onSaveMemory: async () => {},
 });
-
-type OpenAIContentPart =
-  | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } };
-
-interface OpenAIMessage {
-  role: "system" | "user" | "assistant" | "tool";
-  content: string | OpenAIContentPart[] | null;
-  tool_calls?: Array<{
-    id: string;
-    type: "function";
-    function: { name: string; arguments: string };
-  }>;
-  tool_call_id?: string;
-  name?: string;
-}
 
 interface AccumToolCall {
   id: string;
@@ -243,258 +217,15 @@ interface AccumToolCall {
   argsText: string;
 }
 
-function modelSupportsReasoning(selectedModel: string, providers: ProviderInfo[]): boolean {
-  if (selectedModel === "auto" || selectedModel === "aibridge/auto") return true;
-  const slash = selectedModel.indexOf("/");
-  const provId = slash > 0 ? selectedModel.slice(0, slash) : selectedModel;
-  const modelId = slash > 0 ? selectedModel.slice(slash + 1) : "";
-  const prov = providers.find((p) => p.id === provId);
-  const caps = prov?.capabilities as { reasoning?: string; deepThinkToggle?: boolean } | undefined;
-  if (caps?.reasoning && caps.reasoning !== "none") return true;
-  if (caps?.deepThinkToggle === true) return true;
-  return /(reason|think|r1|o1|o3|o4|opus|sonnet|pro|max|deep|flash-thinking|qwq)/i.test(modelId);
-}
-
-function computeSimpleDiff(oldText: string, newText: string, maxLines = 80): string {
-  if (oldText === newText) return "(no changes)";
-  const oldLines = oldText.length ? oldText.split(/\r?\n/) : [];
-  const newLines = newText.length ? newText.split(/\r?\n/) : [];
-  let prefix = 0;
-  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
-    prefix++;
-  }
-  let oldEnd = oldLines.length - 1;
-  let newEnd = newLines.length - 1;
-  while (oldEnd >= prefix && newEnd >= prefix && oldLines[oldEnd] === newLines[newEnd]) {
-    oldEnd--;
-    newEnd--;
-  }
-  const out: string[] = [];
-  const ctxStart = Math.max(0, prefix - 2);
-  for (let i = ctxStart; i < prefix; i++) out.push(` ${oldLines[i]}`);
-  for (let i = prefix; i <= oldEnd; i++) out.push(`-${oldLines[i]}`);
-  for (let i = prefix; i <= newEnd; i++) out.push(`+${newLines[i]}`);
-  const ctxEnd = Math.min(oldLines.length, oldEnd + 3);
-  for (let i = oldEnd + 1; i < ctxEnd; i++) out.push(` ${oldLines[i]}`);
-  if (out.length > maxLines) {
-    return [...out.slice(0, maxLines), `... (${out.length - maxLines} more line(s))`].join("\n");
-  }
-  return out.join("\n");
-}
-
-function safeParseArgs(raw: string): Record<string, unknown> {
-  if (!raw || !raw.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    /* partial JSON during streaming */
-  }
-  return {};
-}
-
-function buildContextSystemPrompt(ctx: ContextPreviewResponse | null): string {
-  if (!ctx) return "";
-  const sections: string[] = [];
-  if (ctx.project) {
-    sections.push(`Active project: ${ctx.project.name} (${ctx.project.root})`);
-  }
-  if (ctx.memories.length > 0) {
-    const memLines = ctx.memories.map(
-      (m) => `- [${m.scope}] ${m.title}: ${m.content.replace(/\s+/g, " ").slice(0, 600)}`,
-    );
-    sections.push(`Persistent memories:\n${memLines.join("\n")}`);
-  }
-  if (ctx.enabledSkills.length > 0) {
-    const skillLines = ctx.enabledSkills.map(
-      (s) => `- ${s.name} (id: ${s.id})${s.description ? `: ${s.description}` : ""}`,
-    );
-    sections.push(
-      `Available skills (call skill_read with id to load full SKILL.md instructions):\n${skillLines.join("\n")}`,
-    );
-  }
-  if (ctx.mcpTools.length > 0) {
-    const mcpLines = ctx.mcpTools.map((t) => `- ${t.exposedName} (${t.serverName}): ${t.description}`);
-    sections.push(`Connected MCP tools:\n${mcpLines.join("\n")}`);
-  }
-  return sections.join("\n\n");
-}
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
-    reader.readAsDataURL(file);
-  });
-}
-
-function makeUid(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function toInitialThreadMessages(records: ChatMessageRecord[]): {
-  initialMessages: ThreadMessageLike[];
-  mediaMap: Record<string, AttachedMedia>;
-} {
-  const mediaMap: Record<string, AttachedMedia> = {};
-  const initialMessages: ThreadMessageLike[] = [];
-  for (const r of records) {
-    if (r.role !== "user" && r.role !== "assistant" && r.role !== "system") continue;
-    if ((r.images && r.images.length > 0) || (r.attachments && r.attachments.length > 0)) {
-      mediaMap[r.id] = {
-        images: r.images ?? [],
-        attachments: r.attachments ?? [],
-      };
-    }
-    if (r.role === "user") {
-      initialMessages.push({
-        id: r.id,
-        role: "user",
-        content: [{ type: "text", text: r.content }],
-        createdAt: new Date(r.createdAt || Date.now()),
-        metadata: {
-          custom: {
-            ...(r.images?.length ? { images: r.images } : {}),
-            ...(r.attachments?.length ? { attachments: r.attachments } : {}),
-          },
-        },
-      });
-    } else if (r.role === "assistant") {
-      const parts: Array<Record<string, unknown>> = [];
-      if (r.reasoning) parts.push({ type: "reasoning", text: r.reasoning });
-      if (r.toolCalls && r.toolCalls.length > 0) {
-        for (const tc of r.toolCalls) {
-          parts.push({
-            type: "tool-call",
-            toolCallId: tc.id,
-            toolName: tc.name,
-            args: tc.args,
-            argsText: JSON.stringify(tc.args ?? {}),
-            ...(tc.result !== undefined ? { result: tc.result } : {}),
-            ...(tc.isError ? { isError: true } : {}),
-          });
-        }
-      }
-      if (r.content) parts.push({ type: "text", text: r.content });
-      if (parts.length === 0) parts.push({ type: "text", text: "" });
-      initialMessages.push({
-        id: r.id,
-        role: "assistant",
-        content: parts as unknown as ThreadMessageLike["content"],
-        createdAt: new Date(r.createdAt || Date.now()),
-        metadata: {
-          custom: {
-            ...(r.routedTo ? { routedTo: r.routedTo } : {}),
-          },
-        },
-      });
-    }
-  }
-  return { initialMessages, mediaMap };
-}
-
-function serializeThreadMessages(
-  messages: readonly ThreadMessage[],
-  mediaMap: Record<string, AttachedMedia>,
-): ChatMessageRecord[] {
-  const out: ChatMessageRecord[] = [];
-  for (const m of messages) {
-    if (m.role !== "user" && m.role !== "assistant" && m.role !== "system") continue;
-    const textParts: string[] = [];
-    const reasoningParts: string[] = [];
-    const toolCalls: NonNullable<ChatMessageRecord["toolCalls"]> = [];
-    for (const part of m.content) {
-      if (part.type === "text") textParts.push(part.text);
-      else if (part.type === "reasoning") reasoningParts.push(part.text);
-      else if (part.type === "tool-call") {
-        toolCalls.push({
-          id: part.toolCallId,
-          name: part.toolName,
-          args: (part.args && typeof part.args === "object" ? part.args : {}) as Record<string, unknown>,
-          ...(part.result !== undefined ? { result: part.result } : {}),
-          ...(part.isError ? { isError: true } : {}),
-        });
-      }
-    }
-    const custom = (m.metadata?.custom ?? {}) as {
-      routedTo?: string;
-      images?: ChatImageAttachment[];
-      attachments?: ChatFileAttachment[];
-    };
-    const media = mediaMap[m.id];
-    const images = media?.images ?? custom.images;
-    const attachments = media?.attachments ?? custom.attachments;
-    const rec: ChatMessageRecord = {
-      id: m.id,
-      role: m.role,
-      content: textParts.join("\n"),
-      createdAt: m.createdAt ? m.createdAt.getTime() : Date.now(),
-    };
-    if (reasoningParts.length > 0) rec.reasoning = reasoningParts.join("\n");
-    if (custom.routedTo) rec.routedTo = custom.routedTo;
-    if (toolCalls.length > 0) rec.toolCalls = toolCalls;
-    if (images && images.length > 0) rec.images = images;
-    if (attachments && attachments.length > 0) rec.attachments = attachments;
-    out.push(rec);
-  }
-  return out;
-}
-
-function buildOpenAIHistory(
-  messages: readonly ThreadMessage[],
-  contextPrompt: string,
-  mediaMap: Record<string, AttachedMedia>,
-): OpenAIMessage[] {
-  const out: OpenAIMessage[] = [];
-  if (contextPrompt.trim()) {
-    out.push({ role: "system", content: contextPrompt });
-  }
-  for (const m of messages) {
-    if (m.role === "system") {
-      const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n").trim();
-      if (text) out.push({ role: "system", content: text });
-    } else if (m.role === "user") {
-      const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n").trim();
-      const custom = (m.metadata?.custom ?? {}) as {
-        images?: ChatImageAttachment[];
-        attachments?: ChatFileAttachment[];
-      };
-      const media = mediaMap[m.id];
-      const images = media?.images ?? custom.images ?? [];
-      const files = media?.attachments ?? custom.attachments ?? [];
-      let fullText = text;
-      if (files.length > 0) {
-        const blocks = files.map(
-          (f) =>
-            `\n\n<attached_file name="${f.name}" mime="${f.mime}" bytes="${f.size}">\n${f.content}\n</attached_file>`,
-        );
-        fullText = `${fullText}${blocks.join("")}`.trim();
-      }
-      if (images.length > 0) {
-        const parts: OpenAIContentPart[] = [];
-        if (fullText) parts.push({ type: "text", text: fullText });
-        for (const img of images) {
-          parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
-        }
-        out.push({ role: "user", content: parts });
-      } else if (fullText) {
-        out.push({ role: "user", content: fullText });
-      }
-    } else if (m.role === "assistant") {
-      const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n").trim();
-      if (text) out.push({ role: "assistant", content: text });
-    }
-  }
-  return out;
+function formatSeconds(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms)) return "—";
+  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 function DiffBlock({ diff }: { diff: string }) {
   const lines = diff.split("\n");
   return (
-    <pre className="max-h-60 overflow-auto rounded-md border border-zinc-800 bg-[#09090b] p-2.5 font-mono text-[11px] leading-[1.45]">
+    <pre className="max-h-60 overflow-auto rounded-[8px] border border-border bg-[var(--terminal-bg)] p-2.5 font-mono text-[11.5px] leading-[1.45]">
       {lines.map((line, i) => {
         const cls = line.startsWith("+")
           ? "bg-emerald-500/15 text-emerald-300"
@@ -565,7 +296,7 @@ function LiveTaskPanel({ taskId, initialCommand }: { taskId: string; initialComm
 
   return (
     <div className="mt-2 space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
         <div className="flex min-w-0 items-center gap-2">
           <StatusPill
             kind={
@@ -605,7 +336,7 @@ function LiveTaskPanel({ taskId, initialCommand }: { taskId: string; initialComm
       </div>
       <pre
         ref={termRef}
-        className="max-h-52 overflow-auto rounded-md border border-zinc-800 bg-[#09090b] p-2.5 font-mono text-[11px] leading-relaxed text-zinc-200 whitespace-pre-wrap break-words"
+        className="max-h-52 overflow-auto rounded-[8px] border border-border bg-[var(--terminal-bg)] p-2.5 font-mono text-[11.5px] leading-relaxed text-[var(--terminal-text)] whitespace-pre-wrap break-words"
       >
         {task?.output || (status === "running" ? "Waiting for output…" : "(no output)")}
       </pre>
@@ -621,7 +352,9 @@ function ToolCallCard({
   result,
   isError,
 }: ToolCallMessagePartProps) {
-  const { pendingApprovals, decideApproval, toolMeta, toolMetaCatalog } = useContext(ChatToolContext);
+  const { pendingApprovals, decideApproval, toolMeta, toolMetaCatalog } =
+    useContext(ChatToolContext);
+  const elapsedMs = useToolCallElapsed();
   const pending = pendingApprovals[toolCallId];
   const meta = toolMeta[toolCallId];
   const catalogInfo = toolMetaCatalog[toolName];
@@ -669,15 +402,15 @@ function ToolCallCard({
   const displayName = catalogInfo?.label ?? toolName;
 
   const icon = isDiffTool ? (
-    <FilePenLine className="size-3.5 text-amber-600 dark:text-amber-400" />
+    <FilePenLine className="size-3.5 text-[var(--wait-text)]" />
   ) : isTaskTool ? (
-    <TerminalSquare className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+    <TerminalSquare className="size-3.5 text-[var(--ok-text)]" />
   ) : isMemory ? (
-    <BrainCircuit className="size-3.5 text-foreground" />
+    <BrainCircuit className="size-3.5 text-[var(--track-text)]" />
   ) : isSkill ? (
-    <BookOpen className="size-3.5 text-foreground" />
+    <BookOpen className="size-3.5 text-muted-foreground" />
   ) : isMcp ? (
-    <Plug className="size-3.5 text-foreground" />
+    <Plug className="size-3.5 text-muted-foreground" />
   ) : toolName === "search_files" ? (
     <Search className="size-3.5 text-muted-foreground" />
   ) : toolName === "list_files" ? (
@@ -686,10 +419,18 @@ function ToolCallCard({
     <FileCode2 className="size-3.5 text-muted-foreground" />
   );
 
-  const categoryTag = isMcp ? "MCP" : isMemory ? "Memory" : isSkill ? "Skill" : isTaskTool ? "Task" : "FS";
+  const categoryTag = isMcp
+    ? "MCP"
+    : isMemory
+      ? "Memory"
+      : isSkill
+        ? "Skill"
+        : isTaskTool
+          ? "Task"
+          : "File";
 
   const statusBadge = pending ? (
-    <StatusPill kind="warning" label="Approval required" />
+    <StatusPill kind="warning" label="Approve" />
   ) : denied ? (
     <StatusPill kind="error" label="Denied" />
   ) : isError ? (
@@ -697,20 +438,20 @@ function ToolCallCard({
   ) : result !== undefined ? (
     <StatusPill kind="ready" label="Done" />
   ) : (
-    <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-foreground">
+    <span className="inline-flex items-center gap-1 rounded-[4px] bg-chip px-1.5 py-[3px] text-[11px] font-medium text-foreground">
       <Loader2 className="size-3 animate-spin" />
-      Running
+      <span>Running</span>
     </span>
   );
 
   return (
     <div
       className={cn(
-        "my-2 rounded-md border bg-background p-2.5 text-xs",
+        "my-2.5 max-w-[72ch] rounded-[10px] border bg-column/60 px-3 py-2 text-[12.5px]",
         pending
-          ? "border-amber-500/40"
+          ? "border-[var(--wait-text)]/40"
           : isError || denied
-            ? "border-rose-500/30"
+            ? "border-[var(--bad-text)]/35"
             : "border-border",
       )}
     >
@@ -725,13 +466,18 @@ function ToolCallCard({
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="shrink-0">{icon}</span>
-        <Badge variant="outline" className="font-mono text-[9.5px] px-1 py-0 shrink-0">
+        <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0">
           {categoryTag}
         </Badge>
-        <span className="font-mono font-medium text-foreground shrink-0">{displayName}</span>
+        <span className="font-medium text-foreground shrink-0">{displayName}</span>
         {targetLabel && (
-          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">
             {targetLabel}
+          </span>
+        )}
+        {elapsedMs !== undefined && (
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+            {(elapsedMs / 1000).toFixed(1)}s
           </span>
         )}
         <span className="ml-auto shrink-0">{statusBadge}</span>
@@ -740,30 +486,26 @@ function ToolCallCard({
       {pending && (
         <div className="mt-2.5 space-y-2 border-t border-border pt-2.5">
           {pending.previewNote && (
-            <div className="text-[11px] text-muted-foreground">{pending.previewNote}</div>
+            <div className="text-[12px] text-muted-foreground">{pending.previewNote}</div>
           )}
           {diffPreview && <DiffBlock diff={diffPreview} />}
           {toolName === "run_task" && (
-            <pre className="overflow-x-auto rounded-md border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-[11px] text-amber-300">
+            <pre className="overflow-x-auto rounded-[8px] border border-border bg-[var(--terminal-bg)] px-3 py-2 font-mono text-[11.5px] text-amber-300">
               $ {String(parsedArgs.command ?? "")}
               {parsedArgs.cwd ? `\n(cwd: ${String(parsedArgs.cwd)})` : ""}
             </pre>
           )}
           {!diffPreview && toolName !== "run_task" && Object.keys(parsedArgs).length > 0 && (
-            <pre className="max-h-32 overflow-auto rounded-md border border-border bg-muted p-2 font-mono text-[11px] text-foreground">
+            <pre className="max-h-32 overflow-auto rounded-[8px] border border-border bg-card p-2 font-mono text-[11px] text-foreground">
               {JSON.stringify(parsedArgs, null, 2)}
             </pre>
           )}
           <div className="flex items-center gap-2">
             <Button size="xs" onClick={() => decideApproval(toolCallId, true)}>
               <Check />
-              <span>Approve &amp; Run</span>
+              <span>Approve &amp; run</span>
             </Button>
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => decideApproval(toolCallId, false)}
-            >
+            <Button variant="outline" size="xs" onClick={() => decideApproval(toolCallId, false)}>
               <X />
               <span>Deny</span>
             </Button>
@@ -781,14 +523,14 @@ function ToolCallCard({
             />
           )}
           {!isTaskTool && !diffPreview && result !== undefined && (
-            <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/60 p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
+            <pre className="max-h-48 overflow-auto rounded-[8px] border border-border bg-card p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
               {typeof result === "string"
                 ? result.slice(0, 4000)
                 : JSON.stringify(result, null, 2).slice(0, 4000)}
             </pre>
           )}
           {isError && result !== undefined && (
-            <div className="mt-1 rounded-md border border-rose-500/20 bg-rose-500/5 px-2.5 py-1.5 font-mono text-[11px] text-rose-700 dark:text-rose-400">
+            <div className="mt-1 rounded-[6px] bg-[var(--bad-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--bad-text)]">
               {typeof resObj?.error === "string"
                 ? resObj.error
                 : typeof result === "string"
@@ -797,7 +539,7 @@ function ToolCallCard({
             </div>
           )}
           {result === undefined && Object.keys(parsedArgs).length > 0 && (
-            <pre className="max-h-36 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px] text-muted-foreground">
+            <pre className="max-h-36 overflow-auto rounded-[8px] border border-border bg-card p-2 font-mono text-[11px] text-muted-foreground">
               {JSON.stringify(parsedArgs, null, 2)}
             </pre>
           )}
@@ -812,19 +554,21 @@ function ReasoningPanel({ text, status }: { text: string; status?: { type: strin
   const running = status?.type === "running";
   if (!text && !running) return null;
   return (
-    <div className="mb-2 rounded-md border border-border bg-muted/40 overflow-hidden">
+    <div className="mb-2.5 max-w-[72ch]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] font-medium text-muted-foreground hover:text-foreground"
+        className="inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
       >
-        {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
-        <Brain className={cn("size-3 shrink-0", running && "animate-pulse")} />
-        <span>{running ? "Thinking…" : "Reasoning"}</span>
-        <span className="ml-auto font-mono text-[10px] tabular-nums">{text.length} chars</span>
+        <Brain className={cn("size-3.5 shrink-0", running && "animate-pulse")} strokeWidth={1.6} />
+        <span className="font-medium">{running ? "Thinking…" : "Thought process"}</span>
+        <span className="font-mono text-[11px] opacity-75 tabular-nums">
+          {text.length} chars
+        </span>
+        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
       </button>
       {open && (
-        <div className="max-h-56 overflow-y-auto border-t border-border px-3 py-2 font-mono text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
+        <div className="mt-1 max-h-56 overflow-y-auto rounded-[8px] bg-column px-3.5 py-2.5 text-[12.5px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
           {text}
         </div>
       )}
@@ -841,61 +585,246 @@ function MarkdownText({ text }: { text: string }) {
   );
 }
 
-function UserMessageBubble() {
-  const { messageMedia } = useContext(ChatToolContext);
-  const msgId = useAuiState((s) => s.message.id);
-  const custom = useAuiState((s) => s.message.metadata?.custom) as
-    | { images?: ChatImageAttachment[]; attachments?: ChatFileAttachment[] }
-    | undefined;
-  const media = messageMedia[msgId];
-  const images = media?.images ?? custom?.images ?? [];
-  const files = media?.attachments ?? custom?.attachments ?? [];
+/**
+ * Native assistant-ui attachment chip used in both ComposerPrimitive.Attachments
+ * and MessagePrimitive.Attachments.
+ */
+function AttachmentChip({ removable }: { removable: boolean }) {
+  const type = useAuiState((s) => s.attachment.type);
+  const content = useAuiState((s) => s.attachment.content);
+  const file = useAuiState((s) =>
+    "file" in s.attachment ? (s.attachment as { file?: File }).file : undefined,
+  );
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+  const embeddedImageUrl = useMemo(() => {
+    if (type !== "image" || !content) return null;
+    for (const part of content) {
+      if (part.type === "image" && part.image) return part.image;
+    }
+    return null;
+  }, [type, content]);
+
+  useEffect(() => {
+    if (embeddedImageUrl || type !== "image" || !file) {
+      setBlobUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setBlobUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [embeddedImageUrl, type, file]);
+
+  const previewUrl = embeddedImageUrl ?? blobUrl;
+
+  if (type === "image" && previewUrl) {
+    return (
+      <AttachmentPrimitive.Root className="group relative size-14 shrink-0 overflow-hidden rounded-[8px] border border-border bg-secondary">
+        <img src={previewUrl} alt="attachment" className="size-full object-cover" />
+        {removable && (
+          <AttachmentPrimitive.Remove
+            className="absolute right-0.5 top-0.5 inline-flex size-4 items-center justify-center rounded-[4px] bg-black/75 text-white hover:bg-black"
+            aria-label="Remove attachment"
+          >
+            <X className="size-2.5" />
+          </AttachmentPrimitive.Remove>
+        )}
+      </AttachmentPrimitive.Root>
+    );
+  }
 
   return (
-    <MessagePrimitive.Root className="flex justify-end gap-2.5 py-2">
-      <div className="max-w-[80%] space-y-2">
-        {(images.length > 0 || files.length > 0) && (
-          <div className="flex flex-wrap justify-end gap-1.5">
-            {images.map((img) => (
-              <img
-                key={img.id}
-                src={img.dataUrl}
-                alt={img.name}
-                title={img.name}
-                className="max-h-36 max-w-[200px] rounded-md border border-border object-cover"
-              />
-            ))}
-            {files.map((f) => (
-              <span
-                key={f.id}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground"
-              >
-                <FileText className="size-3 text-muted-foreground" />
-                <span className="max-w-[160px] truncate font-mono">{f.name}</span>
-                <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                  {formatBytes(f.size)}
-                </span>
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="rounded-lg bg-primary px-3.5 py-2 text-[13.5px] leading-relaxed text-primary-foreground">
-          <MessagePrimitive.Parts
-            components={{
-              Text: ({ text }) => <div className="whitespace-pre-wrap break-words">{text}</div>,
-            }}
-          />
-        </div>
-      </div>
-      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground">
-        <User className="size-3.5" />
+    <AttachmentPrimitive.Root className="inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-[8px] border border-border bg-secondary px-2.5 text-[12px] text-foreground">
+      <FileText className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
+      <span className="truncate font-mono text-[11.5px]">
+        <AttachmentPrimitive.Name />
       </span>
+      {removable && (
+        <AttachmentPrimitive.Remove
+          className="ml-0.5 shrink-0 rounded-[4px] p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          aria-label="Remove attachment"
+        >
+          <X className="size-3" />
+        </AttachmentPrimitive.Remove>
+      )}
+    </AttachmentPrimitive.Root>
+  );
+}
+
+/**
+ * Assistant timing chip matching assistant-ui's own demo popover:
+ *   First token   5.89s
+ *   Total         6.25s
+ *   Speed         10.6 tok/s
+ *   Chunks        4
+ */
+function MessageTimingBadge() {
+  const nativeTiming = useMessageTiming();
+  const custom = useAuiState((s) => s.message.metadata?.custom) as
+    | { timing?: ChatMessageTiming }
+    | undefined;
+  const timing = nativeTiming ?? custom?.timing;
+
+  if (!timing || timing.totalStreamTime === undefined) return null;
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="ml-1 inline-flex h-7 items-center rounded-[6px] px-1.5 font-mono text-[12px] text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground transition-colors"
+          title="Streaming timing"
+        >
+          {formatSeconds(timing.totalStreamTime)}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        side="bottom"
+        sideOffset={6}
+        className="w-[216px] rounded-[10px] border border-border bg-popover p-3 text-[12.5px] shadow-[0_8px_24px_rgba(0,0,0,0.16)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+      >
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-muted-foreground">First token</span>
+            <span className="font-mono text-foreground tabular-nums">
+              {formatSeconds(timing.firstTokenTime)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-muted-foreground">Total</span>
+            <span className="font-mono text-foreground tabular-nums">
+              {formatSeconds(timing.totalStreamTime)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-muted-foreground">Speed</span>
+            <span className="font-mono text-foreground tabular-nums">
+              {timing.tokensPerSecond !== undefined
+                ? `${timing.tokensPerSecond.toFixed(1)} tok/s`
+                : "—"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-muted-foreground">Chunks</span>
+            <span className="font-mono text-foreground tabular-nums">
+              {timing.totalChunks}
+            </span>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function BranchPicker() {
+  return (
+    <BranchPickerPrimitive.Root
+      hideWhenSingleBranch
+      className="inline-flex items-center gap-0.5 text-[11.5px] text-muted-foreground tabular-nums ml-1"
+    >
+      <BranchPickerPrimitive.Previous className="inline-flex size-6 items-center justify-center rounded-[5px] hover:bg-accent hover:text-foreground disabled:opacity-35">
+        <ChevronLeft className="size-3.5" />
+      </BranchPickerPrimitive.Previous>
+      <span className="px-1 font-mono text-[11px]">
+        <BranchPickerPrimitive.Number /> / <BranchPickerPrimitive.Count />
+      </span>
+      <BranchPickerPrimitive.Next className="inline-flex size-6 items-center justify-center rounded-[5px] hover:bg-accent hover:text-foreground disabled:opacity-35">
+        <ChevronRight className="size-3.5" />
+      </BranchPickerPrimitive.Next>
+    </BranchPickerPrimitive.Root>
+  );
+}
+
+function UserEditComposer() {
+  return (
+    <MessagePrimitive.Root className="flex justify-end py-2">
+      <ComposerPrimitive.Root className="w-full max-w-[78%] rounded-[14px] border border-input bg-card p-3 focus-within:border-foreground/30">
+        <ComposerPrimitive.Input
+          rows={2}
+          autoFocus
+          className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground focus:outline-none"
+        />
+        <div className="mt-2 flex items-center justify-end gap-1.5">
+          <ComposerPrimitive.Cancel asChild>
+            <Button variant="ghost" size="xs">
+              Cancel
+            </Button>
+          </ComposerPrimitive.Cancel>
+          <ComposerPrimitive.Send asChild>
+            <Button size="xs">Update &amp; send</Button>
+          </ComposerPrimitive.Send>
+        </div>
+      </ComposerPrimitive.Root>
     </MessagePrimitive.Root>
   );
 }
 
-function AssistantMessageBubble() {
-  const { speakingId, onSpeak, speechSynthSupported } = useContext(ChatToolContext);
+function UserMessageBubble() {
+  return (
+    <AuiIf condition={(s) => s.message.composer.isEditing}>
+      <UserEditComposer />
+    </AuiIf>
+  );
+}
+
+function UserMessageView() {
+  const isEditing = useAuiState((s) => s.message.composer.isEditing);
+  if (isEditing) return <UserMessageBubble />;
+
+  return (
+    <MessagePrimitive.Root className="group flex flex-col items-end py-2.5">
+      <div className="max-w-[78%] space-y-2">
+        <MessagePrimitive.Attachments>
+          {() => (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <AttachmentChip removable={false} />
+            </div>
+          )}
+        </MessagePrimitive.Attachments>
+
+        <div className="rounded-[16px] bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.55] text-foreground">
+          <MessagePrimitive.Parts
+            components={{
+              Text: ({ text }) => (
+                <div className="whitespace-pre-wrap break-words">{text}</div>
+              ),
+            }}
+          />
+        </div>
+      </div>
+
+      <ActionBarPrimitive.Root
+        hideWhenRunning
+        className="mt-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+      >
+        <BranchPicker />
+        <ActionBarPrimitive.Copy
+          copiedDuration={1800}
+          className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-accent hover:text-foreground [&[data-copied]_svg.icon-copy]:hidden [&:not([data-copied])_svg.icon-check]:hidden"
+          title="Copy"
+        >
+          <Copy className="icon-copy size-3.5" strokeWidth={1.65} />
+          <Check className="icon-check size-3.5 text-[var(--ok-text)]" strokeWidth={1.8} />
+        </ActionBarPrimitive.Copy>
+        <ActionBarPrimitive.Edit
+          className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          title="Edit message"
+        >
+          <Pencil className="size-3.5" strokeWidth={1.65} />
+        </ActionBarPrimitive.Edit>
+      </ActionBarPrimitive.Root>
+    </MessagePrimitive.Root>
+  );
+}
+
+/**
+ * Borderless assistant message directly on the canvas, matching assistant-ui's own demo:
+ * ActionBar below: Copy, ThumbsUp, ThumbsDown, Speak, Reload, More (…), Timing chip (6.25s).
+ */
+function AssistantMessageView() {
+  const { feedbackMap, chatId, speechSupported, onSaveMemory } =
+    useContext(ChatToolContext);
   const msgId = useAuiState((s) => s.message.id);
   const custom = useAuiState((s) => s.message.metadata?.custom) as
     | { routedTo?: string; requestedModel?: string; reasoningEffort?: string }
@@ -903,14 +832,8 @@ function AssistantMessageBubble() {
   const isRunning = useAuiState((s) => s.message.status?.type === "running");
   const contentParts = useAuiState((s) => s.message.content);
   const hasParts = contentParts.length > 0;
-  const isError = useAuiState(
-    (s) => s.message.status?.type === "incomplete" && s.message.status.reason === "error",
-  );
-  const errorText = useAuiState((s) =>
-    s.message.status?.type === "incomplete" && s.message.status.reason === "error"
-      ? String(s.message.status.error ?? "Request failed")
-      : "",
-  );
+  const submittedFeedback =
+    feedbackMap[`${chatId ?? "draft"}:${msgId}`] ?? null;
 
   const plainText = useMemo(
     () =>
@@ -924,86 +847,169 @@ function AssistantMessageBubble() {
 
   const routedTo = custom?.routedTo;
   const requestedModel = custom?.requestedModel;
-  const isSpeaking = speakingId === msgId;
 
   return (
-    <MessagePrimitive.Root className="flex items-start gap-2.5 py-2.5">
-      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-foreground">
-        <Bot className="size-3.5" />
-      </span>
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="font-medium text-foreground">Assistant</span>
-          {routedTo ? (
-            <Badge variant="secondary" className="font-mono text-[10px] gap-1 py-0">
-              <Zap className="size-2.5" />
-              <span>{requestedModel === "auto" ? `routed → ${routedTo}` : routedTo}</span>
-            </Badge>
-          ) : requestedModel ? (
-            <Badge variant="outline" className="font-mono text-[10px] gap-1 py-0">
-              <Cpu className="size-2.5" />
-              <span>{requestedModel === "auto" ? "auto routing…" : requestedModel}</span>
-            </Badge>
-          ) : null}
+    <MessagePrimitive.Root className="group flex flex-col items-start py-3.5">
+      {/* Quiet route tag only when Auto Router or explicit effort is meaningful */}
+      {(routedTo || (custom?.reasoningEffort && custom.reasoningEffort !== "auto")) && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
+          {routedTo && (
+            <span className="inline-flex items-center gap-1 rounded-[5px] bg-chip px-1.5 py-0.5 font-mono text-[10.5px]">
+              <Zap className="size-2.5" strokeWidth={1.8} />
+              <span>
+                {requestedModel === "auto" ? `routed → ${routedTo}` : routedTo}
+              </span>
+            </span>
+          )}
           {custom?.reasoningEffort && custom.reasoningEffort !== "auto" && (
-            <span className="font-mono text-[10px] text-muted-foreground">
+            <span className="font-mono text-[10.5px] opacity-80">
               effort:{custom.reasoningEffort}
             </span>
           )}
-          {!isRunning && plainText && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  disabled={!speechSynthSupported}
-                  onClick={() => onSpeak(msgId, plainText)}
-                  className={cn(
-                    "ml-auto inline-flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40",
-                    isSpeaking && "bg-accent text-foreground",
-                  )}
-                  aria-label={isSpeaking ? "Stop reading" : "Read aloud"}
-                >
-                  {isSpeaking ? <VolumeX className="size-3" /> : <Volume2 className="size-3" />}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {speechSynthSupported
-                  ? isSpeaking
-                    ? "Stop reading"
-                    : "Read aloud"
-                  : "Speech synthesis not supported in this browser"}
-              </TooltipContent>
-            </Tooltip>
-          )}
         </div>
+      )}
 
-        <div className="rounded-lg border border-border bg-card px-3.5 py-2.5">
-          {!hasParts && isRunning && (
-            <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" />
-              <span>{requestedModel === "auto" ? "Routing request…" : "Generating…"}</span>
-            </div>
-          )}
-          <MessagePrimitive.Parts
-            components={{
-              Text: ({ text }) => <MarkdownText text={text} />,
-              Reasoning: ({ text, status }) => <ReasoningPanel text={text} status={status} />,
-              tools: { Override: ToolCallCard },
-            }}
-          />
-          {isError && (
-            <div className="mt-2 flex items-start gap-2 rounded-md border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs text-rose-700 dark:text-rose-400">
-              <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
-              <span className="break-words">{errorText}</span>
-            </div>
-          )}
-        </div>
+      {/* Borderless prose directly on canvas */}
+      <div className="w-full min-w-0">
+        {!hasParts && isRunning && (
+          <div className="inline-flex items-center gap-2 text-[13.5px] text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" />
+            <span>{requestedModel === "auto" ? "Routing request…" : "Thinking…"}</span>
+          </div>
+        )}
+
+        <MessagePrimitive.Parts
+          components={{
+            Text: ({ text }) => <MarkdownText text={text} />,
+            Reasoning: ({ text, status }) => (
+              <ReasoningPanel text={text} status={status} />
+            ),
+            tools: { Override: ToolCallCard },
+          }}
+        />
+
+        <MessagePrimitive.Error>
+          <ErrorPrimitive.Root className="mt-2 flex max-w-[72ch] items-start gap-2 rounded-[8px] bg-[var(--bad-bg)] px-3 py-2 text-[13px] text-[var(--bad-text)]">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <ErrorPrimitive.Message className="break-words" />
+          </ErrorPrimitive.Root>
+        </MessagePrimitive.Error>
       </div>
+
+      {/* assistant-ui ActionBar directly below prose */}
+      <ActionBarPrimitive.Root
+        hideWhenRunning
+        className="mt-2.5 flex flex-wrap items-center gap-0.5 text-muted-foreground"
+      >
+        <ActionBarPrimitive.Copy
+          copiedDuration={1800}
+          title="Copy"
+          className="inline-flex size-7 items-center justify-center rounded-[6px] hover:bg-accent hover:text-foreground transition-colors [&[data-copied]_svg.icon-copy]:hidden [&:not([data-copied])_svg.icon-check]:hidden"
+        >
+          <Copy className="icon-copy size-[15px]" strokeWidth={1.6} />
+          <Check className="icon-check size-[15px] text-[var(--ok-text)]" strokeWidth={1.8} />
+        </ActionBarPrimitive.Copy>
+
+        <ActionBarPrimitive.FeedbackPositive
+          title="Good response"
+          className={cn(
+            "inline-flex size-7 items-center justify-center rounded-[6px] hover:bg-accent hover:text-foreground transition-colors",
+            submittedFeedback === "positive" && "text-[var(--ok-text)] bg-[var(--ok-bg)]",
+          )}
+        >
+          <ThumbsUp className="size-[15px]" strokeWidth={1.6} />
+        </ActionBarPrimitive.FeedbackPositive>
+
+        <ActionBarPrimitive.FeedbackNegative
+          title="Bad response"
+          className={cn(
+            "inline-flex size-7 items-center justify-center rounded-[6px] hover:bg-accent hover:text-foreground transition-colors",
+            submittedFeedback === "negative" && "text-[var(--bad-text)] bg-[var(--bad-bg)]",
+          )}
+        >
+          <ThumbsDown className="size-[15px]" strokeWidth={1.6} />
+        </ActionBarPrimitive.FeedbackNegative>
+
+        {speechSupported && (
+          <>
+            <AuiIf condition={(s) => s.message.speech == null}>
+              <ActionBarPrimitive.Speak
+                title="Read aloud"
+                className="inline-flex size-7 items-center justify-center rounded-[6px] hover:bg-accent hover:text-foreground transition-colors disabled:opacity-35"
+              >
+                <Volume2 className="size-[15px]" strokeWidth={1.6} />
+              </ActionBarPrimitive.Speak>
+            </AuiIf>
+            <AuiIf condition={(s) => s.message.speech != null}>
+              <ActionBarPrimitive.StopSpeaking
+                title="Stop reading"
+                className="inline-flex size-7 items-center justify-center rounded-[6px] bg-accent text-foreground transition-colors"
+              >
+                <VolumeX className="size-[15px]" strokeWidth={1.6} />
+              </ActionBarPrimitive.StopSpeaking>
+            </AuiIf>
+          </>
+        )}
+
+        <ActionBarPrimitive.Reload
+          title="Regenerate"
+          className="inline-flex size-7 items-center justify-center rounded-[6px] hover:bg-accent hover:text-foreground transition-colors disabled:opacity-35"
+        >
+          <RotateCw className="size-[14.5px]" strokeWidth={1.6} />
+        </ActionBarPrimitive.Reload>
+
+        <ActionBarMorePrimitive.Root>
+          <ActionBarMorePrimitive.Trigger
+            title="More actions"
+            className="inline-flex size-7 items-center justify-center rounded-[6px] hover:bg-accent hover:text-foreground transition-colors"
+          >
+            <MoreHorizontal className="size-[15px]" strokeWidth={1.6} />
+          </ActionBarMorePrimitive.Trigger>
+          <ActionBarMorePrimitive.Content
+            align="start"
+            sideOffset={6}
+            className="z-50 min-w-[172px] rounded-[10px] border border-border bg-popover p-1 text-[12.5px] text-popover-foreground shadow-[0_8px_24px_rgba(0,0,0,0.14)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.48)]"
+          >
+            <ActionBarPrimitive.ExportMarkdown asChild>
+              <ActionBarMorePrimitive.Item className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-1.5 outline-none hover:bg-accent focus:bg-accent">
+                <Download className="size-3.5 text-muted-foreground" />
+                <span>Export Markdown</span>
+              </ActionBarMorePrimitive.Item>
+            </ActionBarPrimitive.ExportMarkdown>
+            {plainText && (
+              <ActionBarMorePrimitive.Item
+                onSelect={() => {
+                  void onSaveMemory(plainText);
+                }}
+                className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-1.5 outline-none hover:bg-accent focus:bg-accent"
+              >
+                <BookmarkPlus className="size-3.5 text-muted-foreground" />
+                <span>Save to memory</span>
+              </ActionBarMorePrimitive.Item>
+            )}
+            {plainText && (
+              <ActionBarMorePrimitive.Item
+                onSelect={() => {
+                  void copyText(plainText);
+                }}
+                className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-1.5 outline-none hover:bg-accent focus:bg-accent"
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span>Copy plain text</span>
+              </ActionBarMorePrimitive.Item>
+            )}
+          </ActionBarMorePrimitive.Content>
+        </ActionBarMorePrimitive.Root>
+
+        <MessageTimingBadge />
+        <BranchPicker />
+      </ActionBarPrimitive.Root>
     </MessagePrimitive.Root>
   );
 }
 
-function ModelPicker({
+/** Inline composer model picker styled like assistant-ui demo: [Z] GLM-5.3-Flash ⌄ */
+function InlineModelPicker({
   value,
   providers,
   onChange,
@@ -1028,7 +1034,8 @@ function ModelPicker({
       const matched = q
         ? p.models.filter(
             (m) =>
-              `${p.id}/${m}`.toLowerCase().includes(q) || p.name.toLowerCase().includes(q),
+              `${p.id}/${m}`.toLowerCase().includes(q) ||
+              p.name.toLowerCase().includes(q),
           )
         : p.models;
       if (matched.length === 0) continue;
@@ -1048,45 +1055,59 @@ function ModelPicker({
     return { readyGroups: ready, otherGroups: other };
   }, [providers, search]);
 
-  const showAuto = !search.trim() || "auto best available router".includes(search.trim().toLowerCase());
+  const showAuto =
+    !search.trim() ||
+    "auto best available router".includes(search.trim().toLowerCase());
   const slash = value.indexOf("/");
-  const activeProv = slash > 0 ? providers.find((p) => p.id === value.slice(0, slash)) : undefined;
+  const activeProv =
+    slash > 0 ? providers.find((p) => p.id === value.slice(0, slash)) : undefined;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="max-w-[240px] font-mono text-[11.5px]">
+        <button
+          type="button"
+          className="inline-flex h-7 max-w-[210px] items-center gap-1.5 rounded-[7px] px-2 text-[13px] font-medium text-foreground/90 hover:bg-accent hover:text-foreground transition-colors"
+          title={value === "auto" ? "Auto Router" : value}
+        >
           {value === "auto" ? (
-            <Zap className="size-3.5 shrink-0" />
+            <span className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-[4px] bg-primary text-primary-foreground">
+              <Zap className="size-3" strokeWidth={2} />
+            </span>
           ) : (
             <ProviderAvatar
               id={activeProv?.id ?? value.slice(0, slash)}
               name={activeProv?.name}
               size="xs"
+              inverted
             />
           )}
-          <span className="truncate">{value === "auto" ? "auto" : value}</span>
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
-        </Button>
+          <span className="truncate">{shortModelLabel(value)}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
       </PopoverTrigger>
-      <PopoverContent className="w-[330px] p-0" align="start">
-        <div className="flex items-center gap-2 border-b border-border px-2.5 h-9">
+      <PopoverContent className="w-[330px] p-0" align="start" side="top">
+        <div className="flex h-9 items-center gap-2 border-b border-border px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search 100+ models…"
-            className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="w-full bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           {search && (
-            <button type="button" onClick={() => setSearch("")} className="text-muted-foreground hover:text-foreground">
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="text-muted-foreground hover:text-foreground"
+            >
               <X className="size-3.5" />
             </button>
           )}
         </div>
 
-        <div className="max-h-[340px] overflow-y-auto p-1.5 space-y-2">
+        <div className="max-h-[320px] overflow-y-auto p-1.5 space-y-2">
           {showAuto && (
             <button
               type="button"
@@ -1095,14 +1116,16 @@ function ModelPicker({
                 setOpen(false);
               }}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-colors",
-                value === "auto" ? "bg-muted text-foreground" : "hover:bg-muted/60",
+                "flex w-full items-center gap-2 rounded-[6px] px-2.5 py-2 text-left transition-colors",
+                value === "auto" ? "bg-secondary text-foreground" : "hover:bg-accent",
               )}
             >
-              <Zap className="size-3.5 shrink-0" />
+              <span className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-[4px] bg-primary text-primary-foreground">
+                <Zap className="size-3" />
+              </span>
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium">auto (best available)</div>
-                <div className="text-[10.5px] text-muted-foreground">
+                <div className="text-[12.5px] font-medium">Auto (best available)</div>
+                <div className="text-[11px] text-muted-foreground">
                   Routes across healthy connected providers
                 </div>
               </div>
@@ -1112,19 +1135,19 @@ function ModelPicker({
 
           {[
             { title: "Connected", groups: readyGroups },
-            { title: "Other Providers", groups: otherGroups },
+            { title: "Other providers", groups: otherGroups },
           ].map(
             (section) =>
               section.groups.length > 0 && (
                 <div key={section.title}>
-                  <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
                     {section.title}
                   </div>
                   {section.groups.map(({ provider, models }) => {
                     const st = providerStatus(provider);
                     return (
                       <div key={provider.id} className="mb-1">
-                        <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                        <div className="flex items-center justify-between px-2 py-1 text-[11.5px] font-medium text-muted-foreground">
                           <span className="flex items-center gap-1.5">
                             <ProviderAvatar id={provider.id} name={provider.name} size="xs" />
                             {provider.name}
@@ -1142,10 +1165,10 @@ function ModelPicker({
                                 setOpen(false);
                               }}
                               className={cn(
-                                "flex w-full items-center justify-between rounded-sm pl-8 pr-2 py-1 text-left font-mono text-[11px]",
+                                "flex w-full items-center justify-between rounded-[5px] pl-8 pr-2 py-1 text-left font-mono text-[11.5px]",
                                 value === full
-                                  ? "bg-muted font-medium text-foreground"
-                                  : "text-foreground/85 hover:bg-muted/60",
+                                  ? "bg-secondary font-medium text-foreground"
+                                  : "text-foreground/85 hover:bg-accent",
                               )}
                             >
                               <span className="truncate">{m}</span>
@@ -1161,13 +1184,119 @@ function ModelPicker({
           )}
 
           {!showAuto && readyGroups.length === 0 && otherGroups.length === 0 && (
-            <div className="py-6 text-center text-xs text-muted-foreground">
+            <div className="py-6 text-center text-[12px] text-muted-foreground">
               No models match "{search}".
             </div>
           )}
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Real context window meter inside the composer toolbar (e.g. "12k / 128k"). */
+function ContextWindowMeter({
+  selectedModel,
+  providers,
+  contextPrompt,
+}: {
+  selectedModel: string;
+  providers: ProviderInfo[];
+  contextPrompt: string;
+}) {
+  const messages = useAuiState((s) => s.thread.messages);
+  const composerText = useAuiState((s) => s.composer.text);
+
+  const usedTokens = useMemo(() => {
+    let total = estimateTokensFromText(contextPrompt) + estimateTokensFromText(composerText);
+    for (const m of messages) {
+      for (const p of m.content) {
+        if (p.type === "text" || p.type === "reasoning") {
+          total += estimateTokensFromText(p.text);
+        } else if (p.type === "tool-call") {
+          total += estimateTokensFromText(p.argsText ?? "");
+          if (p.result !== undefined) {
+            total += estimateTokensFromText(
+              typeof p.result === "string" ? p.result : JSON.stringify(p.result),
+            );
+          }
+        }
+      }
+    }
+    return total;
+  }, [messages, composerText, contextPrompt]);
+
+  const limit = useMemo(
+    () => contextWindowForModel(selectedModel, providers),
+    [selectedModel, providers],
+  );
+  const pct = Math.min(100, Math.round((usedTokens / Math.max(limit, 1)) * 100));
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className={cn(
+            "hidden sm:inline-flex items-center px-1.5 font-mono text-[12px] tabular-nums select-none",
+            pct >= 90
+              ? "text-[var(--bad-text)]"
+              : pct >= 75
+                ? "text-[var(--wait-text)]"
+                : "text-muted-foreground",
+          )}
+        >
+          {formatTokenCount(usedTokens)} / {formatTokenCount(limit)}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        Estimated context usage: {usedTokens.toLocaleString()} / {limit.toLocaleString()} tokens ({pct}%)
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Follow-up suggestion pills directly above the composer (ThreadPrimitive.Suggestions). */
+function FollowUpSuggestions() {
+  const messages = useAuiState((s) => s.thread.messages);
+  const isRunning = useAuiState((s) => s.thread.isRunning);
+  const nativeSuggestions = useAuiState((s) => s.thread.suggestions);
+
+  const fallbackSuggestions = useMemo(() => {
+    if (messages.length === 0 || nativeSuggestions.length > 0) return [];
+    return buildFollowUpSuggestions(messages);
+  }, [messages, nativeSuggestions.length]);
+
+  if (messages.length === 0 || isRunning) return null;
+  if (nativeSuggestions.length === 0 && fallbackSuggestions.length === 0) return null;
+
+  return (
+    <div className="mb-2.5 flex flex-wrap items-center gap-2">
+      {nativeSuggestions.length > 0 ? (
+        <ThreadPrimitive.Suggestions>
+          {() => (
+            <SuggestionPrimitive.Trigger
+              send
+              className="inline-flex max-w-[320px] items-center rounded-[10px] border border-border bg-card px-3 py-1.5 text-[12.5px] text-foreground/85 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+            >
+              <span className="truncate">
+                <SuggestionPrimitive.Title />
+              </span>
+            </SuggestionPrimitive.Trigger>
+          )}
+        </ThreadPrimitive.Suggestions>
+      ) : (
+        fallbackSuggestions.map((s) => (
+          <ThreadPrimitive.Suggestion
+            key={s.prompt}
+            prompt={s.prompt}
+            send
+            className="inline-flex max-w-[320px] items-center rounded-[10px] border border-border bg-card px-3 py-1.5 text-[12.5px] text-foreground/85 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+          >
+            <span className="truncate">{s.prompt}</span>
+          </ThreadPrimitive.Suggestion>
+        ))
+      )}
+    </div>
   );
 }
 
@@ -1220,7 +1349,7 @@ function ChatThreadInner({
   onEnsureChat: (titleHint: string) => Promise<string>;
   onChatUpdated: (updated: ChatRecord) => void;
 }) {
-  const { initialMessages, mediaMap: initMediaMap } = useMemo(
+  const initialMessages = useMemo(
     () => toInitialThreadMessages(initialRecords),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -1228,24 +1357,22 @@ function ChatThreadInner({
 
   const [pendingApprovals, setPendingApprovals] = useState<Record<string, PendingApproval>>({});
   const [toolMeta, setToolMeta] = useState<Record<string, ToolUiMeta>>({});
-  const [messageMedia, setMessageMedia] = useState<Record<string, AttachedMedia>>(initMediaMap);
-  const [pendingImages, setPendingImages] = useState<ChatImageAttachment[]>([]);
-  const [pendingFiles, setPendingFiles] = useState<ChatFileAttachment[]>([]);
-  const [draggingOver, setDraggingOver] = useState(false);
-  const [attachError, setAttachError] = useState<string | null>(null);
+  const [feedbackMap, setFeedbackMap] = useState<Record<string, "positive" | "negative">>(() =>
+    loadFeedbackMap(),
+  );
   const [connecting, setConnecting] = useState(false);
   const [connectNotice, setConnectNotice] = useState<string | null>(null);
-  const [listening, setListening] = useState(false);
-  const [interimTranscript, setInterimTranscript] = useState("");
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const dragDepthRef = useRef(0);
-
-  const speechRecCtor = useMemo(() => getSpeechRecognitionCtor(), []);
-  const speechSynthSupported =
+  const speechSupported =
     typeof window !== "undefined" && "speechSynthesis" in window;
+  const dictationSupported = useMemo(() => {
+    try {
+      return WebSpeechDictationAdapter.isSupported();
+    } catch {
+      return false;
+    }
+  }, []);
 
   const modelRef = useRef(selectedModel);
   const effortRef = useRef(reasoningEffort);
@@ -1256,12 +1383,8 @@ function ChatThreadInner({
   const toolMetaCatalogRef = useRef<Record<string, ToolMeta>>({});
   const contextPreviewRef = useRef(contextPreview);
   const projectIdRef = useRef(activeProjectId);
-  const pendingImagesRef = useRef(pendingImages);
-  const pendingFilesRef = useRef(pendingFiles);
-  const messageMediaRef = useRef(messageMedia);
   const chatIdRef = useRef(chatId);
   const chatTitleRef = useRef(initialTitle);
-  const runtimeRef = useRef<ReturnType<typeof useLocalRuntime> | null>(null);
 
   const toolMetaCatalog = useMemo(() => {
     const map: Record<string, ToolMeta> = {};
@@ -1278,48 +1401,12 @@ function ChatThreadInner({
   toolMetaCatalogRef.current = toolMetaCatalog;
   contextPreviewRef.current = contextPreview;
   projectIdRef.current = activeProjectId;
-  pendingImagesRef.current = pendingImages;
-  pendingFilesRef.current = pendingFiles;
-  messageMediaRef.current = messageMedia;
   chatIdRef.current = chatId;
   chatTitleRef.current = initialTitle;
 
-  useEffect(() => {
-    return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
-      if (speechSynthSupported) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          /* ignore */
-        }
-      }
-    };
-  }, [speechSynthSupported]);
-
-  const handleSpeak = useCallback(
-    (id: string, text: string) => {
-      if (!speechSynthSupported) return;
-      try {
-        window.speechSynthesis.cancel();
-        if (speakingId === id) {
-          setSpeakingId(null);
-          return;
-        }
-        const utter = new SpeechSynthesisUtterance(text.slice(0, 4000));
-        utter.onend = () => setSpeakingId((cur) => (cur === id ? null : cur));
-        utter.onerror = () => setSpeakingId((cur) => (cur === id ? null : cur));
-        setSpeakingId(id);
-        window.speechSynthesis.speak(utter);
-      } catch {
-        setSpeakingId(null);
-      }
-    },
-    [speakingId, speechSynthSupported],
+  const contextPrompt = useMemo(
+    () => buildContextSystemPrompt(contextPreview),
+    [contextPreview],
   );
 
   const decideApproval = useCallback((toolCallId: string, approved: boolean) => {
@@ -1332,123 +1419,29 @@ function ChatThreadInner({
     });
   }, []);
 
-  const ingestFiles = useCallback(async (fileList: FileList | File[]) => {
-    setAttachError(null);
-    const files = Array.from(fileList);
-    for (const file of files) {
-      if (file.type.startsWith("image/")) {
-        if (file.size > MAX_IMAGE_BYTES) {
-          setAttachError(`Image "${file.name}" exceeds 8 MB limit.`);
-          continue;
-        }
-        try {
-          const dataUrl = await readFileAsDataUrl(file);
-          setPendingImages((prev) => [
-            ...prev,
-            {
-              id: makeUid("img"),
-              name: file.name || "pasted-image.png",
-              mime: file.type || "image/png",
-              size: file.size,
-              dataUrl,
-            },
-          ]);
-        } catch (err) {
-          setAttachError((err as Error).message);
-        }
-      } else {
-        if (file.size > MAX_FILE_BYTES) {
-          setAttachError(`File "${file.name}" exceeds 512 KB text limit.`);
-          continue;
-        }
-        try {
-          const text = await file.text();
-          setPendingFiles((prev) => [
-            ...prev,
-            {
-              id: makeUid("file"),
-              name: file.name || "attachment.txt",
-              mime: file.type || "text/plain",
-              size: file.size,
-              content: text,
-            },
-          ]);
-        } catch (err) {
-          setAttachError((err as Error).message);
-        }
-      }
+  const handleSaveMemory = useCallback(async (text: string) => {
+    try {
+      const title = text.replace(/\s+/g, " ").trim().slice(0, 48) || "Saved note";
+      await api.createMemory({
+        scope: projectIdRef.current ? "project" : "global",
+        projectId: projectIdRef.current,
+        title,
+        content: text.slice(0, 4000),
+        tags: ["chat"],
+      });
+      setToast("Saved to memory.");
+      setTimeout(() => setToast(null), 2200);
+    } catch (e) {
+      setToast(`Failed to save memory: ${(e as Error).message}`);
+      setTimeout(() => setToast(null), 3000);
     }
   }, []);
 
-  const handlePaste = useCallback(
-    (e: React.ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      const imageFiles: File[] = [];
-      for (const item of Array.from(items)) {
-        if (item.kind === "file" && item.type.startsWith("image/")) {
-          const f = item.getAsFile();
-          if (f) imageFiles.push(f);
-        }
-      }
-      if (imageFiles.length > 0) {
-        e.preventDefault();
-        ingestFiles(imageFiles);
-      }
-    },
-    [ingestFiles],
-  );
-
-  const toggleDictation = useCallback(() => {
-    if (!speechRecCtor) return;
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      setInterimTranscript("");
-      return;
-    }
-    try {
-      const rec = new speechRecCtor();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = navigator.language || "en-US";
-      rec.onresult = (ev) => {
-        let finalText = "";
-        let interim = "";
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const r = ev.results[i];
-          const t = r?.[0]?.transcript ?? "";
-          if (r?.isFinal) finalText += t;
-          else interim += t;
-        }
-        setInterimTranscript(interim);
-        if (finalText.trim() && runtimeRef.current) {
-          const cur = runtimeRef.current.thread.composer.getState().text;
-          const next = cur ? `${cur.trimEnd()} ${finalText.trim()}` : finalText.trim();
-          runtimeRef.current.thread.composer.setText(next);
-        }
-      };
-      rec.onerror = () => {
-        setListening(false);
-        setInterimTranscript("");
-      };
-      rec.onend = () => {
-        setListening(false);
-        setInterimTranscript("");
-      };
-      recognitionRef.current = rec;
-      setListening(true);
-      rec.start();
-    } catch {
-      setListening(false);
-    }
-  }, [speechRecCtor, listening]);
-
   const persistSnapshot = useCallback(
     async (
-      currentMsgs: readonly ThreadMessage[],
+      currentMsgs: Parameters<typeof serializeThreadMessages>[0],
       assistantParts: ThreadAssistantMessagePart[],
-      routedTo?: string,
+      meta: { routedTo?: string; timing?: ChatMessageTiming },
       titleHint?: string,
     ) => {
       try {
@@ -1457,33 +1450,7 @@ function ChatThreadInner({
           id = await onEnsureChat(titleHint || "New chat");
           chatIdRef.current = id;
         }
-        const serialized = serializeThreadMessages(currentMsgs, messageMediaRef.current);
-        const textParts = assistantParts
-          .filter((p): p is { type: "text"; text: string } => p.type === "text")
-          .map((p) => p.text)
-          .join("\n");
-        const reasoningParts = assistantParts
-          .filter((p): p is { type: "reasoning"; text: string } => p.type === "reasoning")
-          .map((p) => p.text)
-          .join("\n");
-        const toolCalls = assistantParts
-          .filter((p): p is Extract<ThreadAssistantMessagePart, { type: "tool-call" }> => p.type === "tool-call")
-          .map((p) => ({
-            id: p.toolCallId,
-            name: p.toolName,
-            args: (p.args && typeof p.args === "object" ? p.args : {}) as Record<string, unknown>,
-            ...(p.result !== undefined ? { result: p.result } : {}),
-            ...(p.isError ? { isError: true } : {}),
-          }));
-        serialized.push({
-          id: makeUid("msg"),
-          role: "assistant",
-          content: textParts,
-          ...(reasoningParts ? { reasoning: reasoningParts } : {}),
-          ...(routedTo ? { routedTo } : {}),
-          ...(toolCalls.length > 0 ? { toolCalls } : {}),
-          createdAt: Date.now(),
-        });
+        const serialized = serializeThreadMessages(currentMsgs, assistantParts, meta);
         const nextTitle =
           (!chatTitleRef.current || chatTitleRef.current === "New chat") && titleHint
             ? titleHint.slice(0, 48)
@@ -1504,7 +1471,7 @@ function ChatThreadInner({
     [onEnsureChat, onChatUpdated],
   );
 
-  const adapter = useMemo<ChatModelAdapter>(() => {
+  const chatModelAdapter = useMemo<ChatModelAdapter>(() => {
     return {
       async *run({ messages, abortSignal }) {
         const requestedModel = modelRef.current;
@@ -1512,33 +1479,44 @@ function ChatThreadInner({
         const includeEffort = supportsReasoningRef.current && activeEffort !== "auto";
         const activePid = projectIdRef.current;
 
-        // Bind any pending images / files to the newest user turn
-        const lastUser = [...messages].reverse().find((m) => m.role === "user");
-        let nextMediaMap = messageMediaRef.current;
-        if (lastUser && (pendingImagesRef.current.length > 0 || pendingFilesRef.current.length > 0)) {
-          const attached: AttachedMedia = {
-            images: pendingImagesRef.current.slice(),
-            attachments: pendingFilesRef.current.slice(),
-          };
-          nextMediaMap = { ...nextMediaMap, [lastUser.id]: attached };
-          messageMediaRef.current = nextMediaMap;
-          setMessageMedia(nextMediaMap);
-          setPendingImages([]);
-          setPendingFiles([]);
-        }
+        const streamStartTime = Date.now();
+        let firstTokenTime: number | undefined;
+        let totalChunks = 0;
 
+        const lastUser = [...messages].reverse().find((m) => m.role === "user");
         const titleHint = lastUser
-          ? lastUser.content.map((p) => (p.type === "text" ? p.text : "")).join(" ").trim()
+          ? lastUser.content
+              .map((p) => (p.type === "text" ? p.text : ""))
+              .join(" ")
+              .trim()
           : "";
 
-        const contextPrompt = buildContextSystemPrompt(contextPreviewRef.current);
         const openaiMessages: OpenAIMessage[] = buildOpenAIHistory(
           messages,
-          contextPrompt,
-          nextMediaMap,
+          buildContextSystemPrompt(contextPreviewRef.current),
         );
         const allParts: ThreadAssistantMessagePart[] = [];
         let routedTo: string | undefined;
+
+        const buildTiming = (): ChatMessageTiming => {
+          const totalStreamTime = Math.max(0, Date.now() - streamStartTime);
+          const chars = allParts
+            .filter((p): p is { type: "text"; text: string } => p.type === "text")
+            .reduce((n, p) => n + p.text.length, 0);
+          const tokenCount = chars > 0 ? Math.ceil(chars / 4) : undefined;
+          const toolCallCount = allParts.filter((p) => p.type === "tool-call").length;
+          return {
+            streamStartTime,
+            ...(firstTokenTime !== undefined ? { firstTokenTime } : {}),
+            totalStreamTime,
+            ...(tokenCount !== undefined ? { tokenCount } : {}),
+            ...(totalStreamTime > 0 && tokenCount
+              ? { tokensPerSecond: tokenCount / (totalStreamTime / 1000) }
+              : {}),
+            totalChunks,
+            toolCallCount,
+          };
+        };
 
         const yieldNow = () => ({
           content: allParts.slice(),
@@ -1703,6 +1681,10 @@ function ChatThreadInner({
                 }
 
                 if (typeof delta.content === "string" && delta.content) {
+                  if (firstTokenTime === undefined) {
+                    firstTokenTime = Date.now() - streamStartTime;
+                  }
+                  totalChunks += 1;
                   turnText += delta.content;
                   syncTextPart();
                   dirty = true;
@@ -1735,16 +1717,18 @@ function ChatThreadInner({
           }
 
           if (streamError) {
+            const timing = buildTiming();
             yield {
               content: allParts.slice(),
               status: { type: "incomplete", reason: "error", error: streamError },
-              metadata: { custom: { requestedModel, routedTo } },
+              metadata: { custom: { requestedModel, routedTo, timing } },
             };
-            void persistSnapshot(messages, allParts, routedTo, titleHint);
+            void persistSnapshot(messages, allParts, { routedTo, timing }, titleHint);
             return;
           }
 
           if (toolCalls.size === 0 || abortSignal.aborted) {
+            const timing = buildTiming();
             yield {
               content: allParts.slice(),
               status: abortSignal.aborted
@@ -1755,10 +1739,11 @@ function ChatThreadInner({
                   requestedModel,
                   ...(routedTo ? { routedTo } : {}),
                   reasoningEffort: supportsReasoningRef.current ? activeEffort : undefined,
+                  timing,
                 },
               },
             };
-            void persistSnapshot(messages, allParts, routedTo, titleHint);
+            void persistSnapshot(messages, allParts, { routedTo, timing }, titleHint);
             return;
           }
 
@@ -1863,9 +1848,12 @@ function ChatThreadInner({
             } else {
               try {
                 toolResult = await api.runAgentTool(tc.name, args, activePid);
-                const taskId = typeof toolResult.taskId === "string" ? toolResult.taskId : undefined;
+                const taskId =
+                  typeof toolResult.taskId === "string" ? toolResult.taskId : undefined;
                 const diffPreview =
-                  typeof toolResult.diffPreview === "string" ? toolResult.diffPreview : undefined;
+                  typeof toolResult.diffPreview === "string"
+                    ? toolResult.diffPreview
+                    : undefined;
                 setToolMeta((prev) => ({
                   ...prev,
                   [tc.id]: {
@@ -1906,18 +1894,73 @@ function ChatThreadInner({
           }
         }
 
+        const timing = buildTiming();
         yield {
           content: allParts.slice(),
           status: { type: "complete", reason: "stop" },
-          metadata: { custom: { requestedModel, routedTo } },
+          metadata: { custom: { requestedModel, routedTo, timing } },
         };
-        void persistSnapshot(messages, allParts, routedTo, titleHint);
+        void persistSnapshot(messages, allParts, { routedTo, timing }, titleHint);
       },
     };
   }, [persistSnapshot]);
 
-  const runtime = useLocalRuntime(adapter, { initialMessages });
-  runtimeRef.current = runtime;
+  // Native @assistant-ui/react adapters
+  const attachmentAdapter = useMemo(
+    () =>
+      new CompositeAttachmentAdapter([
+        new CappedImageAttachmentAdapter(),
+        new CodeAwareTextAttachmentAdapter(),
+      ]),
+    [],
+  );
+
+  const speechAdapter = useMemo(
+    () => (speechSupported ? new WebSpeechSynthesisAdapter() : undefined),
+    [speechSupported],
+  );
+
+  const dictationAdapter = useMemo(
+    () =>
+      dictationSupported
+        ? new WebSpeechDictationAdapter({
+            continuous: true,
+            interimResults: true,
+            language: typeof navigator !== "undefined" ? navigator.language || "en-US" : "en-US",
+          })
+        : undefined,
+    [dictationSupported],
+  );
+
+  const feedbackAdapter = useMemo<FeedbackAdapter>(
+    () => ({
+      submit: ({ message, type }) => {
+        const key = `${chatIdRef.current ?? "draft"}:${message.id}`;
+        saveFeedbackEntry(key, type);
+        setFeedbackMap((prev) => ({ ...prev, [key]: type }));
+      },
+    }),
+    [],
+  );
+
+  const suggestionAdapter = useMemo<SuggestionAdapter>(
+    () => ({
+      key: "aibridge-followups",
+      generate: async ({ messages }) => buildFollowUpSuggestions(messages),
+    }),
+    [],
+  );
+
+  const runtime = useLocalRuntime(chatModelAdapter, {
+    initialMessages,
+    adapters: {
+      attachments: attachmentAdapter,
+      speech: speechAdapter,
+      dictation: dictationAdapter,
+      feedback: feedbackAdapter,
+      suggestion: suggestionAdapter,
+    },
+  });
 
   const selectedProv = useMemo(() => {
     if (selectedModel === "auto" || selectedModel === "aibridge/auto") return null;
@@ -1928,7 +1971,10 @@ function ChatThreadInner({
 
   const needsLoginBanner = useMemo(() => {
     if (selectedModel === "auto" || selectedModel === "aibridge/auto") {
-      return providers.length > 0 && !providers.some((p) => (p.saved || p.anonymous) && !p.beta);
+      return (
+        providers.length > 0 &&
+        !providers.some((p) => (p.saved || p.anonymous) && !p.beta)
+      );
     }
     if (!selectedProv) return false;
     return !selectedProv.saved && !selectedProv.anonymous;
@@ -1954,19 +2000,9 @@ function ChatThreadInner({
     }
   };
 
-  const handleSendWithAttachmentsFallback = () => {
-    const hasMedia = pendingImages.length > 0 || pendingFiles.length > 0;
-    const text = runtime.thread.composer.getState().text;
-    if (!text.trim() && hasMedia) {
-      runtime.thread.composer.setText("Inspect the attached item(s).");
-      setTimeout(() => runtime.thread.composer.send(), 0);
-    }
-  };
-
   const memCount = contextPreview?.memories.length ?? 0;
   const skillCount = contextPreview?.enabledSkills.length ?? 0;
   const mcpCount = contextPreview?.mcpTools.length ?? 0;
-  const hasAttachments = pendingImages.length > 0 || pendingFiles.length > 0;
 
   const toolContextValue = useMemo<ChatToolContextValue>(
     () => ({
@@ -1974,22 +2010,20 @@ function ChatThreadInner({
       decideApproval,
       toolMeta,
       toolMetaCatalog,
-      activeProjectId,
-      messageMedia,
-      speakingId,
-      onSpeak: handleSpeak,
-      speechSynthSupported,
+      feedbackMap,
+      chatId,
+      speechSupported,
+      onSaveMemory: handleSaveMemory,
     }),
     [
       pendingApprovals,
       decideApproval,
       toolMeta,
       toolMetaCatalog,
-      activeProjectId,
-      messageMedia,
-      speakingId,
-      handleSpeak,
-      speechSynthSupported,
+      feedbackMap,
+      chatId,
+      speechSupported,
+      handleSaveMemory,
     ],
   );
 
@@ -1997,44 +2031,10 @@ function ChatThreadInner({
     <TooltipProvider delayDuration={200}>
       <ChatToolContext.Provider value={toolContextValue}>
         <AssistantRuntimeProvider runtime={runtime}>
-          <div
-            className="relative flex min-w-0 flex-1 flex-col h-full min-h-0"
-            onDragEnter={(e) => {
-              if (!e.dataTransfer.types.includes("Files")) return;
-              e.preventDefault();
-              dragDepthRef.current++;
-              setDraggingOver(true);
-            }}
-            onDragOver={(e) => {
-              if (!e.dataTransfer.types.includes("Files")) return;
-              e.preventDefault();
-            }}
-            onDragLeave={() => {
-              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-              if (dragDepthRef.current === 0) setDraggingOver(false);
-            }}
-            onDrop={(e) => {
-              if (!e.dataTransfer.files?.length) return;
-              e.preventDefault();
-              dragDepthRef.current = 0;
-              setDraggingOver(false);
-              ingestFiles(e.dataTransfer.files);
-            }}
-          >
-            {/* Drag-and-drop overlay */}
-            {draggingOver && (
-              <div className="pointer-events-none fixed inset-0 lg:absolute z-50 flex items-center justify-center bg-background/85 backdrop-blur-[1px] border-2 border-dashed border-foreground/40 m-2 rounded-lg">
-                <div className="flex flex-col items-center gap-2 text-center">
-                  <Upload className="size-7 text-foreground" />
-                  <p className="text-sm font-medium text-foreground">Drop images or files to attach</p>
-                  <p className="text-xs text-muted-foreground">Images sent as vision input · text/code attached cleanly</p>
-                </div>
-              </div>
-            )}
-
-            {/* Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2 shrink-0">
-              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+            {/* Minimal slim header strip — model & effort now live inside the unified composer */}
+            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-4">
+              <div className="flex min-w-0 items-center gap-2">
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -2042,53 +2042,29 @@ function ChatThreadInner({
                   title={sidebarOpen ? "Hide threads" : "Show threads"}
                   aria-label="Toggle threads sidebar"
                 >
-                  <PanelLeft className="size-3.5" />
+                  <PanelLeft className="size-4" strokeWidth={1.6} />
                 </Button>
-
-                <ModelPicker value={selectedModel} providers={providers} onChange={onSelectModel} />
-
-                {supportsReasoning ? (
-                  <div
-                    className="hidden sm:inline-flex items-center rounded-md border border-border bg-muted p-0.5"
-                    role="group"
-                    aria-label="Reasoning effort"
-                  >
-                    <Brain className="mx-1.5 size-3 text-muted-foreground" />
-                    {EFFORT_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        title={opt.hint}
-                        onClick={() => onSelectEffort(opt.value)}
-                        className={cn(
-                          "rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
-                          reasoningEffort === opt.value
-                            ? "bg-card text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <Badge variant="outline" className="hidden sm:inline-flex text-[10.5px]">
-                    No reasoning
-                  </Badge>
-                )}
+                <span className="truncate text-[13px] font-medium text-foreground">
+                  {initialTitle || "New chat"}
+                </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {/* Active project badge */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {toast && (
+                  <span className="hidden sm:inline-flex items-center rounded-[5px] bg-[var(--ok-bg)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--ok-text)]">
+                    {toast}
+                  </span>
+                )}
+
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <span className="inline-flex h-7 max-w-[180px] items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground">
+                    <span className="inline-flex h-7 max-w-[160px] items-center gap-1.5 rounded-[6px] bg-field px-2 text-[12px] text-foreground/85">
                       {activeProject ? (
-                        <Folder className="size-3 shrink-0" />
+                        <Folder className="size-3 shrink-0 text-muted-foreground" />
                       ) : (
-                        <Globe className="size-3 shrink-0" />
+                        <Globe className="size-3 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="truncate font-mono">
+                      <span className="truncate">
                         {activeProject ? activeProject.name : "Global"}
                       </span>
                     </span>
@@ -2098,62 +2074,62 @@ function ChatThreadInner({
                   </TooltipContent>
                 </Tooltip>
 
-                {/* Context preview popover */}
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button variant="outline" size="xs" className="h-7 gap-1.5 font-mono text-[10.5px] tabular-nums">
-                      <Layers className="size-3" />
+                    <button
+                      type="button"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[11.5px] font-mono text-muted-foreground hover:bg-accent hover:text-foreground tabular-nums transition-colors"
+                      title="Active context"
+                    >
+                      <Layers className="size-3.5" strokeWidth={1.6} />
                       <span>
                         {memCount}M · {skillCount}S · {mcpCount}T
                       </span>
-                    </Button>
+                    </button>
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-80 space-y-2.5 p-3">
-                    <div className="text-xs font-semibold text-foreground">Injected Context</div>
-                    <div className="space-y-2 text-[11px]">
+                    <div className="text-[13px] font-medium text-foreground">Injected context</div>
+                    <div className="space-y-2 text-[12px]">
                       <div>
-                        <div className="font-medium text-muted-foreground mb-1">
-                          Memories ({memCount})
-                        </div>
+                        <div className="mb-1 text-muted-foreground">Memories ({memCount})</div>
                         {memCount === 0 ? (
                           <div className="text-muted-foreground/70">None active</div>
                         ) : (
-                          <ul className="space-y-0.5 max-h-24 overflow-y-auto">
+                          <ul className="max-h-24 space-y-0.5 overflow-y-auto">
                             {contextPreview!.memories.map((m) => (
                               <li key={m.id} className="truncate text-foreground">
-                                · {m.title} <span className="text-muted-foreground">({m.scope})</span>
+                                {m.title}{" "}
+                                <span className="text-muted-foreground">({m.scope})</span>
                               </li>
                             ))}
                           </ul>
                         )}
                       </div>
                       <div>
-                        <div className="font-medium text-muted-foreground mb-1">
-                          Enabled Skills ({skillCount})
+                        <div className="mb-1 text-muted-foreground">
+                          Enabled skills ({skillCount})
                         </div>
                         {skillCount === 0 ? (
                           <div className="text-muted-foreground/70">None enabled</div>
                         ) : (
-                          <ul className="space-y-0.5 max-h-24 overflow-y-auto">
+                          <ul className="max-h-24 space-y-0.5 overflow-y-auto">
                             {contextPreview!.enabledSkills.map((s) => (
                               <li key={s.id} className="truncate text-foreground">
-                                · {s.name}
+                                {s.name}
                               </li>
                             ))}
                           </ul>
                         )}
                       </div>
                       <div>
-                        <div className="font-medium text-muted-foreground mb-1">
-                          Connected MCP Tools ({mcpCount})
-                        </div>
+                        <div className="mb-1 text-muted-foreground">MCP tools ({mcpCount})</div>
                         {mcpCount === 0 ? (
                           <div className="text-muted-foreground/70">No connected MCP tools</div>
                         ) : (
-                          <ul className="space-y-0.5 max-h-24 overflow-y-auto font-mono">
+                          <ul className="max-h-24 space-y-0.5 overflow-y-auto font-mono text-[11.5px]">
                             {contextPreview!.mcpTools.map((t) => (
                               <li key={t.exposedName} className="truncate text-foreground">
-                                · {t.serverName}: {t.toolName}
+                                {t.serverName}: {t.toolName}
                               </li>
                             ))}
                           </ul>
@@ -2163,31 +2139,31 @@ function ChatThreadInner({
                   </PopoverContent>
                 </Popover>
 
-                {/* Approval mode toggle */}
-                <Button
-                  variant={approvalMode === "ask" ? "outline" : "secondary"}
-                  size="xs"
-                  className="h-7"
+                <button
+                  type="button"
                   onClick={onToggleApprovalMode}
                   title={
                     approvalMode === "ask"
-                      ? "Prompt before file writes, shell commands, memory deletes, and MCP calls"
-                      : "Execute tools automatically without prompting"
+                      ? "Prompt before writes, commands, memory deletes, and MCP calls"
+                      : "Execute tools automatically"
                   }
+                  className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-border bg-card px-2 text-[12px] font-medium text-foreground hover:bg-column transition-colors"
                 >
                   {approvalMode === "ask" ? (
-                    <ShieldAlert className="size-3 text-amber-600 dark:text-amber-400" />
+                    <ShieldAlert className="size-3.5 text-[var(--wait-text)]" strokeWidth={1.7} />
                   ) : (
-                    <ShieldCheck className="size-3 text-emerald-600 dark:text-emerald-400" />
+                    <ShieldCheck className="size-3.5 text-[var(--ok-text)]" strokeWidth={1.7} />
                   )}
-                  <span>{approvalMode === "ask" ? "Ask" : "Auto-run"}</span>
-                </Button>
+                  <span className="hidden sm:inline">
+                    {approvalMode === "ask" ? "Ask" : "Auto-run"}
+                  </span>
+                </button>
               </div>
             </div>
 
-            {/* Login banner */}
+            {/* Optional login warning */}
             {(needsLoginBanner || connectNotice) && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-amber-500/5 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-400 shrink-0">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-[var(--wait-bg)] px-4 py-1.5 text-[12.5px] text-[var(--wait-text)]">
                 <div className="flex min-w-0 items-center gap-2">
                   <AlertCircle className="size-3.5 shrink-0" />
                   <span className="truncate">
@@ -2206,31 +2182,31 @@ function ChatThreadInner({
               </div>
             )}
 
-            {/* Thread */}
-            <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
-              <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-                <div className="mx-auto flex w-full max-w-[820px] flex-col">
+            {/* Thread root */}
+            <ThreadPrimitive.Root className="relative flex min-h-0 flex-1 flex-col">
+              <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+                <div className="mx-auto flex w-full max-w-[760px] flex-col">
                   <ThreadPrimitive.Empty>
-                    <div className="flex flex-col items-center justify-center py-12 text-center">
-                      <span className="inline-flex size-10 items-center justify-center rounded-lg border border-border bg-card text-foreground">
-                        <MessageSquare className="size-5" />
+                    <div className="flex flex-col items-center justify-center py-20 text-center">
+                      <span className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-foreground">
+                        <MessageSquare className="size-5" strokeWidth={1.6} />
                       </span>
-                      <h2 className="mt-3 text-base font-semibold tracking-tight text-foreground">
-                        {activeProject ? activeProject.name : "New conversation"}
+                      <h2 className="mt-4 text-[18px] font-semibold tracking-[-0.02em] text-foreground">
+                        {activeProject ? activeProject.name : "What should we work on?"}
                       </h2>
-                      <p className="mt-1 max-w-md text-xs text-muted-foreground tabular-nums">
-                        {agentTools.length} tools loaded · {memCount} memories · {skillCount} skills · {mcpCount} MCP tools
+                      <p className="mt-1 text-[13px] text-muted-foreground tabular-nums">
+                        {agentTools.length} tools · {memCount} memories · {skillCount} skills ·{" "}
+                        {mcpCount} MCP tools
                       </p>
-                      <div className="mt-6 grid w-full max-w-[720px] grid-cols-1 gap-2.5 sm:grid-cols-3 text-left">
+                      <div className="mt-6 flex flex-wrap justify-center gap-2">
                         {STARTER_PROMPTS.map((s) => (
                           <ThreadPrimitive.Suggestion
                             key={s.title}
                             prompt={s.prompt}
                             send
-                            className="flex flex-col gap-1 rounded-md border border-border bg-card p-3 transition-colors hover:bg-muted/60 text-left cursor-pointer"
+                            className="inline-flex items-center rounded-[10px] border border-border bg-card px-3.5 py-2 text-[13px] text-foreground/90 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
                           >
-                            <span className="text-xs font-medium text-foreground">{s.title}</span>
-                            <span className="text-[11px] text-muted-foreground">{s.description}</span>
+                            {s.title}
                           </ThreadPrimitive.Suggestion>
                         ))}
                       </div>
@@ -2239,178 +2215,187 @@ function ChatThreadInner({
 
                   <ThreadPrimitive.Messages>
                     {({ message }) =>
-                      message.role === "user" ? <UserMessageBubble /> : <AssistantMessageBubble />
+                      message.role === "user" ? (
+                        <UserMessageView />
+                      ) : (
+                        <AssistantMessageView />
+                      )
                     }
                   </ThreadPrimitive.Messages>
                 </div>
               </ThreadPrimitive.Viewport>
 
-              {/* Composer */}
-              <div className="shrink-0 border-t border-border bg-card px-4 py-3 sm:px-6">
-                <div className="mx-auto w-full max-w-[820px] space-y-2">
-                  {attachError && (
-                    <div className="flex items-center justify-between rounded-md border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-400">
-                      <span>{attachError}</span>
-                      <button type="button" onClick={() => setAttachError(null)}>
-                        <X className="size-3" />
-                      </button>
-                    </div>
-                  )}
+              {/* Floating scroll to bottom */}
+              <ThreadPrimitive.ScrollToBottom className="absolute bottom-[152px] left-1/2 z-10 -translate-x-1/2 inline-flex size-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-raise hover:bg-accent hover:text-foreground disabled:hidden">
+                <ArrowDown className="size-4" />
+              </ThreadPrimitive.ScrollToBottom>
 
-                  {listening && (
-                    <div className="flex items-center gap-2 rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] text-foreground">
-                      <span className="size-1.5 rounded-full bg-rose-500 animate-pulse" />
-                      <span className="font-medium">Listening</span>
-                      {interimTranscript && (
-                        <span className="truncate text-muted-foreground italic">{interimTranscript}</span>
-                      )}
-                    </div>
-                  )}
+              {/* Follow-up Suggestions + Unified Composer (assistant-ui demo structure) */}
+              <div className="shrink-0 bg-background px-4 pb-4 pt-1 sm:px-8">
+                <div className="mx-auto w-full max-w-[760px]">
+                  <FollowUpSuggestions />
 
-                  {hasAttachments && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {pendingImages.map((img) => (
-                        <div
-                          key={img.id}
-                          className="group relative size-14 overflow-hidden rounded-md border border-border bg-muted"
-                        >
-                          <img src={img.dataUrl} alt={img.name} className="size-full object-cover" />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingImages((prev) => prev.filter((x) => x.id !== img.id))
-                            }
-                            className="absolute right-0.5 top-0.5 inline-flex size-4 items-center justify-center rounded-sm bg-black/75 text-white hover:bg-black"
-                            aria-label={`Remove ${img.name}`}
-                          >
-                            <X className="size-2.5" />
-                          </button>
+                  <ComposerPrimitive.Root className="relative rounded-[16px] border border-input bg-card transition-colors focus-within:border-foreground/30">
+                    <ComposerPrimitive.AttachmentDropzone className="rounded-[16px] px-3.5 pt-3 pb-2.5 data-[dragging=true]:ring-2 data-[dragging=true]:ring-primary data-[dragging=true]:bg-column">
+                      {/* Drag overlay */}
+                      <div className="pointer-events-none hidden items-center justify-center gap-2 rounded-[10px] border border-dashed border-primary bg-background/90 py-2 text-[12.5px] font-medium text-primary [[data-dragging=true]_&]:flex mb-2">
+                        <Upload className="size-3.5" />
+                        <span>Drop images or files to attach</span>
+                      </div>
+
+                      {/* Native Composer attachments */}
+                      <ComposerPrimitive.Attachments>
+                        {() => (
+                          <div className="inline-flex mr-2 mb-2 align-top">
+                            <AttachmentChip removable />
+                          </div>
+                        )}
+                      </ComposerPrimitive.Attachments>
+
+                      {/* Native live dictation interim transcript */}
+                      <AuiIf condition={(s) => s.composer.dictation != null}>
+                        <div className="mb-2 flex items-center gap-2 rounded-[8px] bg-secondary px-2.5 py-1.5 text-[12px] text-foreground">
+                          <span className="size-1.5 rounded-full bg-[var(--bad-text)] animate-pulse" />
+                          <span className="font-medium">Listening</span>
+                          <ComposerPrimitive.DictationTranscript className="truncate text-muted-foreground italic" />
                         </div>
-                      ))}
-                      {pendingFiles.map((f) => (
-                        <div
-                          key={f.id}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-1 text-[11px]"
-                        >
-                          <FileText className="size-3 text-muted-foreground" />
-                          <span className="max-w-[160px] truncate font-mono text-foreground">{f.name}</span>
-                          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                            {formatBytes(f.size)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingFiles((prev) => prev.filter((x) => x.id !== f.id))
-                            }
-                            className="text-muted-foreground hover:text-foreground"
-                            aria-label={`Remove ${f.name}`}
-                          >
-                            <X className="size-3" />
-                          </button>
+                      </AuiIf>
+
+                      {/* Top text area */}
+                      <ComposerPrimitive.Input
+                        placeholder="Send a message…"
+                        addAttachmentOnPaste
+                        rows={1}
+                        maxRows={7}
+                        className="min-h-[30px] max-h-44 w-full resize-none bg-transparent px-1 py-0.5 text-[15px] leading-[1.5] text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      />
+
+                      {/* Bottom toolbar: [+  Model ⌄  Effort?]  ...  [12k / 128k  Mic  ↑] */}
+                      <div className="mt-2.5 flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <ComposerPrimitive.AddAttachment
+                                multiple
+                                aria-label="Add attachment"
+                                className="inline-flex size-7 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                              >
+                                <Plus className="size-[18px]" strokeWidth={1.6} />
+                              </ComposerPrimitive.AddAttachment>
+                            </TooltipTrigger>
+                            <TooltipContent side="top">
+                              Attach images or code/text files (or paste Ctrl+V / drag &amp; drop)
+                            </TooltipContent>
+                          </Tooltip>
+
+                          <InlineModelPicker
+                            value={selectedModel}
+                            providers={providers}
+                            onChange={onSelectModel}
+                          />
+
+                          {supportsReasoning && (
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <button
+                                  type="button"
+                                  className="hidden sm:inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                                  title="Reasoning effort"
+                                >
+                                  <Brain className="size-3.5" strokeWidth={1.6} />
+                                  <span className="capitalize">
+                                    {reasoningEffort === "none" ? "Off" : reasoningEffort}
+                                  </span>
+                                </button>
+                              </PopoverTrigger>
+                              <PopoverContent align="start" side="top" className="w-48 p-1">
+                                {EFFORT_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => onSelectEffort(opt.value)}
+                                    className={cn(
+                                      "flex w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors",
+                                      reasoningEffort === opt.value
+                                        ? "bg-secondary font-medium text-foreground"
+                                        : "text-foreground/85 hover:bg-accent",
+                                    )}
+                                  >
+                                    <span>{opt.label}</span>
+                                    <span className="text-[11px] text-muted-foreground">
+                                      {opt.value === "auto" ? "default" : ""}
+                                    </span>
+                                  </button>
+                                ))}
+                              </PopoverContent>
+                            </Popover>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  )}
 
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    className="hidden"
-                    accept="image/*,.txt,.md,.json,.js,.ts,.tsx,.jsx,.css,.html,.yaml,.yml,.toml,.csv,.log,.py,.go,.rs,.sh,.ps1,.sql,.xml"
-                    onChange={(e) => {
-                      if (e.target.files?.length) ingestFiles(e.target.files);
-                      e.target.value = "";
-                    }}
-                  />
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <ContextWindowMeter
+                            selectedModel={selectedModel}
+                            providers={providers}
+                            contextPrompt={contextPrompt}
+                          />
 
-                  <ComposerPrimitive.Root className="flex items-end gap-1.5 rounded-lg border border-input bg-background p-1.5 focus-within:ring-2 focus-within:ring-ring/25">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => fileInputRef.current?.click()}
-                          aria-label="Attach files"
-                        >
-                          <Paperclip className="size-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Attach images or text/code files (or drop / paste Ctrl+V)</TooltipContent>
-                    </Tooltip>
+                          {dictationSupported ? (
+                            <>
+                              <AuiIf condition={(s) => s.composer.dictation == null}>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <ComposerPrimitive.Dictate
+                                      aria-label="Voice input"
+                                      className="inline-flex size-8 items-center justify-center rounded-[8px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                                    >
+                                      <Mic className="size-[17px]" strokeWidth={1.65} />
+                                    </ComposerPrimitive.Dictate>
+                                  </TooltipTrigger>
+                                  <TooltipContent side="top">Voice dictation</TooltipContent>
+                                </Tooltip>
+                              </AuiIf>
+                              <AuiIf condition={(s) => s.composer.dictation != null}>
+                                <ComposerPrimitive.StopDictation
+                                  aria-label="Stop dictation"
+                                  className="inline-flex size-8 items-center justify-center rounded-[8px] bg-[var(--bad-bg)] text-[var(--bad-text)] transition-colors"
+                                >
+                                  <Square className="size-3 fill-current" />
+                                </ComposerPrimitive.StopDictation>
+                              </AuiIf>
+                            </>
+                          ) : (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="inline-flex size-8 items-center justify-center rounded-[8px] text-muted-foreground/40 cursor-not-allowed">
+                                  <Mic className="size-[17px]" strokeWidth={1.65} />
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent side="top">
+                                Voice dictation is not supported in this browser
+                              </TooltipContent>
+                            </Tooltip>
+                          )}
 
-                    <ComposerPrimitive.Input
-                      onPaste={handlePaste}
-                      placeholder={
-                        selectedModel === "auto"
-                          ? "Message Auto Router (Ctrl+V images, drop files)…"
-                          : `Message ${selectedModel}…`
-                      }
-                      rows={1}
-                      maxRows={6}
-                      className="max-h-36 min-h-[34px] flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[13.5px] text-foreground placeholder:text-muted-foreground focus:outline-none"
-                    />
-
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span>
-                          <Button
-                            variant={listening ? "destructive" : "ghost"}
-                            size="icon-sm"
-                            disabled={!speechRecCtor}
-                            onClick={toggleDictation}
-                            aria-label={listening ? "Stop voice input" : "Start voice input"}
-                          >
-                            {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
-                          </Button>
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {speechRecCtor
-                          ? listening
-                            ? "Stop dictation"
-                            : "Voice input"
-                          : "Voice input (Web Speech API) is not supported in this browser"}
-                      </TooltipContent>
-                    </Tooltip>
-
-                    <AuiIf condition={(s) => s.thread.isRunning}>
-                      <ComposerPrimitive.Cancel
-                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                        title="Stop generating"
-                      >
-                        <Square className="size-3 fill-current" />
-                      </ComposerPrimitive.Cancel>
-                    </AuiIf>
-
-                    <AuiIf condition={(s) => !s.thread.isRunning}>
-                      {hasAttachments ? (
-                        <button
-                          type="button"
-                          onClick={handleSendWithAttachmentsFallback}
-                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90"
-                          title="Send"
-                        >
-                          <ArrowUp className="size-4" />
-                        </button>
-                      ) : (
-                        <ComposerPrimitive.Send
-                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
-                          title="Send"
-                        >
-                          <ArrowUp className="size-4" />
-                        </ComposerPrimitive.Send>
-                      )}
-                    </AuiIf>
+                          <AuiIf condition={(s) => s.thread.isRunning}>
+                            <ComposerPrimitive.Cancel
+                              title="Stop generating"
+                              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[9px] bg-foreground text-background hover:opacity-90 transition-opacity"
+                            >
+                              <Square className="size-3 fill-current" />
+                            </ComposerPrimitive.Cancel>
+                          </AuiIf>
+                          <AuiIf condition={(s) => !s.thread.isRunning}>
+                            <ComposerPrimitive.Send
+                              title="Send message"
+                              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[9px] bg-foreground text-background hover:opacity-90 disabled:bg-secondary disabled:text-muted-foreground transition-colors"
+                            >
+                              <ArrowUp className="size-4" strokeWidth={2} />
+                            </ComposerPrimitive.Send>
+                          </AuiIf>
+                        </div>
+                      </div>
+                    </ComposerPrimitive.AttachmentDropzone>
                   </ComposerPrimitive.Root>
-
-                  <div className="flex items-center justify-between px-0.5 text-[10.5px] text-muted-foreground">
-                    <span className="truncate font-mono">
-                      {selectedModel === "auto" ? "auto" : selectedModel}
-                      {supportsReasoning ? ` · effort:${reasoningEffort}` : ""}
-                    </span>
-                    <span className="shrink-0">Enter send · Shift+Enter newline · Ctrl+V image</span>
-                  </div>
                 </div>
               </div>
             </ThreadPrimitive.Root>
@@ -2488,7 +2473,9 @@ export function ChatPage({
       .config()
       .then((r) => {
         const key =
-          r.config?.server?.apiKeyRecords?.[0]?.key ?? r.config?.server?.apiKeys?.[0] ?? "";
+          r.config?.server?.apiKeyRecords?.[0]?.key ??
+          r.config?.server?.apiKeys?.[0] ??
+          "";
         setApiKey(key);
       })
       .catch(() => {});
@@ -2579,14 +2566,21 @@ export function ChatPage({
     [activeProjectId, selectedModel, reasoningEffort],
   );
 
-  const handleChatUpdated = useCallback((updated: ChatRecord) => {
-    setChats((prev) => {
-      const exists = prev.some((c) => c.id === updated.id);
-      const next = exists ? prev.map((c) => (c.id === updated.id ? updated : c)) : [updated, ...prev];
-      return next.slice().sort((a, b) => b.updatedAt - a.updatedAt);
-    });
-    setActiveChatTitle((cur) => (updated.id === activeChatId ? updated.title : cur));
-  }, [activeChatId]);
+  const handleChatUpdated = useCallback(
+    (updated: ChatRecord) => {
+      setChats((prev) => {
+        const exists = prev.some((c) => c.id === updated.id);
+        const next = exists
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : [updated, ...prev];
+        return next.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+      });
+      setActiveChatTitle((cur) =>
+        updated.id === activeChatId ? updated.title : cur,
+      );
+    },
+    [activeChatId],
+  );
 
   const handleDeleteChat = async (chat: ChatRecord) => {
     try {
@@ -2607,7 +2601,9 @@ export function ChatPage({
     e.preventDefault();
     if (!renameTarget || !renameText.trim()) return;
     try {
-      const res = await api.updateChat(renameTarget.id, { title: renameText.trim() });
+      const res = await api.updateChat(renameTarget.id, {
+        title: renameText.trim(),
+      });
       handleChatUpdated(res.chat);
       setRenameTarget(null);
     } catch {
@@ -2620,7 +2616,10 @@ export function ChatPage({
     setProjError(null);
     setCreatingProj(true);
     try {
-      const res = await api.createProject({ name: projName.trim(), root: projRoot.trim() });
+      const res = await api.createProject({
+        name: projName.trim(),
+        root: projRoot.trim(),
+      });
       const next = [res.project, ...projects];
       onProjectsChange(next);
       onSelectProjectId(res.project.id);
@@ -2665,7 +2664,7 @@ export function ChatPage({
     const collapsed = Boolean(collapsedGroups[key]);
     return (
       <div key={key} className="space-y-0.5">
-        <div className="group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-sidebar-accent/60">
+        <div className="group flex items-center gap-1 rounded-[6px] px-1.5 py-1 hover:bg-sidebar-accent">
           <button
             type="button"
             onClick={() => setCollapsedGroups((g) => ({ ...g, [key]: !g[key] }))}
@@ -2677,32 +2676,34 @@ export function ChatPage({
               <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
             )}
             {project ? (
-              <Folder className="size-3 shrink-0 text-muted-foreground" />
+              <Folder className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
             ) : (
-              <Globe className="size-3 shrink-0 text-muted-foreground" />
+              <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
             )}
-            <span className="truncate text-[11.5px] font-medium text-foreground">{title}</span>
-            <span className="ml-auto font-mono text-[10px] text-muted-foreground tabular-nums">
+            <span className="truncate text-[12.5px] font-medium text-foreground">
+              {title}
+            </span>
+            <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
               {groupChats.length}
             </span>
           </button>
           <button
             type="button"
             onClick={() => handleNewChat(project?.id ?? null)}
-            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="rounded-[4px] p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
             title={`New chat in ${title}`}
           >
-            <Plus className="size-3" />
+            <Plus className="size-3.5" />
           </button>
           {project && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="rounded-[4px] p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                   aria-label="Project menu"
                 >
-                  <MoreHorizontal className="size-3" />
+                  <MoreHorizontal className="size-3.5" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -2725,9 +2726,11 @@ export function ChatPage({
         </div>
 
         {!collapsed && (
-          <div className="space-y-0.5 pl-4">
+          <div className="ml-3.5 space-y-0.5 border-l border-border pl-2">
             {groupChats.length === 0 ? (
-              <div className="px-2 py-1 text-[10.5px] text-muted-foreground/70">No chats</div>
+              <div className="px-2 py-1 text-[11.5px] text-muted-foreground/75">
+                No chats yet
+              </div>
             ) : (
               groupChats.map((c) => {
                 const active = activeChatId === c.id;
@@ -2735,10 +2738,10 @@ export function ChatPage({
                   <div
                     key={c.id}
                     className={cn(
-                      "group flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors",
+                      "group flex items-center gap-1 rounded-[6px] px-2 py-1.5 transition-colors",
                       active
-                        ? "bg-card border border-border text-foreground shadow-xs"
-                        : "border border-transparent text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                        ? "bg-sidebar-row-active text-foreground"
+                        : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
                     )}
                   >
                     <button
@@ -2746,8 +2749,8 @@ export function ChatPage({
                       onClick={() => handleOpenChat(c)}
                       className="min-w-0 flex-1 text-left"
                     >
-                      <div className="truncate text-[11.5px] font-medium">{c.title}</div>
-                      <div className="truncate font-mono text-[9.5px] text-muted-foreground tabular-nums">
+                      <div className="truncate text-[12.5px] font-medium">{c.title}</div>
+                      <div className="truncate text-[10.5px] text-muted-foreground tabular-nums">
                         {relativeTime(c.updatedAt)}
                       </div>
                     </button>
@@ -2755,10 +2758,10 @@ export function ChatPage({
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
-                          className="rounded p-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-foreground"
+                          className="rounded-[4px] p-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-foreground"
                           aria-label="Chat menu"
                         >
-                          <MoreHorizontal className="size-3" />
+                          <MoreHorizontal className="size-3.5" />
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -2790,45 +2793,46 @@ export function ChatPage({
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden">
-      {/* Left Project-grouped thread sidebar */}
+      {/* Left project-grouped thread rail */}
       {sidebarOpen && (
-        <aside className="flex w-[250px] shrink-0 flex-col border-r border-border bg-sidebar">
-          <div className="flex items-center justify-between gap-1.5 border-b border-sidebar-border p-2.5">
+        <aside className="flex w-[248px] shrink-0 flex-col border-r border-border bg-column/60">
+          <div className="flex items-center gap-1.5 p-2.5 pb-2">
             <Button
               size="xs"
               className="flex-1"
               onClick={() => handleNewChat(activeProjectId)}
             >
               <Plus />
-              <span>New Chat</span>
+              <span>New chat</span>
             </Button>
             <Button
               variant="outline"
-              size="xs"
+              size="icon-sm"
+              className="size-7"
               onClick={() => {
                 setProjError(null);
                 setProjRoot(workspaceRoot || "");
                 setProjDialogOpen(true);
               }}
-              title="New Project"
+              title="New project"
             >
               <FolderPlus className="size-3.5" />
             </Button>
           </div>
 
-          <div className="p-2 pb-1">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
-              <Input
+          <div className="px-2.5 pb-2">
+            <div className="flex h-8 items-center gap-2 rounded-[6px] bg-field px-2.5">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
+              <input
                 value={threadSearch}
                 onChange={(e) => setThreadSearch(e.target.value)}
                 placeholder="Search threads…"
-                className="h-7 pl-7 text-[11.5px]"
+                className="w-full bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-2 space-y-2">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3">
             {renderGroup("global", "Global", null, globalChats)}
             {projects.map((p) =>
               renderGroup(
@@ -2842,7 +2846,7 @@ export function ChatPage({
         </aside>
       )}
 
-      {/* Main Chat panel */}
+      {/* Main assistant-ui thread */}
       <ChatThreadInner
         key={`${activeChatId ?? "draft"}-${threadKey}`}
         chatId={activeChatId}
@@ -2858,7 +2862,9 @@ export function ChatPage({
         activeProjectId={activeProjectId}
         workspaceRoot={workspaceRoot}
         approvalMode={approvalMode}
-        onToggleApprovalMode={() => setApprovalMode((m) => (m === "ask" ? "auto" : "ask"))}
+        onToggleApprovalMode={() =>
+          setApprovalMode((m) => (m === "ask" ? "auto" : "ask"))
+        }
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         sidebarOpen={sidebarOpen}
         apiKey={apiKey}
@@ -2874,7 +2880,7 @@ export function ChatPage({
       <Dialog open={projDialogOpen} onOpenChange={setProjDialogOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>New Project</DialogTitle>
+            <DialogTitle>New project</DialogTitle>
             <DialogDescription>
               Scope chats, file tools, tasks, memories, and skills to a folder on this PC.
             </DialogDescription>
@@ -2891,7 +2897,7 @@ export function ChatPage({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="proj-root">Folder Path</Label>
+              <Label htmlFor="proj-root">Folder path</Label>
               <Input
                 id="proj-root"
                 required
@@ -2902,7 +2908,7 @@ export function ChatPage({
               />
             </div>
             {projError && (
-              <div className="rounded-md border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-400">
+              <div className="rounded-[6px] bg-[var(--bad-bg)] px-2.5 py-1.5 text-[12px] text-[var(--bad-text)]">
                 {projError}
               </div>
             )}
@@ -2910,8 +2916,12 @@ export function ChatPage({
               <Button variant="outline" size="sm" onClick={() => setProjDialogOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={creatingProj || !projName.trim() || !projRoot.trim()}>
-                {creatingProj ? "Adding…" : "Create Project"}
+              <Button
+                type="submit"
+                size="sm"
+                disabled={creatingProj || !projName.trim() || !projRoot.trim()}
+              >
+                {creatingProj ? "Adding…" : "Create project"}
               </Button>
             </DialogFooter>
           </form>
@@ -2919,10 +2929,13 @@ export function ChatPage({
       </Dialog>
 
       {/* Rename Chat dialog */}
-      <Dialog open={Boolean(renameTarget)} onOpenChange={(v) => (!v ? setRenameTarget(null) : undefined)}>
+      <Dialog
+        open={Boolean(renameTarget)}
+        onOpenChange={(v) => (!v ? setRenameTarget(null) : undefined)}
+      >
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Rename Chat</DialogTitle>
+            <DialogTitle>Rename chat</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleRenameSubmit} className="space-y-3">
             <Input

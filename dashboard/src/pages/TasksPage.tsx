@@ -171,7 +171,7 @@ export function TasksPage({
     <div className="mx-auto flex h-full max-w-[1440px] flex-col gap-4 pb-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">Tasks</h1>
+          <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-foreground">Tasks</h1>
           <p className="text-xs text-muted-foreground">
             Run shell commands in project scope with live stdout/stderr, stdin, and process-tree kill.
           </p>
@@ -219,7 +219,7 @@ export function TasksPage({
       </Card>
 
       {error && (
-        <div className="rounded-md border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs text-rose-700 dark:text-rose-400">
+        <div className="rounded-[8px] bg-[var(--bad-bg)] px-3 py-2 text-[12.5px] text-[var(--bad-text)]">
           {error}
         </div>
       )}

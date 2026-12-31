@@ -251,7 +251,7 @@ export function McpPage({ projects }: { projects: ProjectRecord[] }) {
     <div className="mx-auto max-w-[1200px] space-y-4 pb-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">MCP Servers</h1>
+          <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-foreground">MCP Servers</h1>
           <p className="text-xs text-muted-foreground tabular-nums">
             Attach stdio or HTTP Model Context Protocol servers ({connectedCount}/{servers.length} connected · {toolCount} tools).
           </p>
@@ -270,10 +270,10 @@ export function McpPage({ projects }: { projects: ProjectRecord[] }) {
 
       {notice && (
         <div
-          className={`rounded-md border px-3 py-2 text-xs ${
+          className={`rounded-[8px] px-3 py-2 text-[12.5px] ${
             notice.kind === "ok"
-              ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
-              : "border-rose-500/25 bg-rose-500/5 text-rose-700 dark:text-rose-400"
+              ? "bg-[var(--ok-bg)] text-[var(--ok-text)]"
+              : "bg-[var(--bad-bg)] text-[var(--bad-text)]"
           }`}
         >
           {notice.text}
@@ -320,7 +320,7 @@ export function McpPage({ projects }: { projects: ProjectRecord[] }) {
                       {s.lastConnectedAt && <span>Connected {relativeTime(s.lastConnectedAt)}</span>}
                     </div>
                     {s.error && (
-                      <div className="mt-2 rounded-md border border-rose-500/20 bg-rose-500/5 px-2.5 py-1.5 font-mono text-[11px] text-rose-700 dark:text-rose-400">
+                      <div className="mt-2 rounded-[6px] bg-[var(--bad-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--bad-text)]">
                         {s.error}
                       </div>
                     )}
@@ -370,9 +370,9 @@ export function McpPage({ projects }: { projects: ProjectRecord[] }) {
 
                 {s.tools.length > 0 && (
                   <div className="border-t border-border bg-muted/30 px-4 py-3">
-                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                      <Wrench className="size-3" />
-                      <span>Discovered Tools</span>
+                    <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+                      <Wrench className="size-3.5" />
+                      <span>Discovered tools</span>
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                       {s.tools.map((t) => (
@@ -600,7 +600,7 @@ export function McpPage({ projects }: { projects: ProjectRecord[] }) {
             </div>
 
             {testError && (
-              <div className="rounded-md border border-rose-500/25 bg-rose-500/5 px-3 py-2 font-mono text-xs text-rose-700 dark:text-rose-400">
+              <div className="rounded-[6px] bg-[var(--bad-bg)] px-3 py-2 font-mono text-[12px] text-[var(--bad-text)]">
                 {testError}
               </div>
             )}

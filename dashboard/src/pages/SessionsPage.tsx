@@ -66,7 +66,7 @@ export function SessionsPage({ liveEvents }: { liveEvents: ActivityEvent[] }) {
     <div className="mx-auto flex h-full max-w-[1440px] flex-col gap-4 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">Traffic</h1>
+          <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-foreground">Traffic</h1>
           <p className="text-xs text-muted-foreground">
             Saved stateful gateway sessions, transcripts, live WebSocket events, and logs.
           </p>
@@ -161,7 +161,7 @@ export function SessionsPage({ liveEvents }: { liveEvents: ActivityEvent[] }) {
                         : "border-border bg-card",
                     )}
                   >
-                    <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <div className="mb-1 font-mono text-[11px] font-medium text-muted-foreground capitalize">
                       {t.role}
                     </div>
                     <div className="whitespace-pre-wrap text-foreground leading-relaxed">

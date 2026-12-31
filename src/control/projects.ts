@@ -27,6 +27,7 @@ export interface ChatMessageRecord {
   reasoning?: string;
   routedTo?: string;
   toolCalls?: unknown[];
+  timing?: Record<string, unknown>;
   createdAt: number;
 }
 
@@ -243,6 +244,9 @@ function normalizeMessages(raw: unknown): ChatMessageRecord[] {
     if (typeof m.reasoning === "string") rec.reasoning = m.reasoning;
     if (typeof m.routedTo === "string") rec.routedTo = m.routedTo;
     if (Array.isArray(m.toolCalls)) rec.toolCalls = m.toolCalls;
+    if (m.timing && typeof m.timing === "object" && !Array.isArray(m.timing)) {
+      rec.timing = m.timing as Record<string, unknown>;
+    }
     return rec;
   });
 }

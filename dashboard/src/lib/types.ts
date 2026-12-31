@@ -224,6 +224,16 @@ export interface ChatFileAttachment {
   content: string;
 }
 
+export interface ChatMessageTiming {
+  streamStartTime: number;
+  firstTokenTime?: number;
+  totalStreamTime?: number;
+  tokenCount?: number;
+  tokensPerSecond?: number;
+  totalChunks: number;
+  toolCallCount: number;
+}
+
 export interface ChatMessageRecord {
   id: string;
   role: "system" | "user" | "assistant" | "tool";
@@ -239,6 +249,7 @@ export interface ChatMessageRecord {
     result?: unknown;
     isError?: boolean;
   }>;
+  timing?: ChatMessageTiming;
   createdAt: number;
 }
 

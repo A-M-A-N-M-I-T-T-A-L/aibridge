@@ -206,7 +206,7 @@ export function FilesPage({
     <div className="mx-auto flex h-full max-w-[1440px] flex-col gap-4 pb-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">Files</h1>
+          <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-foreground">Files</h1>
           <p className="text-xs text-muted-foreground">
             Browse and edit files within the active project root (secret files excluded).
           </p>
@@ -242,10 +242,10 @@ export function FilesPage({
 
       {status && (
         <div
-          className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs ${
+          className={`flex items-center justify-between rounded-[8px] px-3 py-2 text-[12.5px] ${
             status.kind === "ok"
-              ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
-              : "border-rose-500/25 bg-rose-500/5 text-rose-700 dark:text-rose-400"
+              ? "bg-[var(--ok-bg)] text-[var(--ok-text)]"
+              : "bg-[var(--bad-bg)] text-[var(--bad-text)]"
           }`}
         >
           <span className="flex items-center gap-1.5">
