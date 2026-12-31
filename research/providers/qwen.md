@@ -208,3 +208,30 @@ curl -sS -N "https://chat.qwen.ai/api/v2/chat/completions?chat_id=<CHAT_ID>" \
 - **Real running Brave (CDP throwaway tab)**: **Also blocked** by Aliyun Baxia's interactive slider (`title: "Verification"`, `"Drag to complete the puzzle"`).
 - **Verdict**: Keep `beta: true`. `aibridge` does **not** bypass or solve captchas. An optional `qwenBrowserTransport` (`setQwenBrowserTransport`) is exported for environments where the web UI loads without a challenge, and fails cleanly with `ProviderRequestError(..., 403)` when verification appears.
 
+---
+
+## 10. `encryptarun/qwen-api` review & live re-verification (2026-12-31, Brave 159 / CDP)
+
+Re-inspected `https://github.com/encryptarun/qwen-api` (`README.md`, `qwen.json` OpenAPI 3.1.0 spec — MIT, docs-only; source runs on a private Cloudflare Worker at `qwen.aikit.club`; **never send user credentials to any third-party proxy**):
+
+- **Refresh flow (live-verified 200 OK from plain Node HTTP!)**:
+  - `GET https://auth.qwen.ai/api/v2/auths/refresh` with `source: web`, `version: 0.3.82`, `timezone: new Date().toString().replace(/\s*\(.+\)$/, "")`, `x-request-origin: https://chat.qwen.ai`, and `cookie` containing httpOnly `refresh_token`.
+  - Returns `{ success: true, data: { access_token, refresh_token, id, email, name, ... } }`. Access JWT expires in **900 s (15 min)** (`exp - iat = 900`); `refresh_token` lasts ~30 days.
+  - Accepted pasted key formats: `base64(access_token|refresh_token)`, raw `access_token|refresh_token`, plain JWT, or plain `refresh_token`.
+  - Note: `document.cookie` does **not** carry `token` on live sessions — `localStorage.token` must be mirrored into `cookie: token=<JWT>` alongside `Authorization: Bearer <JWT>`.
+- **SPA version & DOM updates**:
+  - Live SPA version bumped: `qwen-chat-fe/0.3.82` (`baxia/2.5.38`, `awsc.js`).
+  - Composer changed from `textarea.message-input-textarea` to `div[contenteditable="true"].index-module__content-editable___UDmc6`.
+  - **Bug fixed**: Old selector `[id*='baxia']` matched the invisible `<script id="aplus-baxia">` tag (`0×0`) on every logged-in page and falsely threw `Access Verification`. Fixed to ignore `SCRIPT`/`STYLE`/`LINK`/`META` and check rendered bounds (`> 10×10 px`) or visible challenge text.
+- **Models & capabilities**:
+  - Account `/api/models` returned 2 models: `qwen3.7-plus` and `qwen3.8-max`, both with **`max_context_length: 1,000,000`** (updated in `adapter-bridge.ts`).
+  - `encryptarun/qwen-api` documents `qwen4-max`, `qwen3.8-omni-flash`, `qwen3.5-omni-plus`, retired alias `qwen3-coder-plus` → `qwen3.7-plus`, and `thinking_mode` (`fast`/`auto`/`thinking`) mapped from `reasoning_effort`.
+- **Captcha / WAF reality (both plain HTTP and real Brave)**:
+  - `GET /api/v1/auths/`: **200 OK**.
+  - `POST /api/v2/chats/new`: **200 OK** (returned real `chat_id`).
+  - `DELETE /api/v2/chats/<id>`: **200 OK**.
+  - `POST /api/v2/chat/completions`: **HTTP 200 `{"ret":["FAIL_SYS_USER_VALIDATE","RGV587_ERROR::SM::..."],"data":{"url":"...action=captchacappuzzle..."}}`**.
+  - Fresh headless Brave (`--headless=new`) AND fresh real Brave CDP throwaway tab on `https://chat.qwen.ai/`: **both** rendered `title: "Verification"` (`Access Verification — Drag to complete the puzzle`).
+  - Even `encryptarun/qwen-api`'s own `qwen.json` documents `error.code: "captcha_required"` (*"stop automatic retries and use Qwen's normal verification flow"*).
+- **Verdict**: Keep `beta: true`. Implemented token parsing, automatic `auth.qwen.ai` refresh + cookie sync, `0.3.82` header update, `1M` context capability, retired alias routing, `thinking_mode` / `reasoning_effort` mapping, `response.created` session metadata + `conversationId` reuse, `response_id` stream locking, and visible-only captcha detection.
+

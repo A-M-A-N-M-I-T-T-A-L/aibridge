@@ -177,7 +177,7 @@ Configuration lives at `~/.aibridge/config.yaml` (override with
 | **tencent** (aistudio.tencent.ai) | hy4-flash-g, hy4-g, hunyuan-mt-7b-chat-g | browser login (`--from-chrome`), httpOnly `hunyuan_token` (live-verified) |
 | **mistral** (chat.mistral.ai) | mistral-large-latest, mistral-medium-latest, magistral-* | browser login (`--from-chrome`); browser-context fallback for Cloudflare (live-verified) |
 | **meta** (meta.ai) | llama-4, llama-4-maverick, llama-4-scout (aliases) | browser login (`--from-chrome`); headless web-app driver keeps DGW WebSocket chat in-browser (live-verified) |
-| **qwen** (chat.qwen.ai) — *beta* | qwen3.8-max, qwen3.7-plus, qwen3-* | browser (localStorage JWT, ~15 min TTL); validate live-verified (2026-12-27), chat blocked upstream by Aliyun Baxia slider captcha |
+| **qwen** (chat.qwen.ai) — *beta* | qwen4-max, qwen3.8-max, qwen3.7-plus, qwen3-* | browser (localStorage JWT auto-refreshed via `auth.qwen.ai`, or `base64(access\|refresh)`); refresh/validate/models live-verified (2026-12-31), chat blocked upstream by Aliyun Baxia slider (`captcha_required`) |
 | **zai** (chat.z.ai) — *beta* | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id, ~1 h TTL); validate live-verified (2026-12-27), chat hits interactive Aliyun captcha |
 | **chatgpt** (chatgpt.com) — *beta* | auto, gpt-5-6-thinking, gpt-5-6-t-mini | browser login (`--from-chrome`), session + `cf_clearance`; chat needs Sentinel Turnstile |
 | **perplexity** (perplexity.ai) — *beta* | pplx_pro, pplx_alpha, turbo, claude50sonnet | browser login (`--from-chrome`), next-auth cookie jar; adapter + 26 tests, live capture pending |

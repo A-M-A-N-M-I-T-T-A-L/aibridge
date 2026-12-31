@@ -45,7 +45,7 @@ const DEFAULT_CAPABILITIES: ProviderCapabilities = {
 /** Capability hints per provider id. These are declaratively consumed by the core. */
 const CAPABILITY_OVERRIDES: Record<string, Partial<ProviderCapabilities>> = {
   longcat: { reasoning: "separate-channel", webSearchToggle: true, deepThinkToggle: true, contextTokens: 32_000 },
-  qwen: { images: true, files: true, reasoning: "inline", webSearchToggle: true, deepThinkToggle: true, contextTokens: 128_000 },
+  qwen: { images: true, files: true, reasoning: "inline", webSearchToggle: true, deepThinkToggle: true, contextTokens: 1_000_000 },
   zai: { reasoning: "separate-channel", webSearchToggle: true, contextTokens: 200_000 },
   deepseek: { reasoning: "separate-channel", remoteSession: true, contextTokens: 64_000 },
   kimi: { reasoning: "separate-channel", remoteSession: true, webSearchToggle: true, contextTokens: 200_000 },

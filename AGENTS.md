@@ -57,7 +57,7 @@ src/
     service-interfaces.ts  injectable service contracts (tools / sessions / router / attachments)
     normalizer.ts, pipeline.ts, stream-translator.ts, provider-events.ts   §5 pipeline
     types.ts        ProviderDefinition / AuthData / ChatChunk / ChatOptions / BrowserPage
-    registry.ts     provider registry (15 providers, 101 models), resolveTarget("zai/glm-5.4")
+    registry.ts     provider registry (15 providers, 104 models), resolveTarget("zai/glm-5.4")
     session-store.ts  sessions.json under ~/.aibridge (env: AIBRIDGE_HOME)
     cookies.ts, http.ts (auth-aware fetch wrapper), sse.ts (sseEvents/lineEvents)
     browser-http.ts headless-Chromium fetch fallback for Cloudflare-challenged providers (mistral/perplexity); exports findChromiumExecutable used by meta too
@@ -142,14 +142,14 @@ Google login) and `lmarena` (needs a browser-minted reCAPTCHA v3 per request).
 | tencent | ✅ **live** (2026-12-26) | httpOnly `hunyuan_token`; `api.hy.tencent.ai` `generate/id` → `chat/{id}` SSE → conversation delete | 8 (msw) | research/providers/tencent.md |
 | mistral | ✅ **live** (2026-12-26; browser-context fallback for Cloudflare) | `chat.mistral.ai` cookie jar + `x-csrftoken`; `POST /api/chat` `<len>:<json>` JSON-Patch stream | 18 (msw) | research/providers/mistral.md |
 | meta | ✅ **live** (2026-12-27; browser-driven headless Chromium) | `.meta.ai` jar (`ecto_1_sess` + `datr`); drives www.meta.ai composer, mode menu (Thinking/Instant), stream DOM + sidebar delete; temp conversation cleanup + mode restore | 19 (fake DOM + fake transport) | research/providers/meta.md |
-| qwen | ⚠️ **beta** — validate live-verified (2026-12-27); **chat blocked upstream** by Aliyun Baxia slider captcha (blocks plain HTTP, headless Brave, and real Brave CDP tab) | localStorage JWT (~15 min TTL) + refresh cookie; SPA `qwen-chat-fe/0.3.74`; opt-in `qwenBrowserTransport` | 15 (msw+fake DOM) | research/providers/qwen.md |
+| qwen | ⚠️ **beta** — refresh + validate + models + chats/new/DELETE live-verified (2026-12-31); **chat blocked upstream** by Aliyun Baxia slider captcha (`captcha_required` / `FAIL_SYS_USER_VALIDATE`) | localStorage JWT (~15 min TTL) auto-refreshed via `auth.qwen.ai/api/v2/auths/refresh` (+ `base64(access\|refresh)` key support); SPA `qwen-chat-fe/0.3.82`; opt-in `qwenBrowserTransport` | 22 (msw+fake DOM) | research/providers/qwen.md |
 | zai | ⚠️ **beta** — validate live-verified (2026-12-27); **chat blocked upstream** by `FRONTEND_CAPTCHA_REQUIRED` / interactive Aliyun jigsaw puzzle | token (~1 h TTL) + 2-layer HMAC `x-signature` + signed query + `x-device-id`; FE `prod-fe-1.2.115`; opt-in `zaiBrowserTransport` | 17 (msw+fake DOM) | research/providers/zai.md |
 | chatgpt | ⚠️ **beta** — validate live-verified 2026-12-25; chat blocked by Sentinel Turnstile XOR-VM token (see research §5.3) | session cookies + cf_clearance (TTL 15–30 min) | 23 (msw) | research/providers/chatgpt.md |
 | copilot | ⚠️ **beta, experimental** — GitHub Copilot device flow (start tested live: prints code + waits; completion needs a GitHub Copilot seat) | GitHub OAuth device code → api.githubcopilot.com token | 15 (msw) | research/providers/copilot.md |
 | perplexity | ⚠️ **beta** — adapter implemented from spec with 26 tests incl. Cloudflare browser-context fallback; live capture pending (test Brave session signed out) | `__Secure-next-auth.session-token` + `next-auth.csrf-token` (+ full jar) | 26 (msw) | research/providers/perplexity.md |
 | copilotweb | 📋 RESEARCH ONLY (not built) — consumer Copilot at copilot.com/copilot.microsoft.com: WS chat + Sec-MS-GEC + 2 solvable PoW challenges | MSA cookie jar (live capture pending) | — | research/providers/copilot-web.md |
 
-Counts: 15 registered providers, 101 models — 10 live, 5 beta, 0 roadmap. Quick
+Counts: 15 registered providers, 104 models — 10 live, 5 beta, 0 roadmap. Quick
 double-check: `node -e "import('./dist/index.js').then(m=>console.log(Object.keys(m.providers).length, m.listModels().length))"`.
 
 **Google-login audit (2026-10-30, reviewed 2026-12-27).** Sites that accept
@@ -200,7 +200,7 @@ notes live in research/providers/discovery.md.
   catalog). `geminiUserStatus` prefers [0], falls back to numeric [14].
 - **deepseek PoW**: wasm solver only succeeds at high difficulty (~144000); low
   difficulty → `code=0`. Fixture wasm `assets/deepseek-pow.wasm` (byte-verified).
-- **qwen**: live-rechecked 2026-12-27 — `qwen-chat-fe/0.3.74`, access JWT TTL ~15 min (`GET https://auth.qwen.ai/api/v2/auths/refresh`), `/api/models` returns `qwen3.7-plus` and `qwen3.8-max`; Aliyun Baxia slider blocks plain HTTP, headless Brave, and a real Brave CDP tab. Opt-in `qwenBrowserTransport` (`browserFallback: true`) has no stealth flags and fails fast with 403 on captcha.
+- **qwen**: live-rechecked 2026-12-31 against `encryptarun/qwen-api` + Brave CDP — `qwen-chat-fe/0.3.82`, access JWT TTL ~15 min (`GET https://auth.qwen.ai/api/v2/auths/refresh` verified 200 OK from plain Node HTTP; also accepts `base64(access_token|refresh_token)`), `/api/models` returns `qwen3.7-plus` and `qwen3.8-max` (`1,000,000` ctx). `document.cookie` omits `token` so the adapter mirrors `accessToken` into `cookies.token`. Composer moved to `div[contenteditable="true"]` and `<script id="aplus-baxia">` must be excluded from visible captcha detection. Aliyun Baxia slider (`captchacappuzzle` / `Access Verification`) still blocks plain HTTP, headless Brave, and fresh real Brave CDP tabs — keep `beta: true`. Opt-in `qwenBrowserTransport` fails fast with 403 (`captcha_required`).
 - **z.ai**: positional stream rewrites can't be retracted → `holdbackRunes = 24`. Live-rechecked 2026-12-27 — FE build id `prod-fe-1.2.115`, access JWT TTL ~1 h (`POST /api/v1/auths/refresh`), `/api/models` matches `glm-5.4`/`glm-5.3-flash`/`glm-5.3`. Plain HTTP returns `FRONTEND_CAPTCHA_REQUIRED`; headless Brave hits an interactive jigsaw puzzle; opt-in `zaiBrowserTransport` (`browserFallback: true`) never forges/spoofs captcha.
 - **longcat**: IP rate limit arrives as HTTP **200** with body `{"code":429}` —
   body-check success responses; no validate probe against the chat endpoint.
