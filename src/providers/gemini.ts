@@ -28,14 +28,48 @@ export const GEMINI_ORIGIN = "https://gemini.google.com";
 export const STREAMGEN_PATH = "/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate";
 export const BATCHEXECUTE_PATH = "/_/BardChatUi/data/batchexecute";
 
-export const geminiModels = ["gemini-flash", "gemini-pro", "gemini-flash-lite"] as const;
+export const geminiModels = [
+  "gemini-auto",
+  "gemini-helium",
+  "gemini-neon",
+  "gemini-flash",
+  "gemini-pro",
+  "gemini-flash-lite",
+] as const;
 
-/** Stable fallback model registry (research §3.4). Unknown models omit the header entirely. */
+/**
+ * Live-verified model registry (otAQ7b @ boq_gemini-web-uiserver_20261218.13_p0, 2026-12-31)
+ * plus legacy fallback entries (research §3.4). Carbon is account-locked (no ID exposed).
+ */
 export const GEMINI_MODEL_IDS: Record<string, { id: string; number: number; tail: number }> = {
+  "gemini-auto": { id: "8c46e95b1a07cecc", number: 6, tail: 2 },
+  "gemini-helium": { id: "56fdd199312815e2", number: 1, tail: 2 },
+  "gemini-neon": { id: "e6fa609c3fa255c0", number: 3, tail: 2 },
   "gemini-pro": { id: "9d8ca3786ebdfbea", number: 3, tail: 1 },
   "gemini-flash": { id: "fbb127bbb056c959", number: 1, tail: 1 },
   "gemini-flash-lite": { id: "cf41b0e0dd7d53e5", number: 6, tail: 1 },
 };
+
+/**
+ * Resolve Gemini thinking level code from `otAQ7b` policy (2026-12-31):
+ *   1 = Low (fast & efficient), 4 = Medium (balanced depth), 2 = High (extra thorough).
+ */
+export function resolveGeminiThinkingLevel(opts: {
+  thinking?: boolean;
+  reasoning_effort?: unknown;
+  reasoningEffort?: unknown;
+}): number {
+  const effort =
+    typeof opts.reasoning_effort === "string"
+      ? opts.reasoning_effort.trim().toLowerCase()
+      : typeof opts.reasoningEffort === "string"
+        ? opts.reasoningEffort.trim().toLowerCase()
+        : "";
+  if (effort === "high" || effort === "xhigh" || effort === "max") return 2;
+  if (effort === "medium") return 4;
+  if (effort === "low" || effort === "none" || effort === "minimal") return 1;
+  return opts.thinking === true ? 2 : 1;
+}
 
 const STREAM_ERROR_CODES: Record<number, string> = {
   1013: "temporary upstream error — retry",
@@ -267,6 +301,7 @@ export function buildStreamFreq(opts: {
   prompt: string;
   hl: string;
   thinking?: boolean;
+  thinkingLevel?: number;
   modelNumber?: number;
   slot59: string;
 }): string {
@@ -289,16 +324,21 @@ export function buildStreamFreq(opts: {
   arr[61] = [];
   arr[68] = 1;
   if (opts.modelNumber) arr[79] = opts.modelNumber;
-  arr[80] = opts.thinking ? 2 : 1;
+  arr[80] = opts.thinkingLevel ?? (opts.thinking ? 2 : 1);
   return JSON.stringify([null, JSON.stringify(arr)]);
 }
 
 /** `x-goog-ext-525001261-jspb` header (research §3.4); null = let Google pick. */
-export function buildModelHeader(model: string, thinking: boolean, sessionId: string): string | null {
+export function buildModelHeader(
+  model: string,
+  thinking: boolean | number,
+  sessionId: string,
+): string | null {
   const mh = GEMINI_MODEL_IDS[model];
   if (!mh) return null;
+  const level = typeof thinking === "number" ? thinking : thinking ? 2 : 1;
   const base: unknown[] = [1, null, null, null, mh.id, null, null, 0, [4, 5, 6, 8], null, null, mh.tail, null, null, mh.number];
-  base.push(thinking ? 2 : 1);
+  base.push(level);
   base.push(sessionId);
   return JSON.stringify(base);
 }
@@ -358,7 +398,7 @@ export const geminiProvider: ProviderDefinition = {
   name: "Gemini (gemini.google.com)",
   loginUrl: "https://gemini.google.com/app",
   models: geminiModels,
-  defaultModel: "gemini-flash",
+  defaultModel: "gemini-auto",
   notes:
     "Live chat verified 2026-12-25 (stream + non-stream via `--from-chrome`). " +
     "Login IS a Google account — use `aibridge login gemini --from-chrome [port]` or `--cookie \"<Cookie header>\"`. " +
@@ -420,7 +460,7 @@ export const geminiProvider: ProviderDefinition = {
 
   async *chat(auth, messages, opts): AsyncGenerator<ChatChunk> {
     const model = opts.model || this.defaultModel;
-    const thinking = opts.thinking === true;
+    const thinkingLevel = resolveGeminiThinkingLevel(opts);
     const boot = await geminiBootstrap(auth, opts.signal);
     const sessionId = crypto.randomUUID().toUpperCase();
     const slot59 = crypto.randomUUID().toUpperCase();
@@ -443,7 +483,7 @@ export const geminiProvider: ProviderDefinition = {
       "x-goog-ext-73010990-jspb": "[0,0,0]",
       "x-goog-ext-525005358-jspb": JSON.stringify([slot59, 1]),
     };
-    const mh = buildModelHeader(model, thinking, sessionId);
+    const mh = buildModelHeader(model, thinkingLevel, sessionId);
     if (mh) headers["x-goog-ext-525001261-jspb"] = mh;
 
     const resp = await http(`${GEMINI_ORIGIN}${STREAMGEN_PATH}?${q.toString()}`, {
@@ -455,7 +495,7 @@ export const geminiProvider: ProviderDefinition = {
         "f.req": buildStreamFreq({
           prompt,
           hl: boot.hl,
-          thinking,
+          thinkingLevel,
           modelNumber: GEMINI_MODEL_IDS[model]?.number,
           slot59,
         }),

@@ -13,6 +13,7 @@ import {
   geminiProvider,
   parseGeminiFrames,
   resetGeminiBootCache,
+  resolveGeminiThinkingLevel,
 } from "../src/providers/gemini.js";
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
@@ -221,7 +222,39 @@ describe("gemini request builders", () => {
     expect(h[14]).toBe(3); // model number
     expect(h[15]).toBe(1); // not thinking
     expect(h[16]).toBe("SID");
+
+    const neon = JSON.parse(buildModelHeader("gemini-neon", 4, "SID2")!) as unknown[];
+    expect(neon[4]).toBe("e6fa609c3fa255c0");
+    expect(neon[11]).toBe(2);
+    expect(neon[14]).toBe(3);
+    expect(neon[15]).toBe(4); // Medium thinking level
+    expect(neon[16]).toBe("SID2");
+
+    const helium = JSON.parse(buildModelHeader("gemini-helium", 2, "SID3")!) as unknown[];
+    expect(helium[4]).toBe("56fdd199312815e2");
+    expect(helium[14]).toBe(1);
+    expect(helium[15]).toBe(2); // High thinking level
+
+    const auto = JSON.parse(buildModelHeader("gemini-auto", 1, "SID4")!) as unknown[];
+    expect(auto[4]).toBe("8c46e95b1a07cecc");
+    expect(auto[14]).toBe(6);
+
     expect(buildModelHeader("unknown-model", false, "SID")).toBeNull();
+  });
+
+  it("maps reasoning_effort and thinking to Gemini thinking levels (1=Low, 4=Medium, 2=High)", () => {
+    expect(resolveGeminiThinkingLevel({ reasoning_effort: "low" })).toBe(1);
+    expect(resolveGeminiThinkingLevel({ reasoning_effort: "none" })).toBe(1);
+    expect(resolveGeminiThinkingLevel({ reasoning_effort: "medium" })).toBe(4);
+    expect(resolveGeminiThinkingLevel({ reasoning_effort: "high" })).toBe(2);
+    expect(resolveGeminiThinkingLevel({ reasoning_effort: "max" })).toBe(2);
+    expect(resolveGeminiThinkingLevel({ thinking: true })).toBe(2);
+    expect(resolveGeminiThinkingLevel({ thinking: false })).toBe(1);
+    const freq = JSON.parse(
+      (JSON.parse(buildStreamFreq({ prompt: "hi", hl: "en", thinkingLevel: 4, modelNumber: 3, slot59: "S" })) as [null, string])[1],
+    ) as unknown[];
+    expect(freq[79]).toBe(3);
+    expect(freq[80]).toBe(4);
   });
 
   it("folds multi-turn messages with system instructions", () => {

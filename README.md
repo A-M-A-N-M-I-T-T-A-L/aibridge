@@ -169,7 +169,7 @@ Configuration lives at `~/.aibridge/config.yaml` (override with
 |---|---|---|
 | **longcat** (longcat.chat) | longcat-chat, longcat-thinking | **none** (anonymous, live-verified) |
 | **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner, deepseek-expert | browser (~24 h token) + wasm PoW (live-verified) |
-| **gemini** (gemini.google.com) | gemini-flash, gemini-pro, gemini-flash-lite | browser login (`--from-chrome`) or cookie export; sessions rotate ~40 min (live-verified) |
+| **gemini** (gemini.google.com) | gemini-auto, gemini-helium, gemini-neon, gemini-flash, gemini-pro, gemini-flash-lite | browser login (`--from-chrome`) or cookie export; `Low`/`Medium`/`High` thinking levels; sessions rotate ~40 min (live-verified) |
 | **mimo** (mimo.mi.com) | mimo-v2.6-pro, mimo-v2.6-flash, mimo-v2.5-pro | browser (MiMo Studio cookies, httpOnly) (live-verified) |
 | **kimi** (kimi.ai) | kimi, kimi-search, kimi-research, kimi-k2-thinking | browser (`refresh_token` or `kimi-auth` JWT) (live-verified) |
 | **grok** (grok.com) | grok-chat-fast/auto/expert/heavy | browser login (`--from-chrome`) cookie jar (live-verified) |

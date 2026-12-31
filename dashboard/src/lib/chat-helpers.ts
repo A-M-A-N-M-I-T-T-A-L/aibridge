@@ -5,7 +5,6 @@ import type {
   ThreadAssistantMessagePart,
   ThreadMessage,
   ThreadMessageLike,
-  ThreadSuggestion,
 } from "@assistant-ui/react";
 import type {
   ChatFileAttachment,
@@ -622,65 +621,4 @@ export function saveFeedbackEntry(
   } catch {
     /* ignore storage errors */
   }
-}
-
-/**
- * Generates contextual follow-up suggestion pills purely client-side
- * after an assistant reply settles (zero extra upstream LLM calls).
- */
-export function buildFollowUpSuggestions(
-  messages: readonly ThreadMessage[],
-): readonly ThreadSuggestion[] {
-  const lastAssistant = [...messages]
-    .reverse()
-    .find((m) => m.role === "assistant");
-  if (!lastAssistant) return [];
-
-  const text = lastAssistant.content
-    .filter((p): p is { type: "text"; text: string } => p.type === "text")
-    .map((p) => p.text)
-    .join(" ")
-    .toLowerCase();
-  const toolNames = lastAssistant.content
-    .filter((p) => p.type === "tool-call")
-    .map((p) => (p as { toolName: string }).toolName);
-
-  if (toolNames.includes("run_task") || toolNames.includes("get_task_status")) {
-    return [
-      { prompt: "Explain the output and any warnings or errors." },
-      { prompt: "Suggest the next command to verify this." },
-    ];
-  }
-  if (
-    toolNames.includes("list_files") ||
-    toolNames.includes("read_file") ||
-    toolNames.includes("search_files")
-  ) {
-    return [
-      { prompt: "Summarize the key files and how they connect." },
-      { prompt: "Point out any bugs or improvements to make." },
-    ];
-  }
-  if (toolNames.includes("write_file") || toolNames.includes("edit_file")) {
-    return [
-      { prompt: "Run the relevant checks or tests for this change." },
-      { prompt: "Review the diff for edge cases." },
-    ];
-  }
-  if (text.includes("```") || /function |const |import |class /.test(text)) {
-    return [
-      { prompt: "Show a concise example or test for this." },
-      { prompt: "Walk through any edge cases or trade-offs." },
-    ];
-  }
-  if (text.length > 180) {
-    return [
-      { prompt: "Summarize that in 3 concise bullets." },
-      { prompt: "Give me a concrete next step." },
-    ];
-  }
-  return [
-    { prompt: "Elaborate with a practical example." },
-    { prompt: "Compare alternative approaches." },
-  ];
 }

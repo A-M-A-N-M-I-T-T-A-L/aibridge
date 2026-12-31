@@ -18,7 +18,6 @@ import {
   CompositeAttachmentAdapter,
   ErrorPrimitive,
   MessagePrimitive,
-  SuggestionPrimitive,
   ThreadPrimitive,
   WebSpeechDictationAdapter,
   WebSpeechSynthesisAdapter,
@@ -26,10 +25,8 @@ import {
   useLocalRuntime,
   useMessageTiming,
   useToolCallElapsed,
-  type Attachment,
   type ChatModelAdapter,
   type FeedbackAdapter,
-  type SuggestionAdapter,
   type ThreadAssistantMessagePart,
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
@@ -86,7 +83,6 @@ import {
   CappedImageAttachmentAdapter,
   CodeAwareTextAttachmentAdapter,
   buildContextSystemPrompt,
-  buildFollowUpSuggestions,
   buildOpenAIHistory,
   computeSimpleDiff,
   contextWindowForModel,
@@ -1255,51 +1251,6 @@ function ContextWindowMeter({
   );
 }
 
-/** Follow-up suggestion pills directly above the composer (ThreadPrimitive.Suggestions). */
-function FollowUpSuggestions() {
-  const messages = useAuiState((s) => s.thread.messages);
-  const isRunning = useAuiState((s) => s.thread.isRunning);
-  const nativeSuggestions = useAuiState((s) => s.thread.suggestions);
-
-  const fallbackSuggestions = useMemo(() => {
-    if (messages.length === 0 || nativeSuggestions.length > 0) return [];
-    return buildFollowUpSuggestions(messages);
-  }, [messages, nativeSuggestions.length]);
-
-  if (messages.length === 0 || isRunning) return null;
-  if (nativeSuggestions.length === 0 && fallbackSuggestions.length === 0) return null;
-
-  return (
-    <div className="mb-2.5 flex flex-wrap items-center gap-2">
-      {nativeSuggestions.length > 0 ? (
-        <ThreadPrimitive.Suggestions>
-          {() => (
-            <SuggestionPrimitive.Trigger
-              send
-              className="inline-flex max-w-[320px] items-center rounded-[10px] border border-border bg-card px-3 py-1.5 text-[12.5px] text-foreground/85 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-            >
-              <span className="truncate">
-                <SuggestionPrimitive.Title />
-              </span>
-            </SuggestionPrimitive.Trigger>
-          )}
-        </ThreadPrimitive.Suggestions>
-      ) : (
-        fallbackSuggestions.map((s) => (
-          <ThreadPrimitive.Suggestion
-            key={s.prompt}
-            prompt={s.prompt}
-            send
-            className="inline-flex max-w-[320px] items-center rounded-[10px] border border-border bg-card px-3 py-1.5 text-[12.5px] text-foreground/85 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-          >
-            <span className="truncate">{s.prompt}</span>
-          </ThreadPrimitive.Suggestion>
-        ))
-      )}
-    </div>
-  );
-}
-
 function ChatThreadInner({
   chatId,
   initialRecords,
@@ -1943,14 +1894,6 @@ function ChatThreadInner({
     [],
   );
 
-  const suggestionAdapter = useMemo<SuggestionAdapter>(
-    () => ({
-      key: "aibridge-followups",
-      generate: async ({ messages }) => buildFollowUpSuggestions(messages),
-    }),
-    [],
-  );
-
   const runtime = useLocalRuntime(chatModelAdapter, {
     initialMessages,
     adapters: {
@@ -1958,7 +1901,6 @@ function ChatThreadInner({
       speech: speechAdapter,
       dictation: dictationAdapter,
       feedback: feedbackAdapter,
-      suggestion: suggestionAdapter,
     },
   });
 
@@ -2230,11 +2172,9 @@ function ChatThreadInner({
                 <ArrowDown className="size-4" />
               </ThreadPrimitive.ScrollToBottom>
 
-              {/* Follow-up Suggestions + Unified Composer (assistant-ui demo structure) */}
+              {/* Unified Composer (assistant-ui demo structure) */}
               <div className="shrink-0 bg-background px-4 pb-4 pt-1 sm:px-8">
                 <div className="mx-auto w-full max-w-[760px]">
-                  <FollowUpSuggestions />
-
                   <ComposerPrimitive.Root className="relative rounded-[16px] border border-input bg-card transition-colors focus-within:border-foreground/30">
                     <ComposerPrimitive.AttachmentDropzone className="rounded-[16px] px-3.5 pt-3 pb-2.5 data-[dragging=true]:ring-2 data-[dragging=true]:ring-primary data-[dragging=true]:bg-column">
                       {/* Drag overlay */}

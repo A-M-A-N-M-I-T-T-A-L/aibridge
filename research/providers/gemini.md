@@ -382,3 +382,14 @@ curl -s '<GENERATE URL as §3.1>' \
 - [ ] `__Secure-1PSIDTS` rotation kept in-band (store latest value back).
 - [ ] Probe (anonymous-safe): `GET /app` alone doesn't prove auth — use the
       `batchexecute` GET_USER_STATUS probe instead (status 1000 = live).
+
+## 12. Live `otAQ7b` model catalog (2026-12-31, `boq_gemini-web-uiserver_20261218.13_p0`)
+
+Captured read-only via `batchexecute` `otAQ7b` on the signed-in Brave session (`payload[0] = 1`, `payload[15]` = model list, `payload[24]` = `neon_launch_pro_frontend_helium_policy`):
+
+| name | 32-hex id | `model_number` (`[17]`) | `capacity_tail` (`[4]`) | thinking levels (`arr[80]` / header `[15]`) |
+|---|---|---|---|---|
+| `gemini-auto` (Auto — Adapts to your needs) | `8c46e95b1a07cecc` | `6` | `2` | none |
+| `gemini-helium` (Helium / `Helium4p0` — Everyday help) | `56fdd199312815e2` | `1` | `2` | `1` (Low), `4` (Medium), `2` (High) |
+| `gemini-neon` (Neon — Deeper analysis) | `e6fa609c3fa255c0` | `3` | `2` | `1` (Low), `4` (Medium), `2` (High) |
+| Carbon (Code & complex work) | *(locked on account; not returned by `otAQ7b`)* | — | — | — |

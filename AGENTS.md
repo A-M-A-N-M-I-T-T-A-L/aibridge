@@ -57,7 +57,7 @@ src/
     service-interfaces.ts  injectable service contracts (tools / sessions / router / attachments)
     normalizer.ts, pipeline.ts, stream-translator.ts, provider-events.ts   §5 pipeline
     types.ts        ProviderDefinition / AuthData / ChatChunk / ChatOptions / BrowserPage
-    registry.ts     provider registry (15 providers, 104 models), resolveTarget("zai/glm-5.4")
+    registry.ts     provider registry (15 providers, 107 models), resolveTarget("zai/glm-5.4")
     session-store.ts  sessions.json under ~/.aibridge (env: AIBRIDGE_HOME)
     cookies.ts, http.ts (auth-aware fetch wrapper), sse.ts (sseEvents/lineEvents)
     browser-http.ts headless-Chromium fetch fallback for Cloudflare-challenged providers (mistral/perplexity); exports findChromiumExecutable used by meta too
@@ -149,7 +149,7 @@ Google login) and `lmarena` (needs a browser-minted reCAPTCHA v3 per request).
 | perplexity | ⚠️ **beta** — adapter implemented from spec with 26 tests incl. Cloudflare browser-context fallback; live capture pending (test Brave session signed out) | `__Secure-next-auth.session-token` + `next-auth.csrf-token` (+ full jar) | 26 (msw) | research/providers/perplexity.md |
 | copilotweb | 📋 RESEARCH ONLY (not built) — consumer Copilot at copilot.com/copilot.microsoft.com: WS chat + Sec-MS-GEC + 2 solvable PoW challenges | MSA cookie jar (live capture pending) | — | research/providers/copilot-web.md |
 
-Counts: 15 registered providers, 104 models — 10 live, 5 beta, 0 roadmap. Quick
+Counts: 15 registered providers, 107 models — 10 live, 5 beta, 0 roadmap. Quick
 double-check: `node -e "import('./dist/index.js').then(m=>console.log(Object.keys(m.providers).length, m.listModels().length))"`.
 
 **Google-login audit (2026-10-30, reviewed 2026-12-27).** Sites that accept
