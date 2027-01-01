@@ -8,7 +8,7 @@ import FaqAccordion, { type FaqItem } from '../components/site/FaqAccordion';
 import { b } from '../lib/base.js';
 import { RESEARCH_URL, TOTAL_MODELS } from '../lib/providers';
 
-const quickstartCmd = `npm i -g aibridge
+const quickstartCmd = `npm i -g aibridge-local
 aibridge login deepseek
 aibridge status
 aibridge serve --port 8787
@@ -159,7 +159,7 @@ const troubleshooting: FaqItem[] = [
           <CopyButton client:load onDark className="code-copy" label="Copy" text={quickstartCmd} />
         </div>
         <pre><code><span class="t-dim"># 1  install (Node 20 or newer)</span>
-$ npm i -g aibridge
+$ npm i -g aibridge-local
 
 <span class="t-dim"># 2  log in using your installed Chrome, Brave, or Edge</span>
 $ aibridge login deepseek

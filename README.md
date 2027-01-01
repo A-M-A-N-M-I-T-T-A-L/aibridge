@@ -15,20 +15,23 @@ Capture your existing browser login once, and `aibridge` exposes it as a local O
 Requires **Node.js 20.10+** (works on Windows, macOS, and Linux). No Playwright browser download needed — `aibridge` uses your installed Chrome, Brave, or Edge.
 
 ```bash
-# 1. Open the interactive TUI (primary interface)
-npx aibridge
+# 1. Install globally (provides the `aibridge` CLI command)
+npm i -g aibridge-local
 
-# 2. Or capture a provider session directly
-npx aibridge login deepseek
+# 2. Open the interactive TUI (primary interface)
+aibridge
 
-# 3. Already signed in? Capture from a running Chrome/Brave/Edge via CDP
+# 3. Or capture a provider session directly
+aibridge login deepseek
+
+# 4. Already signed in? Capture from a running Chrome/Brave/Edge via CDP
 #    (required for Google app-bound cookies such as Gemini)
 "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --remote-debugging-port=9222
-npx aibridge login gemini --from-chrome
+aibridge login gemini --from-chrome
 
-# 4. Run a one-shot prompt or start the local gateway + dashboard
-npx aibridge call longcat -p "Explain quaternions in one paragraph"
-npx aibridge serve --port 8787
+# 5. Run a one-shot prompt or start the local gateway + dashboard
+aibridge call longcat -p "Explain quaternions in one paragraph"
+aibridge serve --port 8787
 ```
 
 Call it from any OpenAI SDK or `curl`:
@@ -174,7 +177,7 @@ aibridge doctor               # Environment, browser, CDP, and wasm diagnostics
 ## Programmatic Use
 
 ```ts
-import { interactiveLogin, chatStream } from "aibridge";
+import { interactiveLogin, chatStream } from "aibridge-local";
 
 await interactiveLogin("deepseek");
 for await (const chunk of chatStream("deepseek", [{ role: "user", content: "hi" }])) {
@@ -185,7 +188,7 @@ for await (const chunk of chatStream("deepseek", [{ role: "user", content: "hi" 
 Or mount the gateway directly in Fastify:
 
 ```ts
-import { createGateway } from "aibridge/gateway";
+import { createGateway } from "aibridge-local/gateway";
 
 const app = await createGateway({ port: 8787 });
 ```
