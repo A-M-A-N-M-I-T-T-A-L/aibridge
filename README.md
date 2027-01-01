@@ -16,7 +16,7 @@ Requires **Node.js 20.10+** (works on Windows, macOS, and Linux). No Playwright 
 
 ```bash
 # 1. Install globally (provides the `aibridge` CLI command)
-npm i -g aibridge-local
+npm i -g ai-bridge-router
 
 # 2. Open the interactive TUI (primary interface)
 aibridge
@@ -177,7 +177,7 @@ aibridge doctor               # Environment, browser, CDP, and wasm diagnostics
 ## Programmatic Use
 
 ```ts
-import { interactiveLogin, chatStream } from "aibridge-local";
+import { interactiveLogin, chatStream } from "ai-bridge-router";
 
 await interactiveLogin("deepseek");
 for await (const chunk of chatStream("deepseek", [{ role: "user", content: "hi" }])) {
@@ -188,7 +188,7 @@ for await (const chunk of chatStream("deepseek", [{ role: "user", content: "hi" 
 Or mount the gateway directly in Fastify:
 
 ```ts
-import { createGateway } from "aibridge-local/gateway";
+import { createGateway } from "ai-bridge-router/gateway";
 
 const app = await createGateway({ port: 8787 });
 ```

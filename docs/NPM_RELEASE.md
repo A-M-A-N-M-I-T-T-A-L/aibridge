@@ -4,7 +4,7 @@ This guide walks through publishing **`aibridge@0.1.0`** (and future releases) t
 
 > **Current repo state:**
 > - Unscoped `aibridge` was rejected by npm typosquat protection (`403 Package name too similar to existing package ai-bridge`).
-> - Package name in `package.json` is now **`aibridge-local`** (all variants — `aibridge-local`, `aibridgelocal`, `ai-bridge-local`, `ai_bridge_local`, `aibridge.local` — return `404`), while the CLI command remains **`aibridge`** (`"bin": { "aibridge": "dist/cli.js" }`).
+> - Package name in `package.json` is now **`ai-bridge-router`** (all variants — `ai-bridge-router`, `aibridgelocal`, `ai-bridge-local`, `ai_bridge_local`, `aibridge.local` — return `404`), while the CLI command remains **`aibridge`** (`"bin": { "aibridge": "dist/cli.js" }`).
 > - Alternative if you prefer a scoped name: **`@shinyuu/aibridge`** (explicitly suggested by npm).
 > - GitHub repo About metadata, Topics, CI (`Core Node 20`, `Core Node 22`, `Website`), and Release `v0.1.0` are live.
 > - Tarball preview (`npm pack --dry-run`): **1.6 MB compressed / 5.7 MB unpacked / 50 files** (`dist/`, `assets/`, `README.md`, `LICENSE`).
@@ -27,10 +27,10 @@ This guide walks through publishing **`aibridge@0.1.0`** (and future releases) t
 Run:
 
 ```bash
-npm view aibridge-local
+npm view ai-bridge-router
 ```
 
-An `E404` response means `aibridge-local` is free to claim (note: unscoped `aibridge` returns 404 on `GET` too, but fails on `PUT` because `ai-bridge` already exists — always check hyphenated variants as well):
+An `E404` response means `ai-bridge-router` is free to claim (note: unscoped `aibridge` returns 404 on `GET` too, but fails on `PUT` because `ai-bridge` already exists — always check hyphenated variants as well):
 
 ![npm view aibridge confirming 404 availability](images/npm-guide/02-name-available.png)
 
@@ -91,8 +91,8 @@ npm publish --access public
 ## Step 5 — Verify the live package & GitHub release
 
 ```bash
-npm view aibridge-local version bin dist.tarball
-npm i -g aibridge-local
+npm view ai-bridge-router version bin dist.tarball
+npm i -g ai-bridge-router
 aibridge --version
 ```
 
