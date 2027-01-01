@@ -19,7 +19,6 @@ import {
   ErrorPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
-  WebSpeechDictationAdapter,
   WebSpeechSynthesisAdapter,
   useAuiState,
   useLocalRuntime,
@@ -80,6 +79,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, getApiBase } from "@/lib/api";
+import { TinyAsrDictationAdapter } from "@/lib/tinyasr-dictation";
 import {
   CappedImageAttachmentAdapter,
   CodeAwareTextAttachmentAdapter,
@@ -1394,12 +1394,13 @@ function ChatThreadInner({
   const [connecting, setConnecting] = useState(false);
   const [connectNotice, setConnectNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [dictationStatus, setDictationStatus] = useState<string | null>(null);
 
   const speechSupported =
     typeof window !== "undefined" && "speechSynthesis" in window;
   const dictationSupported = useMemo(() => {
     try {
-      return WebSpeechDictationAdapter.isSupported();
+      return TinyAsrDictationAdapter.isSupported();
     } catch {
       return false;
     }
@@ -1968,10 +1969,13 @@ function ChatThreadInner({
   const dictationAdapter = useMemo(
     () =>
       dictationSupported
-        ? new WebSpeechDictationAdapter({
-            continuous: true,
-            interimResults: true,
-            language: typeof navigator !== "undefined" ? navigator.language || "en-US" : "en-US",
+        ? new TinyAsrDictationAdapter({
+            language: typeof navigator !== "undefined" ? navigator.language || "en" : "en",
+            onStatusText: (text) => setDictationStatus(text),
+            onError: (msg) => {
+              setToast(msg);
+              setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 5000);
+            },
           })
         : undefined,
     [dictationSupported],
@@ -2286,12 +2290,13 @@ function ChatThreadInner({
                         )}
                       </ComposerPrimitive.Attachments>
 
-                      {/* Native live dictation interim transcript */}
+                      {/* Live local TinyASR dictation status */}
                       <AuiIf condition={(s) => s.composer.dictation != null}>
                         <div className="mb-2 flex items-center gap-2 rounded-[8px] bg-secondary px-2.5 py-1.5 text-[12px] text-foreground">
                           <span className="size-1.5 rounded-full bg-[var(--bad-text)] animate-pulse" />
-                          <span className="font-medium">Listening</span>
-                          <ComposerPrimitive.DictationTranscript className="truncate text-muted-foreground italic" />
+                          <span className="font-medium truncate">
+                            {dictationStatus ?? "Listening… click Stop to transcribe locally"}
+                          </span>
                         </div>
                       </AuiIf>
 
@@ -2385,7 +2390,9 @@ function ChatThreadInner({
                                       <Mic className="size-[17px]" strokeWidth={1.65} />
                                     </ComposerPrimitive.Dictate>
                                   </TooltipTrigger>
-                                  <TooltipContent side="top">Voice dictation</TooltipContent>
+                                  <TooltipContent side="top">
+                                    Voice dictation (local TinyASR)
+                                  </TooltipContent>
                                 </Tooltip>
                               </AuiIf>
                               <AuiIf condition={(s) => s.composer.dictation != null}>

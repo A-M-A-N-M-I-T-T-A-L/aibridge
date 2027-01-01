@@ -427,6 +427,26 @@ export const api = {
       }),
     }),
 
+  asrStatus: (language = "en") =>
+    req<{
+      engine: "tinyasr";
+      available: boolean;
+      downloaded: boolean;
+      model: string;
+      language: string;
+      cacheDir: string;
+      downloading: boolean;
+      error?: string;
+    }>(`/api/asr/status?language=${encodeURIComponent(language)}`),
+  transcribe: (audioBase64: string, sampleRate = 16000, language = "en") =>
+    req<{ ok: boolean; text: string; elapsedMs: number; model: string; language: string }>(
+      "/api/transcribe",
+      {
+        method: "POST",
+        body: JSON.stringify({ audioBase64, sampleRate, language }),
+      },
+    ),
+
   // Tasks
   tasks: () => req<{ tasks: TaskSummary[] }>("/api/tasks"),
   task: (id: string) =>

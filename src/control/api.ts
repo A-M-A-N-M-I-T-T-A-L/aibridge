@@ -43,6 +43,7 @@ import {
   searchWorkspaceFiles,
   writeWorkspaceFile,
 } from "./agent-tools.js";
+import { TinyAsrService } from "./asr.js";
 import {
   createChat,
   createProject,
@@ -1270,6 +1271,36 @@ export function registerControlApi(
     return { ok: true };
   });
 
+  // ── Local TinyASR voice dictation ────────────────────────────────────────
+  const asr = new TinyAsrService();
+  fastify.get("/api/asr/status", { onRequest: check }, async (req) => {
+    const q = (req.query as { language?: string } | undefined)?.language;
+    return asr.status(typeof q === "string" && q.trim() ? q.trim() : "en");
+  });
+  fastify.post("/api/transcribe", { onRequest: check, bodyLimit: 16 * 1024 * 1024 }, async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      audioBase64?: unknown;
+      sampleRate?: unknown;
+      language?: unknown;
+      beam?: unknown;
+      keyterms?: unknown;
+    };
+    if (typeof body.audioBase64 !== "string" || !body.audioBase64.trim()) {
+      return reply.code(400).send({ error: "audioBase64 is required" });
+    }
+    const sampleRate = typeof body.sampleRate === "number" && Number.isFinite(body.sampleRate) ? body.sampleRate : 16_000;
+    const language = typeof body.language === "string" && body.language.trim() ? body.language.trim() : "en";
+    const beam = typeof body.beam === "number" ? body.beam : undefined;
+    const keyterms = Array.isArray(body.keyterms) ? body.keyterms.filter((k): k is string => typeof k === "string") : undefined;
+    try {
+      return await asr.transcribe({ audioBase64: body.audioBase64, sampleRate, language, beam, keyterms });
+    } catch (err) {
+      const msg = (err as Error).message;
+      const isBadInput = /empty|invalid base64|exceeds|PCM16/i.test(msg);
+      return reply.code(isBadInput ? 400 : 503).send({ error: msg });
+    }
+  });
+
   // ── WebSocket event stream ───────────────────────────────────────────────
   const wss = new WebSocketServer({ noServer: true });
   const onUpgrade = (req: import("node:http").IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => {
@@ -1297,6 +1328,7 @@ export function registerControlApi(
 
   return {
     close: () => {
+      void asr.close();
       fastify.server.off("upgrade", onUpgrade);
       wss.close();
     },
