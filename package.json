@@ -1,6 +1,6 @@
 {
   "name": "ai-bridge-router",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Use popular AI chat websites (Qwen, Z.ai GLM, DeepSeek, Meta AI, Kimi, ...) as an OpenAI-compatible local API. Handles browser login, session capture and automatic re-authentication.",
   "type": "module",
   "license": "MIT",
