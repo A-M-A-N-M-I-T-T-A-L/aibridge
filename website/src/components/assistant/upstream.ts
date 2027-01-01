@@ -20,8 +20,13 @@ export type Upstream =
 
 export const LOCAL_ORIGIN = "http://127.0.0.1:8787";
 const LOCAL_CHAT_URL = `${LOCAL_ORIGIN}/v1/chat/completions`;
-const FALLBACK_CHAT_URL = "https://text.pollinations.ai/openai";
+export const FALLBACK_CHAT_URL = "https://text.pollinations.ai/openai";
 const PROBE_TIMEOUT_MS = 3000;
+
+export const FALLBACK_UPSTREAM: Upstream = {
+  state: "fallback",
+  chatUrl: FALLBACK_CHAT_URL,
+};
 
 /** Preferred model ids in the user's local gateway, then any qwen id, then first. */
 const MODEL_PREFERENCE = [

@@ -421,10 +421,10 @@ privacy:      &lbrace; logPrompts: false, redact: ["authorization", "cookie", "s
             </div>
             <div class="doc-prose" data-reveal>
               <p>
-                Click <strong>Ask docs</strong> in the bottom-right corner to check whether your local gateway is running first. Run <code>aibridge serve</code> and it answers through your own captured sessions; with no gateway listening, it falls back to a public keyless endpoint.
+                Click <strong>Ask docs</strong> in the bottom-right corner to chat with the public keyless fallback right away — opening the widget never probes your machine automatically.
               </p>
               <p>
-                <strong>About the browser permission prompt:</strong> when you open Ask docs, your browser may ask to <em>"Access other apps and services on this device"</em>. That check is only for reaching <code>127.0.0.1:8787</code> on your own machine. You can safely <strong>deny / block</strong> that permission — nothing else on this site requires it, and Ask docs automatically switches to the public fallback.
+                <strong>Optional local gateway:</strong> run <code>aibridge serve</code> and click <strong>Connect local gateway</strong> inside the panel if you want Ask docs to answer through your own captured sessions on <code>127.0.0.1:8787</code>. Only that click triggers the browser's <em>"Access other apps and services on this device"</em> prompt; skipping or denying it simply keeps using the public fallback.
               </p>
             </div>
             <div class="install mt-5" data-reveal>

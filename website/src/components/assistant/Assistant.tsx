@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { AssistantText } from "./renderer";
 import {
+  FALLBACK_UPSTREAM,
   OFFLINE_NOTE,
   StreamAborted,
   streamChat,
@@ -49,14 +50,16 @@ let nextId = 1;
 
 export default function Assistant() {
   const [open, setOpen] = useState(false);
-  const [upstream, setUpstream] = useState<Upstream | null>(null);
+  const [upstream, setUpstream] = useState<Upstream>(FALLBACK_UPSTREAM);
+  const [connectingLocal, setConnectingLocal] = useState(false);
+  const [localResult, setLocalResult] = useState<"connected" | "unavailable" | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
 
   const busyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
-  const upstreamRef = useRef<Upstream | null>(null);
+  const upstreamRef = useRef<Upstream>(FALLBACK_UPSTREAM);
   const messagesRef = useRef<Msg[]>([]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -87,21 +90,31 @@ export default function Assistant() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    if (upstreamRef.current !== null) return;
-    let alive = true;
-    (async () => {
-      setUpstream(null);
+  async function connectLocalGateway() {
+    if (connectingLocal || busyRef.current) return;
+    setConnectingLocal(true);
+    setLocalResult(null);
+    try {
       const found = await probeUpstream();
-      if (!alive) return;
-      setUpstream(found);
-      upstreamRef.current = found;
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [open]);
+      if (found.state === "local") {
+        setUpstream(found);
+        upstreamRef.current = found;
+        setLocalResult("connected");
+      } else {
+        setUpstream(FALLBACK_UPSTREAM);
+        upstreamRef.current = FALLBACK_UPSTREAM;
+        setLocalResult("unavailable");
+      }
+    } finally {
+      setConnectingLocal(false);
+    }
+  }
+
+  function usePublicFallback() {
+    setUpstream(FALLBACK_UPSTREAM);
+    upstreamRef.current = FALLBACK_UPSTREAM;
+    setLocalResult(null);
+  }
 
   useEffect(() => {
     if (open) return;
@@ -137,12 +150,7 @@ export default function Assistant() {
     let acc = "";
 
     try {
-      let up = upstreamRef.current;
-      if (up === null) {
-        up = await probeUpstream();
-        setUpstream(up);
-        upstreamRef.current = up;
-      }
+      const up = upstreamRef.current;
 
       if (up.state === "none") {
         patchLast({ content: OFFLINE_NOTE, note: true });
@@ -200,8 +208,10 @@ export default function Assistant() {
       { id: nextId++, role: "assistant", content: "" },
     ];
     messagesRef.current = next;
-    setUpstream(null);
-    upstreamRef.current = null;
+    if (upstreamRef.current.state === "none") {
+      setUpstream(FALLBACK_UPSTREAM);
+      upstreamRef.current = FALLBACK_UPSTREAM;
+    }
     setMessages(next);
     void respond();
   }
@@ -215,20 +225,19 @@ export default function Assistant() {
     abortRef.current?.abort();
   }
 
-  const status =
-    upstream === null
-      ? { label: "Checking gateway...", aria: "Scanning for an upstream" }
-      : upstream.state === "local"
+  const status = connectingLocal
+    ? { label: "Checking gateway...", aria: "Checking for a local aibridge gateway" }
+    : upstream.state === "local"
+      ? {
+          label: `Local gateway (${upstream.model})`,
+          aria: "Local aibridge gateway is answering",
+        }
+      : upstream.state === "fallback"
         ? {
-            label: `Local gateway (${upstream.model})`,
-            aria: "Local aibridge gateway is answering",
+            label: "Public fallback",
+            aria: "Using the public fallback model",
           }
-        : upstream.state === "fallback"
-          ? {
-              label: "Public fallback",
-              aria: "Using the public fallback model",
-            }
-          : { label: "Offline", aria: "No upstream available" };
+        : { label: "Offline", aria: "No upstream available" };
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -279,10 +288,49 @@ export default function Assistant() {
           ref={scrollRef}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
         >
-          <div className="mb-3 rounded-md border border-rule bg-paper-2 px-3 py-2 text-xs leading-[1.55] text-dim transition-opacity duration-200">
-            <strong className="font-medium text-ink">Local device permission:</strong>{" "}
-            Ask docs checks if <code className="font-mono text-[11px] text-ink">aibridge serve</code> is running on <code className="font-mono text-[11px] text-ink">127.0.0.1:8787</code> so it can use your own sessions. You may safely{" "}
-            <strong className="font-medium text-ink">deny / block</strong> it — denying only stops local-gateway lookup, and Ask docs automatically uses the public fallback.
+          <div className="mb-3 rounded-md border border-rule bg-paper-2 px-3 py-2.5 text-xs leading-[1.55] text-dim transition-colors duration-200">
+            {upstream.state === "local" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="font-medium text-ink">Connected locally:</strong>{" "}
+                  answering via <code className="font-mono text-[11px] text-ink">127.0.0.1:8787</code> ({upstream.model}).
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={usePublicFallback}
+                  disabled={busy}
+                  className="h-7 rounded-md border-rule-2 bg-paper-pure px-2.5 font-display text-[11px] font-medium text-ink hover:border-signal hover:text-signal"
+                >
+                  Use public fallback
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <p className="m-0">
+                  <strong className="font-medium text-ink">Optional local gateway:</strong>{" "}
+                  Ask docs uses the public fallback by default, so opening it never asks for local-device access. Click below to use your own <code className="font-mono text-[11px] text-ink">aibridge serve</code> session on <code className="font-mono text-[11px] text-ink">127.0.0.1:8787</code> (your browser will ask permission; denying only skips local lookup).
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void connectLocalGateway()}
+                    disabled={connectingLocal || busy}
+                    className="h-7 rounded-md border-rule-2 bg-paper-pure px-2.5 font-display text-[11px] font-medium text-ink transition-colors hover:border-signal hover:text-signal"
+                  >
+                    {connectingLocal ? "Checking 127.0.0.1:8787…" : "Connect local gateway"}
+                  </Button>
+                  {localResult === "unavailable" ? (
+                    <span className="text-[11px] text-dim">
+                      No local gateway reached (or access denied). Staying on public fallback.
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            )}
           </div>
 
           <div role="log" aria-label="Assistant transcript">
