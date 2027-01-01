@@ -14,6 +14,8 @@ Capture your existing browser login once, and `aibridge` exposes it as a local O
 - **Beta / experimental (5, listed last everywhere):** Qwen, Z.ai GLM, ChatGPT, Perplexity, GitHub Copilot
 - **Links:** [Docs & live overview](https://a-m-a-n-m-i-t-t-a-l.github.io/aibridge) · [GitHub](https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge) · [Wire research](research/Research.md)
 
+![aibridge 18-second launch demo](docs/images/launch.gif)
+
 ![aibridge dashboard — light mode overview](docs/images/dashboard-overview.png)
 
 ## Quickstart
