@@ -218,6 +218,7 @@
   }
 
   .topnav a {
+    position: relative;
     font-family: var(--font-display);
     font-weight: 500;
     font-size: var(--text-sm);
@@ -226,11 +227,15 @@
     white-space: nowrap;
     padding: var(--space-2xs) 0;
     border-bottom: 2px solid transparent;
-    transition: color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
+    transition: color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
   }
 
   .topnav a:hover {
     color: var(--color-ink);
+  }
+
+  .topnav a:active {
+    transform: translateY(1px);
   }
 
   .topnav a.is-active {
@@ -1466,12 +1471,25 @@
     text-decoration: none;
     padding: var(--space-2xs) var(--space-sm);
     border-left: 2px solid var(--color-rule);
-    transition: color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
+    border-radius: 0 4px 4px 0;
+    transition:
+      color var(--dur-short) var(--ease-out),
+      border-color var(--dur-short) var(--ease-out),
+      background-color var(--dur-short) var(--ease-out),
+      transform var(--dur-micro) var(--ease-out);
   }
 
   .toc-aside a:hover {
     color: var(--color-accent);
+    border-left-color: var(--color-accent-2);
+    background-color: var(--color-paper-2);
+  }
+
+  .toc-aside a.is-active {
+    color: var(--color-accent);
     border-left-color: var(--color-accent);
+    background-color: var(--color-accent-wash);
+    font-weight: 600;
   }
 
   @media (min-width: 1060px) {
@@ -1844,6 +1862,11 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .topnav a,
+    .toc-aside a {
+      transition: none;
+    }
+
     .js [data-reveal],
     .js [data-rise] {
       opacity: 1;

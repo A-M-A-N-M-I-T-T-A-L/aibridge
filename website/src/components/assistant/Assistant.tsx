@@ -279,6 +279,12 @@ export default function Assistant() {
           ref={scrollRef}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
         >
+          <div className="mb-3 rounded-md border border-rule bg-paper-2 px-3 py-2 text-xs leading-[1.55] text-dim transition-opacity duration-200">
+            <strong className="font-medium text-ink">Local device permission:</strong>{" "}
+            Ask docs checks if <code className="font-mono text-[11px] text-ink">aibridge serve</code> is running on <code className="font-mono text-[11px] text-ink">127.0.0.1:8787</code> so it can use your own sessions. You may safely{" "}
+            <strong className="font-medium text-ink">deny / block</strong> it — denying only stops local-gateway lookup, and Ask docs automatically uses the public fallback.
+          </div>
+
           <div role="log" aria-label="Assistant transcript">
             {messages.length === 0 ? (
               <div className="mt-1 mb-4 flex flex-col items-start gap-2">

@@ -2,6 +2,12 @@
 
 **Turn AI chat websites into OpenAI-compatible local APIs.**
 
+> **Install note (`-g` matters):** npm's sidebar shows `npm i ai-bridge-router` without `-g`, which installs locally so bare `aibridge` won't be recognized on your `PATH`.
+>
+> - **Recommended (global CLI):** `npm i -g ai-bridge-router` — then run `aibridge` anywhere.
+> - **Without `-g`:** run `npx --package ai-bridge-router aibridge` (or `npx aibridge` inside the project where you installed it).
+> - **As a library:** `npm i ai-bridge-router` and `import { ... } from "ai-bridge-router"`.
+
 Capture your existing browser login once, and `aibridge` exposes it as a local OpenAI endpoint on `127.0.0.1:8787` — with an interactive **Ink TUI**, an offline **web dashboard** (`/ui`), **Auto Router**, **reasoning effort controls**, and **24 built-in workspace tools** (including synchronous PowerShell/shell execution for creating Excel, PDF, and Word files).
 
 - **Live-verified (10):** LongCat, DeepSeek, Gemini, Xiaomi MiMo, Kimi, Grok, Claude, Tencent AI Studio, Mistral, Meta AI

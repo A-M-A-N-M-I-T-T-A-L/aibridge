@@ -61,7 +61,6 @@ const providers = b('/providers');
         </a>
         <nav class="topnav" aria-label="Site">
           <a href={providers} class:list={[active === 'providers' && 'is-active']}>Providers</a>
-          <a href={`${docs}#quickstart`} class="nav-quick">Quickstart</a>
           <a href={docs} class:list={[active === 'docs' && 'is-active']}>Docs</a>
           <a href={REPO_URL}>GitHub</a>
           <a class="nav-key" href={`${docs}#quickstart`}>Install CLI</a>
@@ -159,6 +158,57 @@ const providers = b('/providers');
             sync();
           }, { rootMargin: '120px' }).observe(el);
         });
+      })();
+    </script>
+    <script is:inline>
+      (function () {
+        var links = Array.prototype.slice.call(document.querySelectorAll('.toc-aside a[href^="#"]'));
+        if (!links.length) return;
+        var map = links.map(function (a) {
+          var id = a.getAttribute('href').slice(1);
+          return { link: a, target: document.getElementById(id) };
+        }).filter(function (x) { return Boolean(x.target); });
+        if (!map.length) return;
+
+        var activeId = null;
+        var setActive = function (id) {
+          if (id === activeId) return;
+          activeId = id;
+          map.forEach(function (x) {
+            var isOn = x.target.id === id;
+            x.link.classList.toggle('is-active', isOn);
+            if (isOn) x.link.setAttribute('aria-current', 'location');
+            else x.link.removeAttribute('aria-current');
+          });
+        };
+
+        var update = function () {
+          var offset = 132;
+          var current = map[0].target.id;
+          for (var i = 0; i < map.length; i++) {
+            if (map[i].target.getBoundingClientRect().top - offset <= 0) {
+              current = map[i].target.id;
+            }
+          }
+          if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+            current = map[map.length - 1].target.id;
+          }
+          setActive(current);
+        };
+
+        var ticking = false;
+        var onScroll = function () {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(function () {
+            ticking = false;
+            update();
+          });
+        };
+
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', onScroll, { passive: true });
+        update();
       })();
     </script>
   </body>
