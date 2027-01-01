@@ -317,8 +317,8 @@ describe("daemon control plane", () => {
 
     const toolsRes = await daemon.fastify.inject({ method: "GET", url: "/api/agent/tools", headers: h });
     expect(toolsRes.statusCode).toBe(200);
-    expect(toolsRes.json().tools.length).toBe(12);
-    expect(toolsRes.json().toolMeta.length).toBe(12);
+    expect(toolsRes.json().tools.length).toBe(24);
+    expect(toolsRes.json().toolMeta.length).toBe(24);
 
     const writeRes = await daemon.fastify.inject({
       method: "PUT", url: "/api/agent/file", headers: h,

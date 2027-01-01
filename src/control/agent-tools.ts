@@ -2,10 +2,11 @@
  * Workspace-scoped PC file editing & task tools for the dashboard AI Chat
  * and /api/agent/* control routes.
  */
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { TaskManager } from "./tasks.js";
+import { terminateProcessTree, type TaskManager } from "./tasks.js";
 import type { McpManager } from "./mcp.js";
 import { createMemory, deleteMemory, getEffectiveMemories, listMemories } from "./memory.js";
 import { getSkill, listSkills } from "./skills.js";
@@ -36,6 +37,14 @@ const MAX_READ_BYTES = 200 * 1024;
 const MAX_SEARCH_MATCHES = 100;
 const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_LIST_ENTRIES = 1000;
+const DEFAULT_GLOB_RESULTS = 200;
+const MAX_GLOB_RESULTS = 1000;
+const MAX_INFO_LINE_COUNT_BYTES = 2 * 1024 * 1024;
+const MAX_BINARY_WRITE_BYTES = 10 * 1024 * 1024;
+const MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
+const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const MAX_COMMAND_TIMEOUT_MS = 120_000;
+const ENV_PROBE_TIMEOUT_MS = 5_000;
 
 function isSecretSegment(segment: string): boolean {
   const lower = segment.toLowerCase();
@@ -357,6 +366,7 @@ export async function editWorkspaceFile(
   relPath: string,
   target: string,
   replacement: string,
+  replaceAll = true,
 ): Promise<{ ok: true; path: string; replacements: number; diffPreview: string }> {
   if (!relPath) throw new AgentToolError("path is required", 400);
   if (typeof target !== "string" || !target.length) {
@@ -373,12 +383,24 @@ export async function editWorkspaceFile(
     throw new AgentToolError(`file '${relPath}' not found`, 404);
   }
 
-  const parts = oldContent.split(target);
-  const replacements = parts.length - 1;
-  if (replacements === 0) {
-    throw new AgentToolError(`target text not found in '${relPath}'`, 400);
+  let replacements: number;
+  let nextContent: string;
+  if (replaceAll) {
+    const parts = oldContent.split(target);
+    replacements = parts.length - 1;
+    if (replacements === 0) {
+      throw new AgentToolError(`target text not found in '${relPath}'`, 400);
+    }
+    nextContent = parts.join(replacement);
+  } else {
+    const idx = oldContent.indexOf(target);
+    if (idx === -1) {
+      throw new AgentToolError(`target text not found in '${relPath}'`, 400);
+    }
+    replacements = 1;
+    nextContent = oldContent.slice(0, idx) + replacement + oldContent.slice(idx + target.length);
   }
-  const nextContent = parts.join(replacement);
+
   await fsp.writeFile(abs, nextContent, "utf8");
   return {
     ok: true,
@@ -485,6 +507,691 @@ export async function searchWorkspaceFiles(
   return { query, path: toRelPosix(root, absStart), matches, truncated };
 }
 
+function escapeRegExpChar(ch: string): string {
+  return /[.+^$()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
+}
+
+/** Convert a simple POSIX glob (`*`, `**`, `?`, `{a,b}`) into an anchored RegExp. */
+export function globToRegExp(pattern: string): RegExp {
+  const norm = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  let re = "^";
+  for (let i = 0; i < norm.length; i++) {
+    const ch = norm[i]!;
+    if (ch === "*") {
+      if (norm[i + 1] === "*") {
+        if (norm[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 2;
+        } else {
+          re += ".*";
+          i += 1;
+        }
+      } else {
+        re += "[^/]*";
+      }
+    } else if (ch === "?") {
+      re += "[^/]";
+    } else if (ch === "{") {
+      const close = norm.indexOf("}", i + 1);
+      if (close > i) {
+        const alts = norm
+          .slice(i + 1, close)
+          .split(",")
+          .map((part) => part.split("").map(escapeRegExpChar).join(""));
+        re += `(?:${alts.join("|")})`;
+        i = close;
+      } else {
+        re += "\\{";
+      }
+    } else {
+      re += escapeRegExpChar(ch);
+    }
+  }
+  re += "$";
+  return new RegExp(re, process.platform === "win32" ? "i" : "");
+}
+
+export async function globWorkspaceFiles(
+  root: string,
+  pattern: string,
+  relPath = "",
+  maxResults = DEFAULT_GLOB_RESULTS,
+): Promise<{ path: string; pattern: string; matches: FileEntry[]; truncated: boolean }> {
+  if (typeof pattern !== "string" || !pattern.trim()) {
+    throw new AgentToolError("pattern is required", 400);
+  }
+  const absStart = resolveSafePath(root, relPath);
+  const limit = Math.max(1, Math.min(MAX_GLOB_RESULTS, Number.isFinite(maxResults) ? Math.floor(maxResults) : DEFAULT_GLOB_RESULTS));
+  const allowedSkipDirs = isExplicitlyTargetedSkipDir(root, relPath);
+  for (const seg of pattern.replace(/\\/g, "/").split("/")) {
+    if (SKIP_DIRS.has(seg)) allowedSkipDirs.add(seg);
+  }
+  const regex = globToRegExp(pattern);
+
+  let stat: fs.Stats;
+  try {
+    stat = await fsp.stat(absStart);
+  } catch {
+    throw new AgentToolError(`path '${relPath || "."}' does not exist`, 404);
+  }
+  if (!stat.isDirectory()) {
+    throw new AgentToolError(`path '${relPath || "."}' is not a directory`, 400);
+  }
+
+  const matches: FileEntry[] = [];
+  let truncated = false;
+
+  const walk = async (dir: string): Promise<void> => {
+    if (matches.length >= limit) { truncated = true; return; }
+    let dirents: fs.Dirent[];
+    try {
+      dirents = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    dirents.sort((a, b) => a.name.localeCompare(b.name));
+    for (const d of dirents) {
+      if (matches.length >= limit) { truncated = true; return; }
+      if (isSecretSegment(d.name)) continue;
+      if (d.isDirectory() && SKIP_DIRS.has(d.name) && !allowedSkipDirs.has(d.name)) continue;
+      const absChild = path.join(dir, d.name);
+      let childStat: fs.Stats;
+      try {
+        childStat = await fsp.lstat(absChild);
+      } catch {
+        continue;
+      }
+      if (childStat.isSymbolicLink()) continue;
+      const relToStart = path.relative(absStart, absChild).split(path.sep).join("/");
+      const isDir = childStat.isDirectory();
+      if (regex.test(relToStart)) {
+        matches.push({
+          path: toRelPosix(root, absChild),
+          name: d.name,
+          type: isDir ? "dir" : "file",
+          size: isDir ? 0 : childStat.size,
+          mtimeMs: childStat.mtimeMs,
+        });
+      }
+      if (isDir) await walk(absChild);
+    }
+  };
+
+  await walk(absStart);
+  return { path: toRelPosix(root, absStart), pattern, matches, truncated };
+}
+
+export async function getWorkspaceFileInfo(
+  root: string,
+  relPath: string,
+): Promise<{
+  path: string;
+  exists: boolean;
+  type?: "file" | "dir" | "symlink" | "other";
+  size?: number;
+  mtimeMs?: number;
+  extension?: string;
+  isBinary?: boolean;
+  lineCount?: number;
+}> {
+  if (!relPath) throw new AgentToolError("path is required", 400);
+  const abs = resolveSafePath(root, relPath);
+  const rel = toRelPosix(root, abs);
+  let stat: fs.Stats;
+  try {
+    stat = await fsp.lstat(abs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { path: rel, exists: false };
+    }
+    throw new AgentToolError(`cannot stat '${relPath}': ${(err as Error).message}`, 400);
+  }
+
+  const type = stat.isFile()
+    ? "file"
+    : stat.isDirectory()
+      ? "dir"
+      : stat.isSymbolicLink()
+        ? "symlink"
+        : "other";
+  const info: {
+    path: string;
+    exists: boolean;
+    type: "file" | "dir" | "symlink" | "other";
+    size: number;
+    mtimeMs: number;
+    extension: string;
+    isBinary?: boolean;
+    lineCount?: number;
+  } = {
+    path: rel,
+    exists: true,
+    type,
+    size: type === "dir" ? 0 : stat.size,
+    mtimeMs: stat.mtimeMs,
+    extension: type === "file" ? path.extname(abs).toLowerCase() : "",
+  };
+
+  if (type === "file") {
+    try {
+      if (stat.size <= MAX_INFO_LINE_COUNT_BYTES) {
+        const buf = await fsp.readFile(abs);
+        const binary = buf.subarray(0, Math.min(buf.length, 4096)).includes(0);
+        info.isBinary = binary;
+        if (!binary) {
+          info.lineCount = buf.length === 0 ? 0 : buf.toString("utf8").split(/\r?\n/).length;
+        }
+      } else {
+        const fh = await fsp.open(abs, "r");
+        try {
+          const head = Buffer.alloc(4096);
+          const { bytesRead } = await fh.read(head, 0, 4096, 0);
+          info.isBinary = head.subarray(0, bytesRead).includes(0);
+        } finally {
+          await fh.close();
+        }
+      }
+    } catch {
+      /* metadata-only fallback */
+    }
+  }
+
+  return info;
+}
+
+export async function createWorkspaceDirectory(
+  root: string,
+  relPath: string,
+): Promise<{ ok: true; path: string; created: boolean }> {
+  if (!relPath) throw new AgentToolError("path is required", 400);
+  const abs = resolveSafePath(root, relPath);
+  const existed = fs.existsSync(abs);
+  await fsp.mkdir(abs, { recursive: true });
+  resolveSafePath(root, relPath);
+  return { ok: true, path: toRelPosix(root, abs), created: !existed };
+}
+
+export async function deleteWorkspacePath(
+  root: string,
+  relPath: string,
+  recursive = false,
+): Promise<{ ok: true; path: string; type: string; deleted: true }> {
+  if (!relPath) throw new AgentToolError("path is required", 400);
+  const absRoot = path.resolve(root);
+  const abs = resolveSafePath(root, relPath);
+  if (abs === absRoot) throw new AgentToolError("refusing to delete workspace root", 400);
+
+  let stat: fs.Stats;
+  try {
+    stat = await fsp.lstat(abs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new AgentToolError(`path '${relPath}' not found`, 404);
+    }
+    throw new AgentToolError(`cannot delete '${relPath}': ${(err as Error).message}`, 400);
+  }
+
+  if (stat.isDirectory() && !stat.isSymbolicLink()) {
+    if (recursive) {
+      await fsp.rm(abs, { recursive: true, force: false });
+    } else {
+      try {
+        await fsp.rmdir(abs);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === "ENOTEMPTY" || code === "EEXIST") {
+          throw new AgentToolError(`directory '${relPath}' is not empty; pass recursive: true to delete it`, 400);
+        }
+        throw new AgentToolError(`failed to delete directory '${relPath}': ${(err as Error).message}`, 400);
+      }
+    }
+    return { ok: true, path: toRelPosix(root, abs), type: "dir", deleted: true };
+  }
+
+  await fsp.unlink(abs);
+  return { ok: true, path: toRelPosix(root, abs), type: stat.isSymbolicLink() ? "symlink" : "file", deleted: true };
+}
+
+async function copyDirSafe(absRoot: string, srcDir: string, dstDir: string): Promise<void> {
+  await fsp.mkdir(dstDir, { recursive: true });
+  const dirents = await fsp.readdir(srcDir, { withFileTypes: true });
+  for (const d of dirents) {
+    if (isSecretSegment(d.name)) continue;
+    const srcChild = path.join(srcDir, d.name);
+    const dstChild = path.join(dstDir, d.name);
+    const relSrc = path.relative(absRoot, srcChild);
+    if (relSrc && hasSecretSegment(relSrc)) continue;
+    let st: fs.Stats;
+    try {
+      st = await fsp.lstat(srcChild);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) {
+      await copyDirSafe(absRoot, srcChild, dstChild);
+    } else if (st.isFile()) {
+      await fsp.copyFile(srcChild, dstChild);
+    }
+  }
+}
+
+export async function copyWorkspacePath(
+  root: string,
+  sourceRel: string,
+  destRel: string,
+  overwrite = false,
+): Promise<{ ok: true; source: string; destination: string; type: "file" | "dir"; copied: true }> {
+  if (!sourceRel || !destRel) throw new AgentToolError("source and destination are required", 400);
+  const absRoot = path.resolve(root);
+  const absSrc = resolveSafePath(root, sourceRel);
+  const absDst = resolveSafePath(root, destRel);
+  if (absSrc === absRoot) throw new AgentToolError("refusing to copy workspace root", 400);
+  if (absDst === absRoot) throw new AgentToolError("refusing to overwrite workspace root", 400);
+  if (absSrc === absDst) throw new AgentToolError("source and destination are identical", 400);
+
+  let srcStat: fs.Stats;
+  try {
+    srcStat = await fsp.lstat(absSrc);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new AgentToolError(`source '${sourceRel}' not found`, 404);
+    }
+    throw new AgentToolError(`cannot access '${sourceRel}': ${(err as Error).message}`, 400);
+  }
+  if (srcStat.isSymbolicLink()) throw new AgentToolError("copying symlinks is not supported", 400);
+
+  if (srcStat.isDirectory() && !escapesRoot(absSrc, absDst)) {
+    throw new AgentToolError("cannot copy a directory into itself", 400);
+  }
+
+  let dstExists = false;
+  try {
+    await fsp.lstat(absDst);
+    dstExists = true;
+  } catch {
+    dstExists = false;
+  }
+  if (dstExists && !overwrite) {
+    throw new AgentToolError(`destination '${destRel}' already exists; pass overwrite: true to replace it`, 409);
+  }
+
+  await fsp.mkdir(path.dirname(absDst), { recursive: true });
+  resolveSafePath(root, destRel);
+
+  if (srcStat.isDirectory()) {
+    if (dstExists && overwrite) await fsp.rm(absDst, { recursive: true, force: true });
+    await copyDirSafe(absRoot, absSrc, absDst);
+    return { ok: true, source: toRelPosix(root, absSrc), destination: toRelPosix(root, absDst), type: "dir", copied: true };
+  }
+
+  await fsp.copyFile(absSrc, absDst);
+  return { ok: true, source: toRelPosix(root, absSrc), destination: toRelPosix(root, absDst), type: "file", copied: true };
+}
+
+export async function moveWorkspacePath(
+  root: string,
+  sourceRel: string,
+  destRel: string,
+  overwrite = false,
+): Promise<{ ok: true; source: string; destination: string; moved: boolean }> {
+  if (!sourceRel || !destRel) throw new AgentToolError("source and destination are required", 400);
+  const absRoot = path.resolve(root);
+  const absSrc = resolveSafePath(root, sourceRel);
+  const absDst = resolveSafePath(root, destRel);
+  if (absSrc === absRoot) throw new AgentToolError("refusing to move workspace root", 400);
+  if (absDst === absRoot) throw new AgentToolError("refusing to overwrite workspace root", 400);
+  if (absSrc === absDst) {
+    return { ok: true, source: toRelPosix(root, absSrc), destination: toRelPosix(root, absDst), moved: false };
+  }
+
+  let srcStat: fs.Stats;
+  try {
+    srcStat = await fsp.lstat(absSrc);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new AgentToolError(`source '${sourceRel}' not found`, 404);
+    }
+    throw new AgentToolError(`cannot access '${sourceRel}': ${(err as Error).message}`, 400);
+  }
+  if (srcStat.isDirectory() && !escapesRoot(absSrc, absDst)) {
+    throw new AgentToolError("cannot move a directory into itself", 400);
+  }
+
+  let dstExists = false;
+  try {
+    await fsp.lstat(absDst);
+    dstExists = true;
+  } catch {
+    dstExists = false;
+  }
+  if (dstExists && !overwrite) {
+    throw new AgentToolError(`destination '${destRel}' already exists; pass overwrite: true to replace it`, 409);
+  }
+
+  await fsp.mkdir(path.dirname(absDst), { recursive: true });
+  resolveSafePath(root, destRel);
+
+  if (dstExists && overwrite) {
+    await fsp.rm(absDst, { recursive: true, force: true });
+  }
+  try {
+    await fsp.rename(absSrc, absDst);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EXDEV") {
+      await copyWorkspacePath(root, sourceRel, destRel, overwrite);
+      await deleteWorkspacePath(root, sourceRel, true);
+    } else {
+      throw new AgentToolError(`failed to move '${sourceRel}' to '${destRel}': ${(err as Error).message}`, 400);
+    }
+  }
+  return { ok: true, source: toRelPosix(root, absSrc), destination: toRelPosix(root, absDst), moved: true };
+}
+
+export async function writeWorkspaceBinaryFile(
+  root: string,
+  relPath: string,
+  base64Input: string,
+): Promise<{ ok: true; path: string; bytes: number; created: boolean }> {
+  if (!relPath) throw new AgentToolError("path is required", 400);
+  if (typeof base64Input !== "string") throw new AgentToolError("base64 must be a string", 400);
+  const abs = resolveSafePath(root, relPath);
+
+  const stripped = base64Input.replace(/^data:[^;,]+;base64,/i, "").replace(/\s+/g, "");
+  if (stripped.length % 4 !== 0 || (stripped.length > 0 && !/^[A-Za-z0-9+/]*={0,2}$/.test(stripped))) {
+    throw new AgentToolError("invalid base64 content", 400);
+  }
+  const buf = Buffer.from(stripped, "base64");
+  if (buf.length > MAX_BINARY_WRITE_BYTES) {
+    throw new AgentToolError(`binary payload exceeds ${MAX_BINARY_WRITE_BYTES} bytes`, 413);
+  }
+
+  let created = true;
+  try {
+    const stat = await fsp.stat(abs);
+    if (stat.isDirectory()) throw new AgentToolError(`'${relPath}' is a directory`, 400);
+    created = false;
+  } catch (err) {
+    if (err instanceof AgentToolError) throw err;
+  }
+
+  await fsp.mkdir(path.dirname(abs), { recursive: true });
+  resolveSafePath(root, relPath);
+  await fsp.writeFile(abs, buf);
+  return { ok: true, path: toRelPosix(root, abs), bytes: buf.length, created };
+}
+
+export type ShellChoice = "auto" | "powershell" | "cmd" | "bash" | "sh";
+
+function resolveShellInvocation(shellOpt?: string): { exe: string; argsPrefix: string[]; shell: string } {
+  const isWin = process.platform === "win32";
+  const choice = (shellOpt || "auto").toLowerCase();
+  switch (choice) {
+    case "auto":
+      return isWin
+        ? { exe: "powershell.exe", argsPrefix: ["-NoProfile", "-NonInteractive", "-Command"], shell: "powershell" }
+        : { exe: "sh", argsPrefix: ["-c"], shell: "sh" };
+    case "powershell":
+      return {
+        exe: isWin ? "powershell.exe" : "pwsh",
+        argsPrefix: ["-NoProfile", "-NonInteractive", "-Command"],
+        shell: "powershell",
+      };
+    case "cmd":
+      if (!isWin) throw new AgentToolError("cmd shell is only available on Windows", 400);
+      return { exe: "cmd.exe", argsPrefix: ["/d", "/s", "/c"], shell: "cmd" };
+    case "bash":
+      return { exe: "bash", argsPrefix: ["-c"], shell: "bash" };
+    case "sh":
+      return { exe: "sh", argsPrefix: ["-c"], shell: "sh" };
+    default:
+      throw new AgentToolError(`unsupported shell '${shellOpt}'`, 400);
+  }
+}
+
+export interface CommandResult {
+  ok: boolean;
+  exitCode: number | null;
+  timedOut: boolean;
+  elapsedMs: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  shell: string;
+  cwd: string;
+}
+
+export async function runWorkspaceCommand(
+  root: string,
+  command: string,
+  opts: { cwd?: string; timeoutMs?: number; shell?: string } = {},
+): Promise<CommandResult> {
+  if (typeof command !== "string" || !command.trim()) {
+    throw new AgentToolError("command is required", 400);
+  }
+  const cwdRel = typeof opts.cwd === "string" ? opts.cwd : "";
+  const absCwd = resolveSafePath(root, cwdRel);
+  let st: fs.Stats;
+  try {
+    st = await fsp.stat(absCwd);
+  } catch {
+    throw new AgentToolError(`cwd '${cwdRel || "."}' does not exist`, 404);
+  }
+  if (!st.isDirectory()) throw new AgentToolError(`cwd '${cwdRel || "."}' is not a directory`, 400);
+
+  const rawTimeout = typeof opts.timeoutMs === "number" && Number.isFinite(opts.timeoutMs)
+    ? Math.floor(opts.timeoutMs)
+    : DEFAULT_COMMAND_TIMEOUT_MS;
+  const timeoutMs = Math.max(1000, Math.min(MAX_COMMAND_TIMEOUT_MS, rawTimeout));
+  const invocation = resolveShellInvocation(opts.shell);
+  const startedAt = Date.now();
+
+  return await new Promise<CommandResult>((resolve) => {
+    let stdoutBuf: Buffer = Buffer.alloc(0);
+    let stderrBuf: Buffer = Buffer.alloc(0);
+    let truncated = false;
+    let timedOut = false;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let forceTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const appendTail = (current: Buffer, chunk: Buffer): Buffer => {
+      if (!chunk.length) return current;
+      const merged = Buffer.concat([current, chunk]);
+      if (merged.length > MAX_COMMAND_OUTPUT_BYTES) {
+        truncated = true;
+        return merged.subarray(merged.length - MAX_COMMAND_OUTPUT_BYTES);
+      }
+      return merged;
+    };
+
+    const finish = (exitCode: number | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (forceTimer) clearTimeout(forceTimer);
+      resolve({
+        ok: !timedOut && exitCode === 0,
+        exitCode,
+        timedOut,
+        elapsedMs: Math.max(0, Date.now() - startedAt),
+        stdout: stdoutBuf.toString("utf8"),
+        stderr: stderrBuf.toString("utf8"),
+        truncated,
+        shell: invocation.shell,
+        cwd: toRelPosix(root, absCwd),
+      });
+    };
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(invocation.exe, [...invocation.argsPrefix, command], {
+        cwd: absCwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        detached: process.platform !== "win32",
+        env: {
+          ...process.env,
+          PYTHONUTF8: "1",
+          PYTHONIOENCODING: "utf-8",
+        },
+      });
+    } catch (err) {
+      stderrBuf = appendTail(stderrBuf, Buffer.from(`${(err as Error).message}\n`, "utf8"));
+      finish(null);
+      return;
+    }
+
+    timer = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      terminateProcessTree(child, () => settled);
+      forceTimer = setTimeout(() => finish(null), 2500);
+      forceTimer.unref?.();
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdoutBuf = appendTail(stdoutBuf, chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrBuf = appendTail(stderrBuf, chunk);
+    });
+    child.on("error", (err) => {
+      stderrBuf = appendTail(stderrBuf, Buffer.from(`${err.message}\n`, "utf8"));
+      finish(null);
+    });
+    child.on("close", (code) => {
+      finish(code);
+    });
+  });
+}
+
+function probeRuntime(
+  exe: string,
+  args: string[],
+  timeoutMs = ENV_PROBE_TIMEOUT_MS,
+): Promise<{ available: boolean; version?: string }> {
+  return new Promise((resolve) => {
+    let out = "";
+    let err = "";
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (result: { available: boolean; version?: string }) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    let child;
+    try {
+      child = spawn(exe, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch {
+      finish({ available: false });
+      return;
+    }
+    timer = setTimeout(() => {
+      terminateProcessTree(child, () => done);
+      finish({ available: false });
+    }, timeoutMs);
+    timer.unref?.();
+    child.stdout?.on("data", (c: Buffer) => { if (out.length < 1024) out += c.toString("utf8"); });
+    child.stderr?.on("data", (c: Buffer) => { if (err.length < 1024) err += c.toString("utf8"); });
+    child.on("error", () => finish({ available: false }));
+    child.on("close", (code) => {
+      if (code === 0) {
+        const line = (out || err).trim().split(/\r?\n/)[0]?.trim();
+        finish({ available: true, ...(line ? { version: line } : {}) });
+      } else {
+        finish({ available: false });
+      }
+    });
+  });
+}
+
+const PYTHON_DOC_PACKAGES = [
+  "openpyxl",
+  "pandas",
+  "xlsxwriter",
+  "reportlab",
+  "pypdf",
+  "fitz",
+  "docx",
+  "pptx",
+  "matplotlib",
+  "PIL",
+] as const;
+
+export async function checkWorkspaceEnvironment(root: string): Promise<{
+  platform: string;
+  arch: string;
+  defaultShell: string;
+  cwd: string;
+  runtimes: Record<string, { available: boolean; version?: string }>;
+  pythonCommand: string | null;
+  pythonPackages: Record<string, boolean>;
+}> {
+  const isWin = process.platform === "win32";
+  const entries = await Promise.all([
+    probeRuntime("node", ["--version"]).then((r) => ["node", r] as const),
+    (isWin
+      ? probeRuntime("cmd.exe", ["/d", "/s", "/c", "npm", "--version"])
+      : probeRuntime("npm", ["--version"])
+    ).then((r) => ["npm", r] as const),
+    probeRuntime("python", ["--version"]).then((r) => ["python", r] as const),
+    probeRuntime("python3", ["--version"]).then((r) => ["python3", r] as const),
+    ...(isWin ? [probeRuntime("py", ["--version"]).then((r) => ["py", r] as const)] : []),
+    probeRuntime("git", ["--version"]).then((r) => ["git", r] as const),
+    ...(isWin
+      ? [probeRuntime("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"]).then((r) => ["powershell", r] as const)]
+      : [probeRuntime("bash", ["--version"]).then((r) => ["bash", r] as const)]),
+    probeRuntime("pandoc", ["--version"]).then((r) => ["pandoc", r] as const),
+    probeRuntime("soffice", ["--version"]).then((r) => ["libreoffice", r] as const),
+    probeRuntime("ffmpeg", ["-version"]).then((r) => ["ffmpeg", r] as const),
+  ]);
+  const runtimes = Object.fromEntries(entries);
+  const pythonCommand = runtimes.python?.available
+    ? "python"
+    : runtimes.python3?.available
+      ? "python3"
+      : runtimes.py?.available
+        ? "py"
+        : null;
+
+  const pythonPackages: Record<string, boolean> = {};
+  if (pythonCommand) {
+    const script = [
+      "import importlib.util, json",
+      `mods = ${JSON.stringify(PYTHON_DOC_PACKAGES)}`,
+      "print(json.dumps({m: importlib.util.find_spec(m) is not None for m in mods}))",
+    ].join("; ");
+    const probe = await probeRuntime(pythonCommand, ["-c", script]);
+    if (probe.available && probe.version) {
+      try {
+        const parsed = JSON.parse(probe.version) as Record<string, boolean>;
+        for (const pkg of PYTHON_DOC_PACKAGES) {
+          pythonPackages[pkg] = parsed[pkg] === true;
+        }
+      } catch {
+        /* ignore malformed probe output */
+      }
+    }
+  }
+
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    defaultShell: isWin ? "powershell" : "sh",
+    cwd: path.resolve(root),
+    runtimes,
+    pythonCommand,
+    pythonPackages,
+  };
+}
+
 export const AGENT_TOOL_DEFS = [
   {
     type: "function" as const,
@@ -535,13 +1242,14 @@ export const AGENT_TOOL_DEFS = [
     type: "function" as const,
     function: {
       name: "edit_file",
-      description: "Replace exact text occurrences in an existing file inside the workspace. Returns replacement count and diff preview.",
+      description: "Replace exact text in an existing workspace file. Returns replacement count and diff preview.",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "Relative file path inside the workspace." },
           target: { type: "string", description: "Exact existing text to replace." },
           replacement: { type: "string", description: "Replacement text." },
+          replaceAll: { type: "boolean", description: "Replace all matches (default true) or only the first match (false)." },
         },
         required: ["path", "target", "replacement"],
       },
@@ -559,6 +1267,140 @@ export const AGENT_TOOL_DEFS = [
           path: { type: "string", description: "Optional relative directory or file to scope search." },
         },
         required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "glob_files",
+      description: "Find files matching a glob pattern (e.g. '**/*.xlsx', 'src/*.ts'). Skips node_modules, .git, and dist unless targeted.",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: { type: "string", description: "Glob pattern using *, **, ?, or {a,b}." },
+          path: { type: "string", description: "Optional base directory relative to workspace." },
+          maxResults: { type: "number", description: "Maximum matches (1–1000, default 200)." },
+        },
+        required: ["pattern"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "file_info",
+      description: "Inspect metadata for a workspace path (exists, type, size, mtime, extension, isBinary, lineCount). Safe for binary files like .xlsx/.pdf.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path inside the workspace." },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "create_directory",
+      description: "Create a directory (and missing parents) inside the workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative directory path to create." },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "delete_file",
+      description: "Delete a file or directory inside the workspace. Pass recursive=true for non-empty directories.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path to delete." },
+          recursive: { type: "boolean", description: "Allow deleting non-empty directories (default false)." },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "move_file",
+      description: "Move or rename a file or directory inside the workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", description: "Existing relative source path." },
+          destination: { type: "string", description: "Relative destination path." },
+          overwrite: { type: "boolean", description: "Replace destination if it exists (default false)." },
+        },
+        required: ["source", "destination"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "copy_file",
+      description: "Copy a file or directory inside the workspace (skips secrets and symlinks).",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", description: "Existing relative source path." },
+          destination: { type: "string", description: "Relative destination path." },
+          overwrite: { type: "boolean", description: "Replace destination if it exists (default false)." },
+        },
+        required: ["source", "destination"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "write_binary_file",
+      description: "Write a binary file inside the workspace from base64 data (max 10 MB).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative file path inside the workspace." },
+          base64: { type: "string", description: "Base64-encoded bytes (optional data: URL prefix stripped)." },
+        },
+        required: ["path", "base64"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "run_command",
+      description: "Run a shell/PowerShell command synchronously inside the workspace and return stdout, stderr, exitCode, and elapsedMs. Use for scripts, Python/Node, generating Excel/PDF/DOCX files, builds, and tests.",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "Shell command to execute (PowerShell on Windows by default, sh on POSIX)." },
+          cwd: { type: "string", description: "Optional relative working directory inside the workspace." },
+          timeoutMs: { type: "number", description: "Timeout in ms (1000–120000, default 30000)." },
+          shell: { type: "string", enum: ["auto", "powershell", "cmd", "bash", "sh"], description: "Shell override (default auto)." },
+        },
+        required: ["command"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "check_environment",
+      description: "Check available runtimes (node, python, git, powershell, libreoffice, pandoc, ffmpeg) and Python document libraries (openpyxl, pandas, reportlab, pypdf, docx, pptx, matplotlib, PIL).",
+      parameters: {
+        type: "object",
+        properties: {},
       },
     },
   },
@@ -583,6 +1425,46 @@ export const AGENT_TOOL_DEFS = [
     function: {
       name: "get_task_status",
       description: "Check status, exit code, elapsed time, and recent output of a background task.",
+      parameters: {
+        type: "object",
+        properties: {
+          taskId: { type: "string", description: "Task identifier returned by run_task." },
+        },
+        required: ["taskId"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "list_tasks",
+      description: "List running and recent background tasks.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "send_task_input",
+      description: "Send stdin text to a running background task.",
+      parameters: {
+        type: "object",
+        properties: {
+          taskId: { type: "string", description: "Task identifier returned by run_task." },
+          input: { type: "string", description: "Text to write to task stdin (include '\\n' if needed)." },
+        },
+        required: ["taskId", "input"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "kill_task",
+      description: "Stop a running background task by its taskId.",
       parameters: {
         type: "object",
         properties: {
@@ -701,8 +1583,20 @@ const BUILTIN_META: Record<string, { category: ToolCategory; label: string; requ
   write_file: { category: "fs", label: "Write File", requiresApproval: true },
   edit_file: { category: "fs", label: "Edit File", requiresApproval: true },
   search_files: { category: "fs", label: "Search Files", requiresApproval: false },
+  glob_files: { category: "fs", label: "Glob Files", requiresApproval: false },
+  file_info: { category: "fs", label: "File Info", requiresApproval: false },
+  create_directory: { category: "fs", label: "Create Directory", requiresApproval: false },
+  delete_file: { category: "fs", label: "Delete File", requiresApproval: true },
+  move_file: { category: "fs", label: "Move File", requiresApproval: true },
+  copy_file: { category: "fs", label: "Copy File", requiresApproval: true },
+  write_binary_file: { category: "fs", label: "Write Binary", requiresApproval: true },
+  run_command: { category: "task", label: "Run Command", requiresApproval: true },
+  check_environment: { category: "task", label: "Check Environment", requiresApproval: false },
   run_task: { category: "task", label: "Run Task", requiresApproval: true },
   get_task_status: { category: "task", label: "Task Status", requiresApproval: false },
+  list_tasks: { category: "task", label: "List Tasks", requiresApproval: false },
+  send_task_input: { category: "task", label: "Send Task Input", requiresApproval: true },
+  kill_task: { category: "task", label: "Kill Task", requiresApproval: true },
   memory_list: { category: "memory", label: "List Memory", requiresApproval: false },
   memory_save: { category: "memory", label: "Save Memory", requiresApproval: false },
   memory_delete: { category: "memory", label: "Delete Memory", requiresApproval: true },
@@ -817,6 +1711,7 @@ export async function executeAgentTool(
         String(args.path ?? ""),
         String(args.target ?? ""),
         typeof args.replacement === "string" ? args.replacement : String(args.replacement ?? ""),
+        args.replaceAll === undefined ? true : Boolean(args.replaceAll),
       );
     case "search_files":
       return searchWorkspaceFiles(
@@ -824,6 +1719,55 @@ export async function executeAgentTool(
         String(args.query ?? ""),
         typeof args.path === "string" ? args.path : "",
       );
+    case "glob_files":
+      return globWorkspaceFiles(
+        ctx.workspaceRoot,
+        String(args.pattern ?? ""),
+        typeof args.path === "string" ? args.path : "",
+        typeof args.maxResults === "number" ? args.maxResults : DEFAULT_GLOB_RESULTS,
+      );
+    case "file_info":
+      return getWorkspaceFileInfo(ctx.workspaceRoot, String(args.path ?? ""));
+    case "create_directory":
+      return createWorkspaceDirectory(ctx.workspaceRoot, String(args.path ?? ""));
+    case "delete_file":
+      return deleteWorkspacePath(
+        ctx.workspaceRoot,
+        String(args.path ?? ""),
+        args.recursive === true,
+      );
+    case "move_file":
+      return moveWorkspacePath(
+        ctx.workspaceRoot,
+        String(args.source ?? ""),
+        String(args.destination ?? ""),
+        args.overwrite === true,
+      );
+    case "copy_file":
+      return copyWorkspacePath(
+        ctx.workspaceRoot,
+        String(args.source ?? ""),
+        String(args.destination ?? ""),
+        args.overwrite === true,
+      );
+    case "write_binary_file":
+      return writeWorkspaceBinaryFile(
+        ctx.workspaceRoot,
+        String(args.path ?? ""),
+        typeof args.base64 === "string" ? args.base64 : "",
+      );
+    case "run_command":
+      return runWorkspaceCommand(
+        ctx.workspaceRoot,
+        typeof args.command === "string" ? args.command : "",
+        {
+          cwd: typeof args.cwd === "string" ? args.cwd : undefined,
+          timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
+          shell: typeof args.shell === "string" ? args.shell : undefined,
+        },
+      );
+    case "check_environment":
+      return checkWorkspaceEnvironment(ctx.workspaceRoot);
     case "run_task": {
       const command = typeof args.command === "string" ? args.command : "";
       if (!command.trim()) throw new AgentToolError("command is required", 400);
@@ -865,6 +1809,23 @@ export async function executeAgentTool(
         label: detail.label,
         cwd: detail.cwd,
       };
+    }
+    case "list_tasks":
+      return { tasks: ctx.taskManager.list().slice(0, 50) };
+    case "send_task_input": {
+      const taskId = typeof args.taskId === "string" ? args.taskId : "";
+      if (!taskId) throw new AgentToolError("taskId is required", 400);
+      if (typeof args.input !== "string") throw new AgentToolError("input must be a string", 400);
+      const res = ctx.taskManager.sendInput(taskId, args.input);
+      if (!res.ok) throw new AgentToolError(res.error ?? "failed to send input", res.status ?? 400);
+      return { ok: true, taskId, bytes: Buffer.byteLength(args.input, "utf8") };
+    }
+    case "kill_task": {
+      const taskId = typeof args.taskId === "string" ? args.taskId : "";
+      if (!taskId) throw new AgentToolError("taskId is required", 400);
+      const killed = ctx.taskManager.kill(taskId);
+      if (!killed) throw new AgentToolError(`unknown task '${taskId}'`, 404);
+      return { ok: true, taskId: killed.id, status: killed.status };
     }
     case "memory_list": {
       const scope = typeof args.scope === "string" && args.scope.trim() ? args.scope.trim() : undefined;

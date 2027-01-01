@@ -5,12 +5,21 @@ import path from "node:path";
 import {
   AGENT_TOOL_DEFS,
   AgentToolError,
+  checkWorkspaceEnvironment,
+  copyWorkspacePath,
+  createWorkspaceDirectory,
+  deleteWorkspacePath,
   editWorkspaceFile,
   executeAgentTool,
+  getWorkspaceFileInfo,
+  globWorkspaceFiles,
   listWorkspaceFiles,
+  moveWorkspacePath,
   readWorkspaceFile,
   resolveSafePath,
+  runWorkspaceCommand,
   searchWorkspaceFiles,
+  writeWorkspaceBinaryFile,
   writeWorkspaceFile,
 } from "../src/control/agent-tools.js";
 import { TaskManager } from "../src/control/tasks.js";
@@ -85,8 +94,20 @@ describe("agent workspace tools", () => {
       "write_file",
       "edit_file",
       "search_files",
+      "glob_files",
+      "file_info",
+      "create_directory",
+      "delete_file",
+      "move_file",
+      "copy_file",
+      "write_binary_file",
+      "run_command",
+      "check_environment",
       "run_task",
       "get_task_status",
+      "list_tasks",
+      "send_task_input",
+      "kill_task",
     ]);
 
     const wrote = await writeWorkspaceFile(root, "src/hello.txt", "line1\nhello world\nline3\n");
@@ -185,5 +206,105 @@ describe("agent workspace tools", () => {
       return t && t.status !== "running" ? t : undefined;
     }, 8000);
     expect(killed.status).toBe("killed");
+
+    const listed = (await executeAgentTool("list_tasks", {}, { workspaceRoot: root, taskManager })) as {
+      tasks: Array<{ id: string }>;
+    };
+    expect(listed.tasks.some((t) => t.id === longTask.id)).toBe(true);
+
+    // send_task_input rejects already-exited tasks with 409.
+    await expect(
+      executeAgentTool("send_task_input", { taskId: started.taskId, input: "hi\n" }, { workspaceRoot: root, taskManager }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // kill_task returns 404 for unknown task.
+    await expect(
+      executeAgentTool("kill_task", { taskId: "task_missing" }, { workspaceRoot: root, taskManager }),
+    ).rejects.toMatchObject({ status: 404 });
   });
+
+  it("supports glob, file_info, directory/file CRUD, binary writes, and replaceAll=false", async () => {
+    await createWorkspaceDirectory(root, "reports/2027");
+    await writeWorkspaceFile(root, "reports/2027/summary.txt", "foo bar foo\n");
+    await writeWorkspaceFile(root, "reports/2027/data.csv", "a,b\n1,2\n");
+    fs.mkdirSync(path.join(root, "reports", ".ssh"), { recursive: true });
+    fs.writeFileSync(path.join(root, "reports", ".ssh", "id_rsa"), "secret");
+
+    const singleEdit = await editWorkspaceFile(root, "reports/2027/summary.txt", "foo", "baz", false);
+    expect(singleEdit.replacements).toBe(1);
+    expect((await readWorkspaceFile(root, "reports/2027/summary.txt")).content).toBe("baz bar foo\n");
+
+    const globbed = await globWorkspaceFiles(root, "**/*.{txt,csv}");
+    expect(globbed.matches.map((m) => m.path)).toEqual([
+      "reports/2027/data.csv",
+      "reports/2027/summary.txt",
+    ]);
+
+    const infoText = await getWorkspaceFileInfo(root, "reports/2027/summary.txt");
+    expect(infoText).toMatchObject({ exists: true, type: "file", extension: ".txt", isBinary: false, lineCount: 2 });
+
+    const infoMissing = await getWorkspaceFileInfo(root, "reports/missing.xlsx");
+    expect(infoMissing).toEqual({ path: "reports/missing.xlsx", exists: false });
+
+    const binBuf = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01]); // zip/xlsx magic header + NUL
+    const wroteBin = await writeWorkspaceBinaryFile(root, "reports/out.xlsx", `data:application/octet-stream;base64,${binBuf.toString("base64")}`);
+    expect(wroteBin).toMatchObject({ ok: true, bytes: binBuf.length, created: true });
+    expect((await getWorkspaceFileInfo(root, "reports/out.xlsx")).isBinary).toBe(true);
+    await expect(writeWorkspaceBinaryFile(root, "reports/bad.bin", "not!valid")).rejects.toMatchObject({ status: 400 });
+    await expect(writeWorkspaceBinaryFile(root, "../escape.bin", binBuf.toString("base64"))).rejects.toMatchObject({ status: 403 });
+
+    // Directory copy skips secrets, enforces overwrite guard.
+    await copyWorkspacePath(root, "reports", "backup");
+    expect(fs.existsSync(path.join(root, "backup", "2027", "data.csv"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "backup", ".ssh"))).toBe(false);
+    await expect(copyWorkspacePath(root, "reports", "backup")).rejects.toMatchObject({ status: 409 });
+
+    // Move & rename; block moving directory into itself.
+    await moveWorkspacePath(root, "backup/2027/data.csv", "backup/2027/renamed.csv");
+    expect(fs.existsSync(path.join(root, "backup", "2027", "renamed.csv"))).toBe(true);
+    await expect(moveWorkspacePath(root, "backup", "backup/nested")).rejects.toMatchObject({ status: 400 });
+
+    // Delete guards: root refused, non-empty dir requires recursive.
+    await expect(deleteWorkspacePath(root, ".")).rejects.toMatchObject({ status: 400 });
+    await expect(deleteWorkspacePath(root, "backup")).rejects.toMatchObject({ status: 400 });
+    await deleteWorkspacePath(root, "backup", true);
+    expect(fs.existsSync(path.join(root, "backup"))).toBe(false);
+  });
+
+  it("runs synchronous commands with stdout/stderr, non-zero exit codes, timeouts, and probes environment", async () => {
+    const okCmd = process.platform === "win32"
+      ? 'Write-Output "sync-ok"; [Console]::Error.WriteLine("sync-err")'
+      : 'echo "sync-ok"; echo "sync-err" >&2';
+    const okRes = await runWorkspaceCommand(root, okCmd);
+    expect(okRes.ok).toBe(true);
+    expect(okRes.exitCode).toBe(0);
+    expect(okRes.timedOut).toBe(false);
+    expect(okRes.stdout).toContain("sync-ok");
+    expect(okRes.stderr).toContain("sync-err");
+
+    const failCmd = process.platform === "win32" ? "exit 7" : "exit 7";
+    const failRes = await runWorkspaceCommand(root, failCmd);
+    expect(failRes.ok).toBe(false);
+    expect(failRes.exitCode).toBe(7);
+
+    await expect(runWorkspaceCommand(root, "echo nope", { cwd: "../outside" })).rejects.toMatchObject({ status: 403 });
+
+    const hangCmd = process.platform === "win32" ? "Start-Sleep -Seconds 20" : "sleep 20";
+    const timedOut = await runWorkspaceCommand(root, hangCmd, { timeoutMs: 1000 });
+    expect(timedOut.ok).toBe(false);
+    expect(timedOut.timedOut).toBe(true);
+
+    const env = await checkWorkspaceEnvironment(root);
+    expect(env.runtimes.node?.available).toBe(true);
+    expect(env.platform).toBe(process.platform);
+    expect(typeof env.pythonPackages).toBe("object");
+
+    const viaTool = (await executeAgentTool(
+      "run_command",
+      { command: process.platform === "win32" ? "node -e \"console.log(2+2)\"" : "node -e 'console.log(2+2)'" },
+      { workspaceRoot: root, taskManager },
+    )) as { ok: boolean; stdout: string };
+    expect(viaTool.ok).toBe(true);
+    expect(viaTool.stdout.trim()).toBe("4");
+  }, 15000);
 });

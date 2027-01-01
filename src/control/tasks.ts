@@ -64,6 +64,43 @@ export interface TaskManagerOptions {
   maxOutputBytes?: number;
 }
 
+/** Terminate a child process and its descendants (Windows `taskkill /T /F`, POSIX process group). */
+export function terminateProcessTree(child: ChildProcess, isSettled: () => boolean = () => false): void {
+  const pid = child.pid;
+  if (!pid) {
+    try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    return;
+  }
+  if (process.platform === "win32") {
+    try {
+      const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      killer.on("error", () => {
+        try { child.kill(); } catch { /* ignore */ }
+      });
+      killer.unref?.();
+    } catch {
+      try { child.kill(); } catch { /* ignore */ }
+    }
+  } else {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      try { child.kill("SIGTERM"); } catch { /* already gone */ }
+    }
+    const timer = setTimeout(() => {
+      if (!isSettled()) {
+        try { process.kill(-pid, "SIGKILL"); } catch {
+          try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        }
+      }
+    }, 1500);
+    timer.unref?.();
+  }
+}
+
 export class TaskManager {
   private readonly defaultCwd: string;
   private readonly eventBus?: EventBus;
@@ -234,39 +271,7 @@ export class TaskManager {
   }
 
   private terminateTree(t: InternalTask): void {
-    const pid = t.child.pid;
-    if (!pid) {
-      try { t.child.kill("SIGKILL"); } catch { /* already gone */ }
-      return;
-    }
-    if (process.platform === "win32") {
-      try {
-        const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        killer.on("error", () => {
-          try { t.child.kill(); } catch { /* ignore */ }
-        });
-        killer.unref?.();
-      } catch {
-        try { t.child.kill(); } catch { /* ignore */ }
-      }
-    } else {
-      try {
-        process.kill(-pid, "SIGTERM");
-      } catch {
-        try { t.child.kill("SIGTERM"); } catch { /* already gone */ }
-      }
-      const timer = setTimeout(() => {
-        if (!t.settled) {
-          try { process.kill(-pid, "SIGKILL"); } catch {
-            try { t.child.kill("SIGKILL"); } catch { /* already gone */ }
-          }
-        }
-      }, 1500);
-      timer.unref?.();
-    }
+    terminateProcessTree(t.child, () => t.settled);
   }
 
   kill(id: string): TaskSummary | undefined {

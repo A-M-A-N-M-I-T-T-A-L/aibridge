@@ -35,6 +35,7 @@ import remarkGfm from "remark-gfm";
 import {
   AlertCircle,
   ArrowDown,
+  ArrowRightLeft,
   ArrowUp,
   BookmarkPlus,
   BookOpen,
@@ -151,7 +152,19 @@ const EFFORT_OPTIONS: Array<{ value: ReasoningEffort; label: string; hint: strin
   { value: "max", label: "Max", hint: "Maximum thinking budget" },
 ];
 
-const DEFAULT_APPROVAL_TOOLS = new Set(["write_file", "edit_file", "run_task", "memory_delete"]);
+const DEFAULT_APPROVAL_TOOLS = new Set([
+  "write_file",
+  "edit_file",
+  "write_binary_file",
+  "delete_file",
+  "move_file",
+  "copy_file",
+  "run_command",
+  "run_task",
+  "send_task_input",
+  "kill_task",
+  "memory_delete",
+]);
 const MAX_TOOL_TURNS = 12;
 
 const STARTER_PROMPTS = [
@@ -358,9 +371,11 @@ function ToolCallCard({
   const isMemory = toolName.startsWith("memory_") || catalogInfo?.category === "memory";
   const isSkill = toolName.startsWith("skill_") || catalogInfo?.category === "skill";
   const isDiffTool = toolName === "write_file" || toolName === "edit_file";
-  const isTaskTool = toolName === "run_task" || toolName === "get_task_status";
+  const isBgTaskTool = toolName === "run_task" || toolName === "get_task_status";
+  const isCommandTool = toolName === "run_command";
+  const isTaskTool = isBgTaskTool || isCommandTool || catalogInfo?.category === "task";
 
-  const [expanded, setExpanded] = useState(isDiffTool || isTaskTool);
+  const [expanded, setExpanded] = useState(isDiffTool || isBgTaskTool || isCommandTool);
 
   const parsedArgs = useMemo(() => {
     if (args && typeof args === "object" && Object.keys(args).length > 0) {
@@ -384,21 +399,39 @@ function ToolCallCard({
     (typeof parsedArgs.taskId === "string" ? parsedArgs.taskId : undefined);
   const denied = meta?.denied || resObj?.denied === true;
 
-  const targetLabel = String(
-    parsedArgs.path ??
-      parsedArgs.query ??
-      parsedArgs.command ??
-      parsedArgs.taskId ??
-      parsedArgs.title ??
-      parsedArgs.id ??
-      parsedArgs.slug ??
-      "",
-  );
+  const targetLabel =
+    parsedArgs.source !== undefined && parsedArgs.destination !== undefined
+      ? `${String(parsedArgs.source)} → ${String(parsedArgs.destination)}`
+      : String(
+          parsedArgs.path ??
+            parsedArgs.pattern ??
+            parsedArgs.query ??
+            parsedArgs.command ??
+            parsedArgs.taskId ??
+            parsedArgs.title ??
+            parsedArgs.id ??
+            parsedArgs.slug ??
+            "",
+        );
 
   const displayName = catalogInfo?.label ?? toolName;
 
   const icon = isDiffTool ? (
     <FilePenLine className="size-3.5 text-[var(--wait-text)]" />
+  ) : toolName === "delete_file" ? (
+    <Trash2 className="size-3.5 text-[var(--bad-text)]" />
+  ) : toolName === "move_file" ? (
+    <ArrowRightLeft className="size-3.5 text-[var(--wait-text)]" />
+  ) : toolName === "copy_file" ? (
+    <Copy className="size-3.5 text-muted-foreground" />
+  ) : toolName === "create_directory" ? (
+    <FolderPlus className="size-3.5 text-muted-foreground" />
+  ) : toolName === "glob_files" ? (
+    <Search className="size-3.5 text-muted-foreground" />
+  ) : toolName === "file_info" ? (
+    <FileText className="size-3.5 text-muted-foreground" />
+  ) : toolName === "kill_task" ? (
+    <Square className="size-3.5 text-[var(--bad-text)]" />
   ) : isTaskTool ? (
     <TerminalSquare className="size-3.5 text-[var(--ok-text)]" />
   ) : isMemory ? (
@@ -421,9 +454,11 @@ function ToolCallCard({
       ? "Memory"
       : isSkill
         ? "Skill"
-        : isTaskTool
-          ? "Task"
-          : "File";
+        : isCommandTool
+          ? "Terminal"
+          : isTaskTool
+            ? "Task"
+            : "File";
 
   const statusBadge = pending ? (
     <StatusPill kind="warning" label="Approve" />
@@ -485,13 +520,14 @@ function ToolCallCard({
             <div className="text-[12px] text-muted-foreground">{pending.previewNote}</div>
           )}
           {diffPreview && <DiffBlock diff={diffPreview} />}
-          {toolName === "run_task" && (
+          {(toolName === "run_task" || toolName === "run_command") && (
             <pre className="overflow-x-auto rounded-[8px] border border-border bg-[var(--terminal-bg)] px-3 py-2 font-mono text-[11.5px] text-amber-300">
               $ {String(parsedArgs.command ?? "")}
               {parsedArgs.cwd ? `\n(cwd: ${String(parsedArgs.cwd)})` : ""}
+              {parsedArgs.shell && parsedArgs.shell !== "auto" ? `\n(shell: ${String(parsedArgs.shell)})` : ""}
             </pre>
           )}
-          {!diffPreview && toolName !== "run_task" && Object.keys(parsedArgs).length > 0 && (
+          {!diffPreview && toolName !== "run_task" && toolName !== "run_command" && Object.keys(parsedArgs).length > 0 && (
             <pre className="max-h-32 overflow-auto rounded-[8px] border border-border bg-card p-2 font-mono text-[11px] text-foreground">
               {JSON.stringify(parsedArgs, null, 2)}
             </pre>
@@ -512,13 +548,57 @@ function ToolCallCard({
       {!pending && expanded && (
         <div className="mt-2 border-t border-border pt-2">
           {diffPreview && isDiffTool && <DiffBlock diff={diffPreview} />}
-          {isTaskTool && taskId && !denied && !isError && (
+          {isBgTaskTool && taskId && !denied && !isError && (
             <LiveTaskPanel
               taskId={taskId}
               initialCommand={typeof parsedArgs.command === "string" ? parsedArgs.command : undefined}
             />
           )}
-          {!isTaskTool && !diffPreview && result !== undefined && (
+          {isCommandTool && resObj && !denied && !isError && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <StatusPill
+                    kind={
+                      resObj.timedOut === true
+                        ? "warning"
+                        : resObj.exitCode === 0
+                          ? "ready"
+                          : "error"
+                    }
+                    label={
+                      resObj.timedOut === true
+                        ? "Timed out"
+                        : `Exit ${String(resObj.exitCode ?? "?")}`
+                    }
+                  />
+                  <span className="truncate font-mono text-muted-foreground">
+                    {typeof resObj.shell === "string" ? `${resObj.shell} · ` : ""}${" "}
+                    {typeof parsedArgs.command === "string" ? parsedArgs.command : ""}
+                  </span>
+                </div>
+                {typeof resObj.elapsedMs === "number" && (
+                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                    {formatDuration(resObj.elapsedMs)}
+                  </span>
+                )}
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-[8px] border border-border bg-[var(--terminal-bg)] p-2.5 font-mono text-[11.5px] leading-relaxed text-[var(--terminal-text)] whitespace-pre-wrap break-words">
+                {typeof resObj.stdout === "string" && resObj.stdout
+                  ? resObj.stdout
+                  : typeof resObj.stderr === "string" && resObj.stderr
+                    ? ""
+                    : "(no output)"}
+                {typeof resObj.stderr === "string" && resObj.stderr ? (
+                  <span className="text-rose-300">
+                    {typeof resObj.stdout === "string" && resObj.stdout ? "\n" : ""}
+                    {resObj.stderr}
+                  </span>
+                ) : null}
+              </pre>
+            </div>
+          )}
+          {!isBgTaskTool && !isCommandTool && !diffPreview && result !== undefined && (
             <pre className="max-h-48 overflow-auto rounded-[8px] border border-border bg-card p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
               {typeof result === "string"
                 ? result.slice(0, 4000)
@@ -1744,8 +1824,22 @@ function ChatThreadInner({
                 } catch (e) {
                   previewNote = `Preview unavailable: ${(e as Error).message}`;
                 }
+              } else if (tc.name === "run_command") {
+                previewNote = "Run shell/PowerShell command in workspace and return output";
               } else if (tc.name === "run_task") {
                 previewNote = "Execute shell command in background runner";
+              } else if (tc.name === "send_task_input") {
+                previewNote = `Send stdin input to task ${String(args.taskId ?? "")}`;
+              } else if (tc.name === "kill_task") {
+                previewNote = `Terminate background task ${String(args.taskId ?? "")}`;
+              } else if (tc.name === "delete_file") {
+                previewNote = `Delete ${String(args.path ?? "")}${args.recursive === true ? " (recursive)" : ""}`;
+              } else if (tc.name === "move_file") {
+                previewNote = `Move ${String(args.source ?? "")} → ${String(args.destination ?? "")}`;
+              } else if (tc.name === "copy_file") {
+                previewNote = `Copy ${String(args.source ?? "")} → ${String(args.destination ?? "")}`;
+              } else if (tc.name === "write_binary_file") {
+                previewNote = `Write binary file ${String(args.path ?? "")}`;
               } else if (tc.name === "memory_delete") {
                 previewNote = `Delete memory record ${String(args.id ?? "")}`;
               } else if (tc.name.startsWith("mcp__")) {
