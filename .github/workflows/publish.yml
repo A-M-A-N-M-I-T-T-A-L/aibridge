@@ -1,0 +1,38 @@
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish (npm Trusted Publishing)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      # npm Trusted Publishing (OIDC) requires npm >= 11.5.1.
+      - run: npm install -g npm@latest
+
+      - run: npm ci
+      - run: npm --prefix dashboard ci
+      - run: npx tsc --noEmit
+      - run: npm test
+        env:
+          AIBRIDGE_HOME: ${{ runner.temp }}/aibridge-ci-home
+          CI: "false"
+      - run: npm run build
+
+      - run: npm publish --provenance --access public
