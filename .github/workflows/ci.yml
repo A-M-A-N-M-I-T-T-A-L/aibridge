@@ -29,6 +29,7 @@ jobs:
         env:
           AIBRIDGE_HOME: ${{ runner.temp }}/aibridge-ci-home
           CI: "false"
+      - run: npm --prefix dashboard ci
       - run: npm run build
 
   website:

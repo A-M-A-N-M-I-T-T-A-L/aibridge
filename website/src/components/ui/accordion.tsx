@@ -28,11 +28,11 @@ function AccordionTrigger({
   ...props
 }: React.ComponentProps<typeof AccordionPrimitive.Trigger>) {
   return (
-    <AccordionPrimitive.Header className="flex">
+    <AccordionPrimitive.Header className="flex w-full max-w-none">
       <AccordionPrimitive.Trigger
         data-slot="accordion-trigger"
         className={cn(
-          "group/accordion-trigger flex flex-1 items-center justify-between gap-4 rounded-none border-0 bg-transparent py-4 text-left text-[15px] font-medium outline-none transition-colors hover:text-signal focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=open]:text-signal",
+          "group/accordion-trigger flex w-full flex-1 items-center justify-between gap-4 rounded-none border-0 bg-transparent py-4 text-left text-[15px] font-medium outline-none transition-colors hover:text-signal focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=open]:text-signal",
           className,
         )}
         {...props}
