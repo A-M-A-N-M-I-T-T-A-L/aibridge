@@ -2,243 +2,187 @@
 
 **Turn AI chat websites into OpenAI-compatible local APIs.**
 
-`aibridge` uses your own browser login on popular AI chat sites, captures the
-session, and exposes it through a local OpenAI-compatible endpoint — so every
-tool that speaks the OpenAI API (and every coding agent) can use the free web
-tiers of **LongCat, DeepSeek, Gemini, Xiaomi MiMo, Kimi, Grok, Claude, Tencent
-AI Studio, Mistral and Meta AI** (live-verified). Qwen, Z.ai GLM, ChatGPT,
-Perplexity and experimental Copilot are implemented in beta.
+Capture your existing browser login once, and `aibridge` exposes it as a local OpenAI endpoint on `127.0.0.1:8787` — with an interactive **Ink TUI**, an offline **web dashboard** (`/ui`), **Auto Router**, **reasoning effort controls**, and **24 built-in workspace tools** (including synchronous PowerShell/shell execution for creating Excel, PDF, and Word files).
 
-Docs & live overview: <https://a-m-a-n-m-i-t-t-a-l.github.io/aibridge> ·
-Source: <https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge>
+- **Live-verified (10):** LongCat, DeepSeek, Gemini, Xiaomi MiMo, Kimi, Grok, Claude, Tencent AI Studio, Mistral, Meta AI
+- **Beta / experimental (5, listed last everywhere):** Qwen, Z.ai GLM, ChatGPT, Perplexity, GitHub Copilot
+- **Links:** [Docs & live overview](https://a-m-a-n-m-i-t-t-a-l.github.io/aibridge) · [GitHub](https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge) · [Wire research](research/Research.md)
 
 ![aibridge dashboard — light mode overview](docs/images/dashboard-overview.png)
 
-<p>
-  <img src="docs/images/dashboard-overview-dark.png" alt="aibridge dashboard — dark mode overview" width="49%" />
-  <img src="docs/images/dashboard-chat.png" alt="aibridge AI Chat powered by assistant-ui with projects, attachments, voice, Auto Router and reasoning effort" width="49%" />
-</p>
-<p>
-  <img src="docs/images/dashboard-memory.png" alt="aibridge global and project memory" width="49%" />
-  <img src="docs/images/dashboard-skills.png" alt="aibridge SKILL.md discovery and editor" width="49%" />
-</p>
-<p>
-  <img src="docs/images/dashboard-mcp.png" alt="aibridge MCP stdio and HTTP server manager" width="49%" />
-  <img src="docs/images/dashboard-keys.png" alt="aibridge API keys with expiry, indefinite option, and delete" width="49%" />
-</p>
-<p>
-  <img src="docs/images/tui-dashboard.png" alt="aibridge interactive Ink TUI" width="49%" />
-  <img src="docs/images/site-home.png" alt="aibridge documentation website (Cobalt theme)" width="49%" />
-</p>
+## Quickstart
+
+Requires **Node.js 20.10+** (works on Windows, macOS, and Linux). No Playwright browser download needed — `aibridge` uses your installed Chrome, Brave, or Edge.
 
 ```bash
-# run with NO arguments — the interactive TUI is the main interface
+# 1. Open the interactive TUI (primary interface)
 npx aibridge
-```
 
-```bash
-# 1a) capture a session (opens a browser; you log in; aibridge takes it from there)
-npx aibridge login qwen
+# 2. Or capture a provider session directly
+npx aibridge login deepseek
 
-# 1b) already signed in? read the session straight out of a running Chrome / Brave /
-#     Chromium over CDP. Works for httpOnly and app-bound (Google) cookies, and
-#     drives a throwaway tab through the provider's own capture(). The browser must
-#     have been started with the debugger open (Brave works the same way):
-"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
-# or: "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --remote-debugging-port=9222
+# 3. Already signed in? Capture from a running Chrome/Brave/Edge via CDP
+#    (required for Google app-bound cookies such as Gemini)
+"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --remote-debugging-port=9222
+npx aibridge login gemini --from-chrome
 
-npx aibridge login gemini --from-chrome        # port defaults to 9222
-npx aibridge login chatgpt --from-chrome 9333   # explicit port
-# the tab must already be signed in — signed-out tabs are rejected, never saved
-
-# 2) one-shot chat from the terminal
-npx aibridge call qwen -p "Explain quaternions in one paragraph"
-
-# 3) or serve the OpenAI-compatible gateway
+# 4. Run a one-shot prompt or start the local gateway + dashboard
+npx aibridge call longcat -p "Explain quaternions in one paragraph"
 npx aibridge serve --port 8787
 ```
 
+Call it from any OpenAI SDK or `curl`:
+
 ```bash
-curl http://localhost:8787/v1/chat/completions \
-  -H 'Content-Type: application/json' \
+curl http://127.0.0.1:8787/v1/chat/completions \
+  -H "Content-Type: application/json" \
   -d '{
-    "model": "longcat/longcat-chat",
+    "model": "auto",
     "stream": true,
     "messages": [{ "role": "user", "content": "hi" }]
   }'
 ```
 
-## The TUI
+## Screenshots
 
-Running `aibridge` (or `aibridge tui`) opens a terminal dashboard:
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/dashboard-overview-dark.png" alt="Dashboard overview in dark mode" />
+      <br /><sub>Overview — dark mode, health & traffic charts</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/images/dashboard-chat.png" alt="AI Chat with projects, auto router, and 24 workspace tools" />
+      <br /><sub>AI Chat — multi-project assistant-ui, 24 workspace tools</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/tui-dashboard.png" alt="Interactive Ink TUI" />
+      <br /><sub>Ink TUI — live providers first, beta at the bottom</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/images/site-home.png" alt="Promotional website home page" />
+      <br /><sub>Docs & website — Cobalt theme with live showcase</sub>
+    </td>
+  </tr>
+</table>
 
-- **Providers** — every provider with logo chip + live session status
-  (`✓ ready` / `✗ expired` / `◇ no login needed`), probed in the background.
-- **Model picker (`m` / `Ctrl+M` / `/model`)** — switch models with arrow keys
-  on the dashboard (`m`) or mid-conversation inside chat (`/model` or `Ctrl+M`).
-- **Open dashboard (`u`)** — starts the local daemon if needed and opens
-  `http://127.0.0.1:8787/ui` directly in your browser.
-- **Chat** — pick a provider (⏎), stream answers with reasoning shown inline.
-- **Login (`l` / `R`)** — auto-detects your running Chrome/Brave/Edge CDP
-  session first (no relogin), or opens your installed browser cleanly with a
-  persistent profile (no Playwright download, no `--no-sandbox` banner).
-- **Serve (`s`)** — start/stop the gateway from the TUI with a live request log.
+<details>
+<summary><strong>More dashboard screenshots</strong> (Memory, Skills, MCP, API Keys)</summary>
 
-Everything also exists as classic commands (below) for scripts.
+<p>
+  <img src="docs/images/dashboard-memory.png" alt="Global and project memory" width="49%" />
+  <img src="docs/images/dashboard-skills.png" alt="SKILL.md discovery and editor" width="49%" />
+</p>
+<p>
+  <img src="docs/images/dashboard-mcp.png" alt="MCP stdio and HTTP server manager" width="49%" />
+  <img src="docs/images/dashboard-keys.png" alt="API keys with expiry, indefinite option, and delete" width="49%" />
+</p>
 
-## The daemon and the web dashboard
+</details>
 
-`aibridge serve` starts the **whole control plane**, not just the OpenAI
-endpoint:
+## What you get
 
-```
-http://127.0.0.1:8787/v1/chat/completions   OpenAI-compatible API (supports "model": "auto" + reasoning_effort)
-http://127.0.0.1:8787/v1/models             model catalog (incl. "auto")
-http://127.0.0.1:8787/ui                    offline web dashboard (light + dark mode, charts, assistant-ui)
+### 1. Local Gateway & Control Plane (`aibridge serve`)
+
+```text
+http://127.0.0.1:8787/v1/chat/completions   OpenAI-compatible API ("auto" + reasoning_effort)
+http://127.0.0.1:8787/v1/models             107 models across 15 providers (live first, beta last)
+http://127.0.0.1:8787/ui                    offline dashboard (zero CDN calls)
 http://127.0.0.1:8787/events                WebSocket event stream
-http://127.0.0.1:8787/api/*                 control, workspace file tools & background task API
+http://127.0.0.1:8787/api/*                 control, token import, workspace tools & tasks API
 ```
 
-The bundled dashboard (`/ui`, built from `dashboard/` to `dist/ui/` — zero CDN
-calls, works fully offline) includes:
+- **Overview** — light/dark/system mode, logged-in sessions strip with one-click `Chat` / `Test`, `recharts` request/latency charts, Session Health gauge, searchable providers table (beta/experimental sorted last), and a **Token** button to paste/test/save Bearer tokens directly.
+- **AI Chat (`@assistant-ui/react`)** — grouped by project or global, image/file attachments, voice input/TTS, **Auto Router** (ranks healthy live providers), **Reasoning Effort** selector (`Auto` / `Off` / `Low` / `Medium` / `High` / `Max`), collapsible thinking blocks, and inline approval cards for tool calls.
+- **Files, Tasks, Memory, Skills, MCP** — multi-project file editing (traversal & secret protected), live background process runner, global/project persistent memory, `SKILL.md` discovery, and stdio/HTTP MCP servers.
+- **Traffic & Keys** — session inspection, live WebSocket events, API keys with expiry (`1h` to `1y` or indefinite) and delete, Zod-validated config editor, and client snippets (`curl`, Python, JS/TS, opencode, Cline, Aider).
 
-- **Overview** — light & dark mode toggle, logged-in sessions strip with
-  one-click `Chat` / `Test`, `recharts` request/latency graphs and Session
-  Health arc gauge, live Activity Feed, and searchable providers table.
-- **AI Chat (`@assistant-ui/react`)** — defaults to **Auto Router**
-  (`"model": "auto"`, which ranks healthy live providers and shows which model
-  served each reply), includes a **Reasoning Effort** selector
-  (`Auto` / `Off` / `Low` / `Medium` / `High` / `Max`) whenever supported,
-  collapsible thinking blocks, markdown rendering, and inline approval cards
-  for local file edits (`list_files`, `read_file`, `write_file`, `edit_file`,
-  `search_files`) and background tasks (`run_task`, `get_task_status`).
-- **Files** — browse and edit files inside a configurable workspace root
-  (path-traversal and credential-file protected).
-- **Tasks** — run long-running shell commands with live streamed stdout/stderr,
-  stdin input, elapsed timer, exit codes, and process-tree kill.
-- **Traffic & Connect** — saved sessions, live WebSocket events, API key
-  generator, config editor, and copyable harness snippets (`curl`, Python,
-  JS/TS, opencode, Cline, Aider).
+### 2. Built-in AI Workspace Tools (24 + MCP)
 
-Both UIs are thin clients of the same control API. Control routes require a
-per-session token (printed at startup and embedded in `/ui`); the daemon binds
-to `127.0.0.1` and rejects non-loopback hosts. Set `server.apiKeys` in the
-config to require a bearer key on `/v1` (`POST /api/keys` generates one).
+Chat models can work directly inside the active project root (every path is strictly confined via `resolveSafePath`, blocking traversal, symlink escapes, and sensitive files like `.aibridge`, `sessions.json`, and `.ssh`):
 
-## Architecture
+| Category | Tools | Approval required |
+|---|---|---|
+| **Terminal & environment** | `run_command` (synchronous PowerShell/`sh` with timeout & stdout/stderr — enables Python/Node `.xlsx`/`.pdf`/`.docx` generation), `check_environment` (probes runtimes + Python doc libs) | `run_command` |
+| **Background tasks** | `run_task`, `get_task_status`, `list_tasks`, `send_task_input`, `kill_task` | `run_task`, `send_task_input`, `kill_task` |
+| **Files & binary** | `list_files`, `read_file`, `write_file`, `edit_file` (`replaceAll` option), `search_files`, `glob_files`, `file_info`, `create_directory`, `delete_file`, `move_file`, `copy_file`, `write_binary_file` (base64, max 10 MB) | `write_file`, `edit_file`, `delete_file`, `move_file`, `copy_file`, `write_binary_file` |
+| **Memory** | `memory_list`, `memory_save`, `memory_delete` | `memory_delete` |
+| **Skills** | `skill_list`, `skill_read` | — |
+| **MCP** | Dynamic `mcp__<server>__<tool>` | Yes |
 
-`ARCHITECTURE.md` describes the full control-plane design. This repo
-implements it as bounded modules under `src/` (rather than a pnpm monorepo, so
-the existing adapters and tests keep working). Wire extensions use the
-`x_aibridge` key, control routes expect `x-aibridge-token`, and environment
-configuration uses `AIBRIDGE_HOME`, `AIBRIDGE_KEY`, and
-`AIBRIDGE_BROWSER_EXECUTABLE`:
+### 3. Interactive TUI (`aibridge`)
 
-- **Provider-agnostic core** (`src/core/`): normalize → attachments → tools →
-  sessions → router → adapter → stream translator → record.
-- **Tool-call emulation** (`src/tools/`): a text protocol in the prompt, a
-  hold-back streaming parser, JSON repair + Ajv validation, tiered rendering
-  and hidden corrective turns — so a text-only web chat behaves like a
-  function-calling model.
-- **Sessions** (`src/sessions/`): stateless OpenAI requests mapped onto stateful
-  chats with cumulative prefix hashes; continue / fork / replay-tail, edit,
-  revert, and bridge-level compaction.
-- **Media** (`src/media/`): image/file inputs with a SHA-256 upload cache, and
-  generated files served locally with `x_aibridge.files[]` metadata.
-- **Reliability** (`src/auth/`, `src/router/`): encrypted credential vault,
-  auth state machine with silent refresh, and a limiter with AIMD tuning,
-  circuit breakers, affinity, jitter and failover / model aliases.
-- **Control plane** (`src/control/`, `src/daemon/`): REST + WebSocket, typed
-  errors with recovery actions, structured logs and metrics.
-- **Orchestrator** (`src/orchestrator/`, opt-in): `swarm/auto` planner → DAG →
-  parallel workers → synthesizer, and `swarm/hedge` L2 speculation.
-
-Configuration lives at `~/.aibridge/config.yaml` (override with
-`AIBRIDGE_HOME`), is Zod-validated, fully defaulted, and hot-reloaded. See
-`ARCHITECTURE.md` §15.
-
-## Why
-
-- Most AI web chats are free; their APIs are not.
-- Claude Code, aider, Continue, any OpenAI SDK — they all speak OpenAI.
-- Sessions expire: `aibridge` notices and re-runs login capture for you.
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Select provider (live first, beta last) |
+| `⏎` | Start chat with streaming + inline reasoning |
+| `m` / `Ctrl+M` / `/model` | Switch model on the dashboard or mid-chat |
+| `l` / `R` | Login / re-auth (uses running Chrome/Brave/Edge CDP first) |
+| `s` | Start/stop gateway with live request log |
+| `u` | Open `http://127.0.0.1:8787/ui` in your browser |
+| `q` | Quit |
 
 ## Providers
 
-| provider | models (examples) | login |
+Live providers always appear **before** beta/experimental providers across the registry, CLI, TUI, `/v1/models`, dashboard, and website. **15 providers · 107 models** total (10 live, 5 beta).
+
+### Live (10)
+
+| Provider | Example models | Auth / notes |
 |---|---|---|
-| **longcat** (longcat.chat) | longcat-chat, longcat-thinking | **none** (anonymous, live-verified) |
-| **deepseek** (chat.deepseek.com) | deepseek-chat, deepseek-reasoner, deepseek-expert | browser (~24 h token) + wasm PoW (live-verified) |
-| **gemini** (gemini.google.com) | gemini-auto, gemini-helium, gemini-neon, gemini-flash, gemini-pro, gemini-flash-lite | browser login (`--from-chrome`) or cookie export; `Low`/`Medium`/`High` thinking levels; sessions rotate ~40 min (live-verified) |
-| **mimo** (mimo.mi.com) | mimo-v2.6-pro, mimo-v2.6-flash, mimo-v2.5-pro | browser (MiMo Studio cookies, httpOnly) (live-verified) |
-| **kimi** (kimi.ai) | kimi, kimi-search, kimi-research, kimi-k2-thinking | browser (`refresh_token` or `kimi-auth` JWT) (live-verified) |
-| **grok** (grok.com) | grok-chat-fast/auto/expert/heavy | browser login (`--from-chrome`) cookie jar (live-verified) |
-| **claude** (claude.ai) | claude-sonnet-5, claude-opus-5, claude-haiku-4-5 | browser login (`--from-chrome`), full cookie jar (live-verified) |
-| **tencent** (aistudio.tencent.ai) | hy4-flash-g, hy4-g, hunyuan-mt-7b-chat-g | browser login (`--from-chrome`), httpOnly `hunyuan_token` (live-verified) |
-| **mistral** (chat.mistral.ai) | mistral-large-latest, mistral-medium-latest, magistral-* | browser login (`--from-chrome`); browser-context fallback for Cloudflare (live-verified) |
-| **meta** (meta.ai) | llama-4, llama-4-maverick, llama-4-scout (aliases) | browser login (`--from-chrome`); headless web-app driver keeps DGW WebSocket chat in-browser (live-verified) |
-| **qwen** (chat.qwen.ai) — *beta* | qwen4-max, qwen3.8-max, qwen3.7-plus, qwen3-* | browser (localStorage JWT auto-refreshed via `auth.qwen.ai`, or `base64(access\|refresh)`); refresh/validate/models live-verified (2026-12-31), chat blocked upstream by Aliyun Baxia slider (`captcha_required`) |
-| **zai** (chat.z.ai) — *beta* | glm-5.4, glm-5.3-flash, glm-5.3 | browser (signed requests + device id, ~1 h TTL); validate live-verified (2026-12-27), chat hits interactive Aliyun captcha |
-| **chatgpt** (chatgpt.com) — *beta* | auto, gpt-5-6-thinking, gpt-5-6-t-mini | browser login (`--from-chrome`), session + `cf_clearance`; chat needs Sentinel Turnstile |
-| **perplexity** (perplexity.ai) — *beta* | pplx_pro, pplx_alpha, turbo, claude50sonnet | browser login (`--from-chrome`), next-auth cookie jar; adapter + 26 tests, live capture pending |
-| **copilot** (GitHub Copilot) — *beta, experimental* | gpt-5, o4-mini, claude-sonnet-4-5 | none — GitHub device code shown in your terminal; completion needs a Copilot seat |
+| **longcat** (`longcat.chat`) | `longcat-chat`, `longcat-thinking` | Anonymous — no login needed |
+| **deepseek** (`chat.deepseek.com`) | `deepseek-chat`, `deepseek-reasoner`, `deepseek-expert`, `deepseek-vision` | Browser (~24h token) + bundled wasm PoW |
+| **gemini** (`gemini.google.com`) | `gemini-auto`, `gemini-helium`, `gemini-neon`, `gemini-flash`, `gemini-pro` | `--from-chrome` or cookie export; `Low`/`Medium`/`High` thinking; rotates ~40 min |
+| **mimo** (`mimo.mi.com`) | `mimo-v2.6-pro`, `mimo-v2.6-flash`, `mimo-v2.5-pro` | Browser login (MiMo Studio httpOnly cookies) |
+| **kimi** (`kimi.ai`) | `kimi`, `kimi-search`, `kimi-research`, `kimi-k2-thinking` | Browser login (`refresh_token` or `kimi-auth` JWT) |
+| **grok** (`grok.com`) | `grok-chat-fast`, `grok-chat-auto`, `grok-chat-expert`, `grok-chat-heavy` | Browser login (`--from-chrome`) cookie jar; WSS `mgw` |
+| **claude** (`claude.ai`) | `claude-sonnet-5`, `claude-opus-5`, `claude-haiku-4-5` | Browser login (`--from-chrome`), full cookie jar |
+| **tencent** (`aistudio.tencent.ai`) | `hy4-flash-g`, `hy4-g`, `hunyuan-mt-7b-chat-g` | Browser login (`--from-chrome`), httpOnly `hunyuan_token` |
+| **mistral** (`chat.mistral.ai`) | `mistral-large-latest`, `mistral-medium-latest`, `magistral-*` | Browser login; Chromium fallback for Cloudflare |
+| **meta** (`meta.ai`) | `llama-4`, `llama-4-maverick`, `llama-4-scout` (aliases) | Browser login; headless web driver (cleans up temp chat + restores mode) |
 
-15 providers are registered (10 live-verified + 5 beta).
+### Beta / experimental (5)
 
-Meta AI's chat runs over a server-validated DGW WebSocket, so its adapter drives
-the real www.meta.ai web app in headless Chromium with your captured `.meta.ai`
-cookies injected. It streams Thinking/Instant output, best-effort deletes each
-call's temporary conversation, and restores the account's previous mode. See
-[`TESTING.md`](TESTING.md#13c-meta-ai--browser-driven-live-smoke-test-manual-guide)
-for a step-by-step live smoke test.
+| Provider | Example models | Status / notes |
+|---|---|---|
+| **qwen** (`chat.qwen.ai`) | `qwen4-max`, `qwen3.8-max`, `qwen3.8-omni-flash`, `qwen3.7-plus` | Refresh (`auth.qwen.ai`), validate, models & Token import live-verified; chat blocked upstream by Aliyun Baxia slider (`captcha_required`) |
+| **zai** (`chat.z.ai`) | `glm-5.4`, `glm-5.3-flash`, `glm-5.3` | Signed requests (`prod-fe-1.2.115`); validate live-verified; chat hits interactive Aliyun captcha |
+| **chatgpt** (`chatgpt.com`) | `auto`, `gpt-5-6-thinking`, `gpt-5-6-t-mini` | Session + `cf_clearance`; chat needs Sentinel Turnstile token |
+| **copilot** (GitHub Copilot) | `gpt-5`, `o4-mini`, `claude-sonnet-4-5` | Experimental GitHub device-code flow; completions require a Copilot seat |
+| **perplexity** (`perplexity.ai`) | `pplx_pro`, `pplx_alpha`, `turbo`, `claude50sonnet` | Implemented with 28 wire tests + Cloudflare fallback; live capture pending |
 
-**Cookie exports & `--from-chrome`**: Google-family sessions rotate their
-tokens every ~40 minutes, so re-capture when `aibridge status` says a session
-expired. `aibridge login <provider> --from-chrome` drives a throwaway tab in
-your running Chrome/Brave over CDP and works with app-bound (`v20`) cookies;
-`aibridge login <provider> --cookie "<Cookie header>"` is the manual fallback.
-Playwright snapshot logins don't work against modern Google profiles
-(app-bound cookie encryption).
+Model names resolve flexibly (`gemini/gemini-neon`, `zai/glm-5.4`, bare `deepseek`, or any unique model id).
 
-Model names resolve flexibly: `zai/glm-5.4`, bare `qwen`, or any unique model
-string. `GET /v1/models` lists everything with provider prefixes.
+## CLI Reference
 
-## How it works
+```text
+aibridge                      # Interactive TUI (default)
+aibridge login [provider]     # Capture session (browser, --from-chrome [port], --cookie, or anonymous)
+aibridge list                 # Providers and session status (live first, beta last)
+aibridge status               # Saved sessions + validity probes
+aibridge models [provider]    # Model catalog
+aibridge serve [flags]        # OpenAI API + control plane + /ui (--port, --host, --generate-key)
+aibridge start [--no-ui]      # Daemon alias with headless option
+aibridge open [--port 8787]   # Open the dashboard URL
+aibridge call <target> -p ""  # One-shot prompt (--thinking, --no-reasoning, --no-stream)
+aibridge logout [provider]    # Remove saved session
+aibridge doctor               # Environment, browser, CDP, and wasm diagnostics
+```
 
-1. **Capture** — `aibridge login <provider>` auto-detects your installed
-   Chrome, Brave, Edge, Chromium, or Vivaldi (or a running CDP-enabled browser)
-   — no `npx playwright install` download is needed. You log in normally; the
-   provider adapter polls `isLoggedIn()` and extracts cookies/tokens
-   (`capture()`). Override the browser binary with
-   `AIBRIDGE_BROWSER_EXECUTABLE`.
-   `--from-chrome [port]` skips the launch and attaches to your already-running
-   Chrome/Brave/Chromium over CDP (the only path that works with Google's
-   app-bound cookies). `--chrome` reuses a real Chrome profile — close Chrome
-   first, the profile allows one process at a time.
-   Anonymous providers skip the browser entirely and mint device tokens
-   (`captureNoBrowser()`). httpOnly cookies are merged from the browser jar
-   after capture, so sessions that hide tokens behind `HttpOnly` work too.
-2. **Store** — the session lands in `~/.aibridge/sessions.json` (override with
-   `AIBRIDGE_HOME`; legacy `~/.websession` is migrated automatically).
-   Treat it like a secrets file — it contains live tokens.
-3. **Serve** — the gateway maps OpenAI requests onto each provider's private web
-   protocol: PoW headers for DeepSeek, two-layer request signing for Z.ai,
-   httpOnly-cookie sessions for MiMo's AI Studio, display-scaffold bodies for
-   LongCat — all reverse-engineered and documented in [`research/`](research/Research.md).
-4. **Re-auth** — a dead session raises a typed error; re-run `aibridge login <provider>` (or press `R` in the TUI / Re-auth in `/ui`). `serve --auto-reauth` prints a warning in daemon mode until interactive re-auth hooks are wired.
-
-## Programmatic use
+## Programmatic Use
 
 ```ts
 import { interactiveLogin, chatStream } from "aibridge";
 
-await interactiveLogin("qwen");            // opens the browser once
-for await (const chunk of chatStream("qwen", [{ role: "user", content: "hi" }])) {
+await interactiveLogin("deepseek");
+for await (const chunk of chatStream("deepseek", [{ role: "user", content: "hi" }])) {
   process.stdout.write(chunk.content ?? "");
 }
 ```
 
-Or host the gateway inside your own fastify app:
+Or mount the gateway directly in Fastify:
 
 ```ts
 import { createGateway } from "aibridge/gateway";
@@ -246,39 +190,32 @@ import { createGateway } from "aibridge/gateway";
 const app = await createGateway({ port: 8787 });
 ```
 
-## CLI
+## Security & Fair Use
 
+- **Loopback-only by default:** binds to `127.0.0.1`; control routes require `x-aibridge-token`. Set `server.apiKeys` (or generate keys in `/ui`) to protect `/v1`.
+- **Sessions are secrets:** credentials live in `~/.aibridge/sessions.json` (override with `AIBRIDGE_HOME`). Never commit or share that directory.
+- **Personal interoperability:** `aibridge` drives the same endpoints your browser uses with your own account. Respect provider rate limits and terms of service.
+
+## Architecture & Development
+
+```text
+src/core/          pipeline, registry, cookies, CDP capture, HTTP/SSE
+src/providers/     15 web adapters + vendored DeepSeek wasm PoW solver
+src/tools/         tool-call emulation, streaming parser, JSON repair + Ajv
+src/sessions/      prefix hashing, continue/fork/replay-tail, compaction
+src/media/         attachments & content-addressed blob store
+src/auth/          AES-256-GCM vault & auth state machine
+src/router/        rate limits, AIMD, circuit breaker, failover, aliases
+src/control/       REST + WS API, 24 workspace tools, MCP, memory, skills
+dashboard/         React + @assistant-ui/react + shadcn/ui dashboard → dist/ui/
+website/           Astro marketing & docs site (Cobalt theme) → website/dist/
+research/          reverse-engineered wire specs (source of truth per adapter)
 ```
-aibridge                      # TUI (default)
-aibridge login [provider]     # capture a session (browser, --chrome, --from-chrome [port], --cookie, or anonymous)
-aibridge list                 # providers + status
-aibridge status               # saved sessions + validity probes
-aibridge models [provider]    # model catalog
-aibridge serve [--port 8787] [--host 127.0.0.1] [--auto-reauth] [--log-requests] [--generate-key]
-aibridge start [--port 8787] [--no-ui] [--generate-key]   # daemon alias, headless flag
-aibridge open [--port 8787]   # print / open the web dashboard URL
-aibridge call <target> -p "prompt" [--thinking] [--no-reasoning] [--no-stream]
-aibridge logout [provider]
-aibridge doctor               # environment checks
-aibridge tui                  # interactive TUI (same as running aibridge with no args)
-```
-
-## Fair use
-
-`aibridge` drives the same endpoints your browser uses, with your own
-account, at human pace. Providers rate-limit aggressively (LongCat especially);
-serialized requests are fine, scraping farms are not. Session files are
-secrets — never commit them. If you want a production-grade API, buy the
-official one; this project exists for personal interoperability.
-
-## Development
 
 ```bash
-npm test            # 381 offline tests / 38 files (msw replays captured wire formats)
-npx tsc --noEmit    # typecheck
-npm run build       # tsup → dist/ + Vite dashboard → dist/ui/
+npm test            # 414 offline tests / 38 files (msw + Ink TUI + fake CDP)
+npx tsc --noEmit    # strict TypeScript check
+npm run build       # tsup → dist/ + dashboard → dist/ui/
 ```
 
-Agent/contributor context lives in [AGENTS.md](AGENTS.md); the reverse-engineered
-wire protocol per provider is documented in
-[research/Research.md](research/Research.md). MIT licensed.
+See [AGENTS.md](AGENTS.md) for contributor conventions, [ARCHITECTURE.md](ARCHITECTURE.md) for control-plane design, and [TESTING.md](TESTING.md) for manual live smoke tests. MIT licensed.

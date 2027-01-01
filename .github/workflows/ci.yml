@@ -28,6 +28,7 @@ jobs:
       - run: npm test
         env:
           AIBRIDGE_HOME: ${{ runner.temp }}/aibridge-ci-home
+          CI: "false"
       - run: npm run build
 
   website:

@@ -35,23 +35,45 @@ describe("chrome cookie host matching", () => {
 });
 
 describe("chrome discovery", () => {
+  function withWindowsEnv(fn: () => void) {
+    const keys = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] as const;
+    const saved = new Map<string, string | undefined>();
+    for (const k of keys) saved.set(k, process.env[k]);
+    process.env["ProgramFiles(x86)"] = "C:\\Program Files (x86)";
+    process.env["ProgramFiles"] = "C:\\Program Files";
+    process.env["LOCALAPPDATA"] = "C:\\Users\\demo\\AppData\\Local";
+    try {
+      fn();
+    } finally {
+      for (const k of keys) {
+        const prev = saved.get(k);
+        if (prev === undefined) delete process.env[k];
+        else process.env[k] = prev;
+      }
+    }
+  }
+
   it("finds a chrome.exe path on this platform", () => {
-    const paths = chromeExecutablePaths();
-    expect(paths.length).toBeGreaterThan(0);
-    for (const p of paths) expect(p).toContain("chrome.exe");
+    withWindowsEnv(() => {
+      const paths = chromeExecutablePaths();
+      expect(paths.length).toBeGreaterThan(0);
+      for (const p of paths) expect(p).toContain("chrome.exe");
+    });
   });
 
   it("lists Brave and Edge paths and keeps Chrome first in the combined browser list", () => {
-    const brave = braveExecutablePaths();
-    expect(brave.length).toBeGreaterThan(0);
-    for (const p of brave) expect(p).toContain("brave.exe");
-    const edge = edgeExecutablePaths();
-    expect(edge.length).toBeGreaterThan(0);
-    for (const p of edge) expect(p).toContain("msedge.exe");
-    const all = browserExecutablePaths();
-    expect(all.slice(0, chromeExecutablePaths().length)).toEqual(chromeExecutablePaths());
-    expect(all.some((p) => p.includes("brave.exe"))).toBe(true);
-    expect(all.some((p) => p.includes("msedge.exe"))).toBe(true);
+    withWindowsEnv(() => {
+      const brave = braveExecutablePaths();
+      expect(brave.length).toBeGreaterThan(0);
+      for (const p of brave) expect(p).toContain("brave.exe");
+      const edge = edgeExecutablePaths();
+      expect(edge.length).toBeGreaterThan(0);
+      for (const p of edge) expect(p).toContain("msedge.exe");
+      const all = browserExecutablePaths();
+      expect(all.slice(0, chromeExecutablePaths().length)).toEqual(chromeExecutablePaths());
+      expect(all.some((p) => p.includes("brave.exe"))).toBe(true);
+      expect(all.some((p) => p.includes("msedge.exe"))).toBe(true);
+    });
   });
 
   it("prints a copy-pasteable relaunch command with the port", () => {

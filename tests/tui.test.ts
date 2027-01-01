@@ -1,9 +1,16 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+// Ink suppresses live frames when `is-in-ci` sees CI=true (evaluated on import).
+vi.hoisted(() => {
+  process.env.CI = "false";
+  process.env.CONTINUOUS_INTEGRATION = "false";
+});
+
 import { render } from "ink";
 import { App } from "../src/tui/app.js";
 
