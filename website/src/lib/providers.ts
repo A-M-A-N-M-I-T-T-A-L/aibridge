@@ -38,7 +38,7 @@ export const PROVIDERS: ProviderEntry[] = [
     site: 'gemini.google.com',
     url: 'https://gemini.google.com/app',
     auth: 'Browser login (--from-chrome) or cookie export',
-    models: 'gemini-flash, gemini-pro, gemini-flash-lite',
+    models: 'gemini-auto, gemini-helium, gemini-neon, gemini-flash, gemini-pro',
     tier: 'live',
   },
   {
@@ -101,8 +101,8 @@ export const PROVIDERS: ProviderEntry[] = [
     name: 'qwen',
     site: 'chat.qwen.ai',
     url: 'https://chat.qwen.ai',
-    auth: 'Browser login; completions blocked by Aliyun WAF captcha',
-    models: 'qwen3.8-max, qwen3.7-plus, qwen3-*',
+    auth: 'JWT auto-refresh or dashboard Token import; chat hit Aliyun Baxia captcha',
+    models: 'qwen4-max, qwen3.8-max, qwen3.8-omni-flash, qwen3.7-plus',
     tier: 'beta',
   },
   {
@@ -142,7 +142,8 @@ export const PROVIDERS: ProviderEntry[] = [
 export const LIVE_PROVIDERS = PROVIDERS.filter((p) => p.tier === 'live');
 export const BETA_PROVIDERS = PROVIDERS.filter((p) => p.tier === 'beta');
 export const TOTAL_PROVIDERS = PROVIDERS.length;
-export const TOTAL_MODELS = 101;
+export const TOTAL_MODELS = 107;
+export const TOTAL_TOOLS = 24;
 export const TOTAL_COMMANDS = 10;
 export const REPO_URL = 'https://github.com/A-M-A-N-M-I-T-T-A-L/aibridge';
 export const RESEARCH_URL = `${REPO_URL}/tree/master/research/providers`;

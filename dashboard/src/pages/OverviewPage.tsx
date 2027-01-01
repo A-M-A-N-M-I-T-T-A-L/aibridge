@@ -120,18 +120,20 @@ export function OverviewPage({
 
   const filteredProviders = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
-    return providers.filter((p) => {
-      const st = providerStatus(p).kind;
-      if (filter === "ready" && !(st === "ready" || st === "anon")) return false;
-      if (filter === "beta" && !p.beta) return false;
-      if (filter === "signin" && (p.saved || p.anonymous)) return false;
-      if (!q) return true;
-      return (
-        p.id.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        p.models.some((m) => m.toLowerCase().includes(q))
-      );
-    });
+    return providers
+      .filter((p) => {
+        const st = providerStatus(p).kind;
+        if (filter === "ready" && !(st === "ready" || st === "anon")) return false;
+        if (filter === "beta" && !p.beta) return false;
+        if (filter === "signin" && (p.saved || p.anonymous)) return false;
+        if (!q) return true;
+        return (
+          p.id.toLowerCase().includes(q) ||
+          p.name.toLowerCase().includes(q) ||
+          p.models.some((m) => m.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => Number(Boolean(a.beta)) - Number(Boolean(b.beta)));
   }, [providers, filter, tableSearch]);
 
   const handleTest = async (p: ProviderInfo) => {

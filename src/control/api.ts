@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { WebSocketServer, type WebSocket } from "ws";
-import { providers, getProvider } from "../core/registry.js";
+import { providers, getProvider, listProviders } from "../core/registry.js";
 import { capabilitiesFor, authToCredential } from "../providers/adapter-bridge.js";
 import { loadSession, removeSession, saveSession, listSessions, sessionOverview, type StoreRecord } from "../core/session-store.js";
 import { getSessionState, mutateState, removeSessionsForProvider } from "../sessions/store.js";
@@ -193,7 +193,7 @@ async function buildProviderRows(ctx: DaemonContext) {
     reqCounts.set(entry.provider, cur);
   }
 
-  return Object.values(providers).map((p) => {
+  return listProviders().map((p) => {
     const ov = savedMap.get(p.id);
     const saved = Boolean(ov);
     const acct = bestAccount.get(p.id);

@@ -16,29 +16,40 @@ import { mistralProvider } from "../providers/mistral.js";
 import { perplexityProvider } from "../providers/perplexity.js";
 
 export const providers: Record<string, ProviderDefinition> = {
-  qwen: qwenProvider,
-  zai: zaiProvider,
+  // Live providers first
+  longcat: longcatProvider,
   deepseek: deepseekProvider,
-  meta: metaProvider,
+  gemini: geminiProvider,
+  mimo: mimoProvider,
   kimi: kimiProvider,
   grok: grokProvider,
-  gemini: geminiProvider,
-  copilot: copilotProvider,
-  chatgpt: chatgptProvider,
-  tencent: tencentProvider,
-  mimo: mimoProvider,
-  longcat: longcatProvider,
   claude: claudeProvider,
+  tencent: tencentProvider,
   mistral: mistralProvider,
+  meta: metaProvider,
+  // Beta / experimental providers last
+  qwen: qwenProvider,
+  zai: zaiProvider,
+  chatgpt: chatgptProvider,
+  copilot: copilotProvider,
   perplexity: perplexityProvider,
 };
+
+/** Registered providers ordered with live adapters first and beta/experimental adapters last. */
+export function listProviders(): ProviderDefinition[] {
+  const all = Object.values(providers);
+  return [
+    ...all.filter((p) => !p.beta),
+    ...all.filter((p) => Boolean(p.beta)),
+  ];
+}
 
 export function getProvider(id: string): ProviderDefinition | undefined {
   return providers[id];
 }
 
 export function providerIds(): string[] {
-  return Object.keys(providers);
+  return listProviders().map((p) => p.id);
 }
 
 export interface ModelTarget {
@@ -83,10 +94,10 @@ export function resolveTarget(model: string): ModelTarget | null {
   return null;
 }
 
-/** Featurized model list for GET /v1/models. */
+/** Featurized model list for GET /v1/models (live providers first, beta/experimental last). */
 export function listModels(): { provider: string; model: string; id: string; name: string; beta?: boolean }[] {
   const out: { provider: string; model: string; id: string; name: string; beta?: boolean }[] = [];
-  for (const p of Object.values(providers)) {
+  for (const p of listProviders()) {
     for (const m of p.models) {
       out.push({ provider: p.id, model: m, id: `${p.id}/${m}`, name: p.name, beta: p.beta });
     }

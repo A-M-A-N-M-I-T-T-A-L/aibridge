@@ -15,7 +15,7 @@
  */
 import { Command } from "commander";
 import * as p from "@clack/prompts";
-import { providers, providerIds, getProvider, listModels, resolveTarget } from "./core/registry.js";
+import { providers, providerIds, getProvider, listModels, listProviders, resolveTarget } from "./core/registry.js";
 import { loadSession, removeSession, listSessions, sessionOverview, saveSession } from "./core/session-store.js";
 import { interactiveLogin } from "./core/login.js";
 import { parseCookieString } from "./core/cookies.js";
@@ -236,7 +236,7 @@ program
   .option("--keep-open", "don't close the browser after capture (debug)")
   .action(async (providerId: string | undefined, opts) => {
     const toc = () =>
-      Object.values(providers).map((pr) => ({
+      listProviders().map((pr) => ({
         value: pr.id,
         label: `${pr.id} — ${pr.name}${pr.beta ? "  (beta)" : ""}`,
       }));
@@ -285,7 +285,7 @@ program
         }
       }
       if (opts.all) {
-        for (const pr of Object.values(providers)) {
+        for (const pr of listProviders()) {
           if (pr.beta || pr.anonymous || typeof pr.captureNoBrowser === "function") continue;
           await openLogin(pr.id, {});
         }
@@ -305,7 +305,7 @@ program
   .description("list providers and their status")
   .action(async () => {
     const saved = new Set(await listSessions());
-    for (const pr of Object.values(providers)) {
+    for (const pr of listProviders()) {
       const status = saved.has(pr.id)
         ? "✓ session saved"
         : pr.beta

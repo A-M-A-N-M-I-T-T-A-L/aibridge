@@ -84,7 +84,7 @@ const controlRows = [
   { name: 'GET /api/accounts, POST, PATCH, DELETE', html: `Account pool health, auth state, reauth trigger, and enable or disable.` },
   { name: 'GET /api/sessions, DELETE, export', html: `Inspect stateful sessions, export JSON or Markdown, or delete.` },
   { name: 'GET /events (WebSocket)', html: `Live <code>request.started</code>, <code>request.chunk</code>, <code>tool.call</code>, <code>rate.limited</code>, and <code>auth.expired</code> events with replay.` },
-  { name: 'GET /ui', html: `Bundled offline dashboard: Overview, Providers, Accounts, Sessions, Live Traffic, Runs, Files, Playground, Settings, Logs, and Connect.` },
+  { name: 'GET /ui', html: `Bundled offline dashboard: Overview (with live/beta provider sorting and Bearer token import), Chat (multi-project assistant-ui + 24 workspace tools), Files, Tasks, Memory, Skills, MCP, Traffic, and Keys &amp; Settings.` },
   { name: 'GET/PUT /api/config, POST /api/keys', html: `Zod-validated config with hot reload and local API key generation.` },
   { name: 'GET /api/logs, /api/metrics', html: `Redacted structured logs with request ids, counters, gauges, and latency histograms.` },
   { name: 'POST /capture', html: `Allowlisted endpoint protected by a pairing token for browser extensions.` },
@@ -116,7 +116,7 @@ const troubleshooting: FaqItem[] = [
   },
   {
     question: 'Qwen version or WAF challenge',
-    html: `<p>Qwen's SPA checks a version header (<code>0.3.74</code>) and rotates access tokens roughly every 15 minutes. Re-login refreshes the capture. When Aliyun Baxia answers with <code>FAIL_SYS_USER_VALIDATE</code> or a slider challenge, the adapter surfaces a clear error instead of an empty reply.</p>`,
+    html: `<p>Qwen's SPA uses version <code>0.3.82</code> and rotates access tokens roughly every 15 minutes (auto-refreshed via <code>auth.qwen.ai/api/v2/auths/refresh</code>). You can also paste a Bearer token in the dashboard <strong>Token</strong> dialog. When Aliyun Baxia answers with <code>FAIL_SYS_USER_VALIDATE</code> or a slider challenge, the adapter surfaces a clear <code>captcha_required</code> error instead of an empty reply.</p>`,
   },
   {
     question: 'DeepSeek dies overnight',
@@ -292,6 +292,9 @@ normalize  -&gt; attachments  -&gt; tools  -&gt; sessions  -&gt; router
             <div class="doc-prose mt-5" data-reveal>
               <p>
                 The streaming parser holds back only the opening tag length, strips markdown fences, repairs trailing commas, and coerces obvious type mismatches against the tool schema. <code>tool_choice</code> supports <code>none</code>, <code>auto</code>, <code>required</code>, and named tools.
+              </p>
+              <p>
+                The dashboard chat exposes <strong>24 built-in workspace tools</strong> plus any connected MCP server: synchronous <code>run_command</code> (PowerShell on Windows, <code>sh</code> on POSIX), <code>check_environment</code> (detects Node, Python, LibreOffice, pandoc, ffmpeg, and document packages for creating <code>.xlsx</code>/<code>.pdf</code>/<code>.docx</code>), background task controls (<code>run_task</code>, <code>get_task_status</code>, <code>list_tasks</code>, <code>send_task_input</code>, <code>kill_task</code>), 12 file tools (incl. <code>glob_files</code>, <code>file_info</code>, <code>create_directory</code>, <code>delete_file</code>, <code>move_file</code>, <code>copy_file</code>, <code>write_binary_file</code>), persistent <code>memory_*</code>, and <code>skill_*</code>.
               </p>
             </div>
           </section>

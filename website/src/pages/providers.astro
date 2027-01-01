@@ -95,7 +95,7 @@ const betaPct = Math.round((BETA_PROVIDERS.length / TOTAL_PROVIDERS) * 100);
         <li data-reveal>
           <h3>gemini.google.com, rotating cookies</h3>
           <p>
-            Length-prefixed batchexecute frames rather than SSE; the parser slices <code>N - 2</code> payloads so the next frame’s length digit is never consumed. Sessions rotate roughly every 40 minutes, so re-capture with <code>--from-chrome</code> or paste a fresh Cookie header.
+            Length-prefixed batchexecute frames rather than SSE; the parser slices <code>N - 2</code> payloads so the next frame’s length digit is never consumed. Exposes <code>gemini-auto</code>, <code>gemini-helium</code>, and <code>gemini-neon</code> with low, medium, and high thinking levels. Sessions rotate roughly every 40 minutes, so re-capture with <code>--from-chrome</code> or paste a fresh Cookie header.
           </p>
         </li>
         <li data-reveal>
@@ -136,7 +136,7 @@ const betaPct = Math.round((BETA_PROVIDERS.length / TOTAL_PROVIDERS) * 100);
       </div>
       <div class="doc-prose" data-reveal>
         <p>
-          <strong>Qwen</strong> captures its localStorage JWT (15-minute access TTL) and SPA version (<code>0.3.74</code>), while completions trigger Aliyun Baxia's <code>FAIL_SYS_USER_VALIDATE</code> slider even inside a real browser. <strong>Z.ai</strong> signs requests with a two-layer HMAC header against build <code>prod-fe-1.2.115</code> and matches the <strong>GLM-5.x</strong> catalog, while chat requests hit Aliyun Captcha V3 (<code>FRONTEND_CAPTCHA_REQUIRED</code> / interactive jigsaw puzzle). <strong>ChatGPT</strong> validates a live session and waits on a Sentinel Turnstile token to stream. <strong>Perplexity</strong> ships with 26 wire tests and waits on a signed-in browser capture. <strong>GitHub Copilot</strong> is experimental: device-flow start works live, and completions require an active Copilot seat.
+          <strong>Qwen</strong> captures its localStorage JWT (15-minute access TTL, auto-refreshed via <code>auth.qwen.ai/api/v2/auths/refresh</code>) against SPA version <code>0.3.82</code> and supports direct Bearer token import in the dashboard, while completions still trigger Aliyun Baxia's <code>FAIL_SYS_USER_VALIDATE</code> slider captcha. <strong>Z.ai</strong> signs requests with a two-layer HMAC header against build <code>prod-fe-1.2.115</code> and matches the <strong>GLM-5.x</strong> catalog, while chat requests hit Aliyun Captcha V3 (<code>FRONTEND_CAPTCHA_REQUIRED</code> / interactive jigsaw puzzle). <strong>ChatGPT</strong> validates a live session and waits on a Sentinel Turnstile token to stream. <strong>Perplexity</strong> ships with 28 wire tests and waits on a signed-in browser capture. <strong>GitHub Copilot</strong> is experimental: device-flow start works live, and completions require an active Copilot seat.
         </p>
       </div>
     </div>

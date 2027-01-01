@@ -146,9 +146,7 @@ describe("TUI", () => {
     const { stdout, stdin, instance } = await mount();
     try {
       const before = stdout.frame().length;
-      stdin.type("\u001B[B"); // down — moves the selection
-      await wait(250);
-      stdin.type("\u001B[A"); // back up
+      stdin.type("\u001B[B"); // down — moves to deepseek (browser login)
       await wait(250);
       stdin.type("l"); // login view
       await wait(350);

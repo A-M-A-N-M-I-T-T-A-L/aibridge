@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { providers, resolveTarget, listModels, getProvider, providerIds } from "../src/core/registry.js";
+import { providers, resolveTarget, listModels, listProviders, getProvider, providerIds } from "../src/core/registry.js";
 
 describe("registry", () => {
   it("exposes the provider set", () => {
@@ -39,6 +39,23 @@ describe("registry", () => {
     const models = listModels();
     for (const m of models) expect(m.id).toBe(`${m.provider}/${m.model}`);
     expect(models.find((m) => m.id === "deepseek/deepseek-chat")).toBeTruthy();
+  });
+
+  it("orders beta and experimental providers after live providers", () => {
+    const ordered = listProviders();
+    const firstBetaIdx = ordered.findIndex((p) => Boolean(p.beta));
+    expect(firstBetaIdx).toBeGreaterThan(0);
+    expect(ordered.slice(0, firstBetaIdx).every((p) => !p.beta)).toBe(true);
+    expect(ordered.slice(firstBetaIdx).every((p) => Boolean(p.beta))).toBe(true);
+
+    const ids = providerIds();
+    expect(ids).toEqual(ordered.map((p) => p.id));
+
+    const models = listModels();
+    const firstBetaModelIdx = models.findIndex((m) => Boolean(m.beta));
+    expect(firstBetaModelIdx).toBeGreaterThan(0);
+    expect(models.slice(0, firstBetaModelIdx).every((m) => !m.beta)).toBe(true);
+    expect(models.slice(firstBetaModelIdx).every((m) => Boolean(m.beta))).toBe(true);
   });
 
   it("every registered provider has models + capture/validate/chat", () => {

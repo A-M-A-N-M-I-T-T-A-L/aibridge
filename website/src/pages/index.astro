@@ -4,6 +4,7 @@ import Base from '../layouts/Base.astro';
 import HeroField from '../components/HeroField.astro';
 import SessionCard from '../components/SessionCard.astro';
 import FlightTicker from '../components/site/FlightTicker';
+import ProductShowcase from '../components/site/ProductShowcase';
 import ProviderField from '../components/site/ProviderField';
 import ProviderTable from '../components/site/ProviderTable';
 import CodeTabs from '../components/site/CodeTabs';
@@ -14,9 +15,9 @@ import {
   BETA_PROVIDERS,
   LIVE_PROVIDERS,
   RESEARCH_URL,
-  TOTAL_COMMANDS,
   TOTAL_MODELS,
   TOTAL_PROVIDERS,
+  TOTAL_TOOLS,
 } from '../lib/providers';
 
 const liveNames = LIVE_PROVIDERS.map((p) => p.name[0]!.toUpperCase() + p.name.slice(1)).join(', ');
@@ -49,7 +50,7 @@ const finePrint: FaqItem[] = [
       <div class="hero-copy">
         <h1 id="hero-title">Log in once.<br />Every chat becomes an API.</h1>
         <p class="lede">
-          aibridge captures your browser sessions and serves {TOTAL_PROVIDERS} AI chat providers from a local OpenAI-compatible gateway on 127.0.0.1:8787.
+          Turn {TOTAL_PROVIDERS} AI chat sessions into a local OpenAI-compatible gateway on 127.0.0.1:8787.
         </p>
         <div class="hero-actions">
           <a class="key key--primary" href={b('/docs#quickstart')}>Read the docs</a>
@@ -63,21 +64,20 @@ const finePrint: FaqItem[] = [
         <p class="hero-meta">
           Node 20 or newer, MIT license, sessions stay on your machine.
         </p>
-      </div>
-
-      <div class="hero-legend" aria-label="Gateway traffic legend">
-        <span class="legend-item">
-          <span class="legend-code is-raw">cookie</span>
-          <span>Browser session</span>
-        </span>
-        <span class="legend-item">
-          <span class="legend-code">200</span>
-          <span>OpenAI SSE route</span>
-        </span>
-        <span class="legend-item">
-          <span class="legend-code is-err">401</span>
-          <span>Auto reauth</span>
-        </span>
+        <div class="hero-legend" aria-label="Gateway traffic legend">
+          <span class="legend-item">
+            <span class="legend-code is-raw">cookie</span>
+            <span>Browser session</span>
+          </span>
+          <span class="legend-item">
+            <span class="legend-code">200</span>
+            <span>OpenAI SSE route</span>
+          </span>
+          <span class="legend-item">
+            <span class="legend-code is-err">401</span>
+            <span>Auto reauth</span>
+          </span>
+        </div>
       </div>
     </div>
   </section>
@@ -98,10 +98,24 @@ const finePrint: FaqItem[] = [
           <dd class="stat-note">live end to end right now</dd>
         </div>
         <div>
-          <dt class="stat-num">{TOTAL_COMMANDS}</dt>
-          <dd class="stat-note">CLI commands with zero config required</dd>
+          <dt class="stat-num">{TOTAL_TOOLS}</dt>
+          <dd class="stat-note">built-in workspace tools for AI chat</dd>
         </div>
       </dl>
+    </div>
+  </section>
+
+  <section class="section section--band" aria-labelledby="ui-title">
+    <div class="wrap">
+      <div class="section-head section-head-row" data-reveal>
+        <h2 id="ui-title">Inside the local dashboard</h2>
+        <p class="lede">
+          Monitor live sessions, import tokens, switch themes, and chat across multiple projects with real workspace tools and zero external CDN requests.
+        </p>
+      </div>
+      <div data-reveal>
+        <ProductShowcase client:visible />
+      </div>
     </div>
   </section>
 
@@ -267,7 +281,7 @@ data: [DONE]</code></pre>
             <Workflow className="size-5" />
           </span>
           <p>
-            <strong>Agent-ready pipeline.</strong> Emulated tool calling, stateful session prefix matching, image and file handling, and rate-limit-aware routing run behind the same endpoint. Read the <a href={b('/docs#architecture')}>architecture</a> and <a href={b('/docs#control')}>control API</a>.
+            <strong>Agent-ready workspace.</strong> Chat ships with {TOTAL_TOOLS} built-in tools (including synchronous <code>run_command</code>, <code>check_environment</code>, file CRUD, background tasks, memory, and skills), MCP support, and Excel/PDF generation via local runtimes. Read the <a href={b('/docs#tools')}>tools guide</a> and <a href={b('/docs#control')}>control API</a>.
           </p>
         </div>
         <div class="callout is-warn">
@@ -275,7 +289,7 @@ data: [DONE]</code></pre>
             <ShieldCheck className="size-5" />
           </span>
           <p>
-            <strong>Local-first by default.</strong> The daemon binds to loopback, control routes require a per-session token (<code>x-aibridge-token</code>), and the dashboard makes zero CDN calls. Prompts go straight to the providers you pick.
+            <strong>Local-first by default.</strong> The daemon binds to loopback, control routes require a per-session token (<code>x-aibridge-token</code>), optional API keys support expiry or indefinite lifetime, and the dashboard makes zero CDN calls.
           </p>
         </div>
       </div>

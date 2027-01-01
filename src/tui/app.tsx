@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, Text, useApp, useInput, useStdout } from "ink";
-import { getProvider, providers } from "../core/registry.js";
+import { getProvider, providerIds, providers } from "../core/registry.js";
 import { listSessions, loadSession, saveSession, sessionOverview } from "../core/session-store.js";
 import { captureFromRunningBrowser } from "../core/browser-capture.js";
 import { CdpUnavailableError, findCdpPort, relaunchCommand } from "../core/chrome-cookies.js";
@@ -16,7 +16,7 @@ import { VERSION } from "../version.js";
 type View = "dashboard" | "chat" | "login" | "serve";
 type Probe = "valid" | "expired" | "checking" | "error" | undefined;
 
-const IDS = Object.keys(providers);
+const IDS = providerIds();
 
 export function App(): ReactNode {
   const { exit } = useApp();

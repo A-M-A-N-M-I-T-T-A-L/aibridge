@@ -1,9 +1,9 @@
-/* Hallmark · shape: Field + Workbench · genre: modern-minimal · theme: Cobalt (dealt 1/3, seed local-openai-compatible-api-gateway-4b03·8518012b·2026-12-27·r0) · redesign: full
- * Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: none, dropped dark terminal costume and glowing yellow badge; rebuilt on cool near-white Cobalt paper with Familjen Grotesk, tactile keycaps, graphite wire-mapping panes, and a live ASCII traffic canvas
+/* Hallmark · shape: Field + Workbench · genre: modern-minimal · theme: Cobalt (dealt 1/3, seed local-openai-compatible-api-gateway-4b03·8518012b·2026-12-27·r0) · redesign: polish
+ * Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: fixed hero-legend vs Ask docs FAB collision, stale 101-model copy, orphan provider chip wrap, and added real dashboard screenshot showcase with Light/Dark/Chat tabs
  * Hallmark · job: try · nav: edge-aligned bar with keycap install trigger · footer: mast colophon over balanced link columns · hero: Field (/), Banner (/providers, /docs) · posture: restrained · axes: light/grotesk-sans/cool · v2.0.0
- * Hallmark · dropped "++++++++++" tier marks · 82 names counting marks; replaced with tabular Familjen Grotesk numerals and a proportional Cobalt rule
- * Hallmark · dropped fake latencies (148ms, 2.4s, 211ms) from gateway log strip · 46a names unmeasured figures; replaced with authentic log line shapes
- * Hallmark · reworded middle-dot separators, em dashes, and tracked-caps labels · 19, 63, and 67 name them
+ * Hallmark · dropped negative-margin hero legend overlap · 44b/collision; moved legend cleanly into hero copy column so canvas and Ask docs FAB breathe
+ * Hallmark · dropped flat 15-chip wrap with orphan beta row · grouped into Live (10) first and Beta / experimental (5) after hairline
+ * Hallmark · added real product screenshots from dist/ui/ (no fake OS window dots · 47a) and synced 107 models / 24 built-in tools
  */
 
 /* ==========================================================================
@@ -300,7 +300,11 @@
     inset: 0;
     pointer-events: none;
     z-index: 0;
-    mask-image: linear-gradient(90deg, transparent 0%, color-mix(in oklch, var(--color-ink) 10%, transparent) 30%, color-mix(in oklch, var(--color-ink) 92%, transparent) 52%, var(--color-ink) 100%);
+    mask-image:
+      linear-gradient(90deg, transparent 0%, color-mix(in oklch, var(--color-ink) 8%, transparent) 34%, color-mix(in oklch, var(--color-ink) 92%, transparent) 54%, var(--color-ink) 100%),
+      linear-gradient(180deg, var(--color-ink) 0%, var(--color-ink) 84%, transparent 100%);
+    mask-composite: intersect;
+    -webkit-mask-composite: source-in;
   }
 
   .hero-field-canvas {
@@ -402,13 +406,13 @@
   }
 
   .hero-legend {
-    align-self: end;
-    justify-self: end;
-    margin-bottom: calc(-1 * var(--space-xl));
+    margin-top: var(--space-lg);
+    width: fit-content;
+    max-width: 100%;
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-md);
+    gap: var(--space-sm) var(--space-md);
     padding: var(--space-xs) var(--space-md);
     border: var(--rule-hair) solid var(--color-rule);
     border-radius: var(--radius-input);
@@ -856,15 +860,124 @@
     color: var(--color-ink);
   }
 
-  /* ---------- Provider chip strip ---------- */
+  /* ---------- Real Product Showcase ---------- */
+  .showcase {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+  }
+
+  .showcase-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+    margin-bottom: var(--space-md);
+  }
+
+  .showcase-head .code-tray {
+    margin-bottom: 0;
+  }
+
+  .showcase-url {
+    font-family: var(--font-outlier);
+    font-size: var(--text-xs);
+    color: var(--color-muted);
+    padding: var(--space-2xs) var(--space-sm);
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-input);
+    background: var(--color-paper-pure);
+  }
+
+  .showcase-frame {
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .showcase-media {
+    background: var(--color-paper-3);
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+    overflow: hidden;
+  }
+
+  .showcase-media img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    object-position: top left;
+  }
+
+  .showcase-caption {
+    padding: var(--space-sm) var(--space-lg);
+    font-family: var(--font-body);
+    font-size: var(--text-sm);
+    color: var(--color-ink-2);
+    background: var(--color-paper-pure);
+  }
+
+  /* ---------- Provider chip groups (Live first, Beta last) ---------- */
   .chip-river {
     padding-top: var(--space-xl);
+  }
+
+  .provider-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+  }
+
+  .strip-group {
+    display: grid;
+    grid-template-columns: 168px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-md);
+  }
+
+  .strip-group.is-beta-group {
+    padding-top: var(--space-md);
+    border-top: var(--rule-hair) solid var(--color-rule);
+  }
+
+  .strip-label {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-xs);
+    padding-top: var(--space-xs);
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: var(--text-sm);
+    color: var(--color-ink-2);
+  }
+
+  .strip-group.is-beta-group .strip-label {
+    color: var(--color-muted);
+  }
+
+  .strip-count {
+    font-family: var(--font-outlier);
+    font-size: var(--text-xs);
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
   }
 
   .strip-row {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-xs);
+  }
+
+  @media (max-width: 48rem) {
+    .strip-group {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-xs);
+    }
+
+    .strip-label {
+      padding-top: 0;
+    }
   }
 
   .strip-chip {
@@ -1681,6 +1794,10 @@
   }
 
   @media (max-width: 40rem) {
+    .hero {
+      padding-bottom: calc(var(--space-3xl) + var(--space-lg));
+    }
+
     .doc-sections > .doc-part {
       padding-left: var(--space-xl);
     }

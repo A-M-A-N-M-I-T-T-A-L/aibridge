@@ -70,7 +70,11 @@ export function CommandPalette({
       { id: "act:theme", group: "Actions", label: effectiveDark ? "Switch to Light mode" : "Switch to Dark mode", icon: effectiveDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />, action: onToggleTheme },
     ];
     const models: PaletteItem[] = [];
-    for (const p of providers) {
+    const sortedProviders = [
+      ...providers.filter((p) => !p.beta),
+      ...providers.filter((p) => p.beta),
+    ];
+    for (const p of sortedProviders) {
       for (const m of p.models) {
         const full = `${p.id}/${m}`;
         models.push({
